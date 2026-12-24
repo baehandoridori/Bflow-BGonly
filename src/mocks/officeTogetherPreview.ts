@@ -1,13 +1,13 @@
 /**
  * 미리보기(?preview=1)용 가짜 — 사무실 '같이 있기'(2단계). 세 부분이다.
  * 1) createOfficeTogetherPreview: 서버. 서버 글(DEVLOG/migrations/2026-12-14-office-together.sql)의 함수 여덟과 칭호(2026-12-15-office-titles.sql),
- *    책상에서 놀기 넷(2026-12-16-office-desk-fun.sql — 낙서 · 쪽지 붙이기와 떼기 · 나가 있는 물건), 고양이의 기억 넷(2026-12-23-office-cat.sql)을 같은 규칙과 같은 글로 흉내 낸다.
+ *    책상에서 놀기 넷(2026-12-16-office-desk-fun.sql — 낙서 · 쪽지 붙이기와 떼기 · 나가 있는 물건), 고양이의 기억 넷(2026-12-23-office-cat.sql)과 우편 · 일기 셋(2026-12-24-office-kitten.sql)을 같은 규칙과 같은 글로 흉내 낸다.
  * 2) createPreviewLive: 실시간 채널. 진짜와 같은 OfficeLiveRoom 에 BroadcastChannel 을 끼운다 — 예산과 받는 쪽 검사까지 진짜와 같다.
  * 3) createOfficeTogetherBridge: 메인. 출입을 기억하고, 화면에 주는 답에서 방 이름을 빼고, 이 PC 의 파일 몫을 계정별 값으로 둔다.
  *
  * 서버의 것은 localStorage 값 하나라 같은 브라우저의 창들이 나눠 본다(창마다 다른 계정으로 로그인하면 두 사람이다).
  * 쓰기는 Web Locks 로 창끼리 줄을 세우고, 바뀌면 BroadcastChannel 로 무엇이 바뀌었는지만 알린다(내용은 싣지 않는다).
- * 규칙을 바꿀 때는 서버 글 → tests/fixtures/office/together-cases.ts → 이 파일 차례로 고친다(같은 표를 둘 다 통과해야 한다). 고양이의 표는 tests/officeCatServer.test.ts 의 STORIES 다.
+ * 규칙을 바꿀 때는 서버 글 → tests/fixtures/office/together-cases.ts → 이 파일 차례로 고친다(같은 표를 둘 다 통과해야 한다). 고양이의 표는 tests/officeCatServer.test.ts · tests/officeKittenServer.test.ts 의 STORIES 다.
  * 진짜 앱은 이 파일을 쓰지 않는다. node --test 가 바로 읽으므로 실행 시 import 는 상대 경로와 확장자로만 한다.
  */
 import type { ElectronAPI } from '@/types';
@@ -22,7 +22,9 @@ import { OFFICE_KIT_PARTS, OFFICE_KIT_SAYS, officeKitSaveProblem, readOfficeKitH
 import type { OfficeKitPart } from '../shared/officeKit.ts';
 import { OFFICE_ACTS_BODY, OFFICE_ACTS_PIECES, OFFICE_ACTS_SAYS, officeActsSaveProblem, readOfficeActsAnswer, readOfficeActsAsk, readOfficeActsLook, readOfficeActsSaved } from '../shared/officeActs.ts';
 import type { OfficeActsHave } from '../shared/officeActs.ts';
-import { OFFICE_CAT_GIFTS, OFFICE_CAT_MESS, OFFICE_CAT_POINTS, OFFICE_CAT_TUNE, parseOfficeCatMe, parseOfficeCatRead, parseOfficeCatTune } from '../shared/officeCat.ts';
+import {
+  OFFICE_CAT_GIFTS, OFFICE_CAT_MESS, OFFICE_CAT_POINTS, OFFICE_CAT_TUNE, parseOfficeCatDiary, parseOfficeCatMail, parseOfficeCatMe, parseOfficeCatRead, parseOfficeCatTune, readOfficeCatDid,
+} from '../shared/officeCat.ts';
 import type { OfficeCatTune } from '../shared/officeCat.ts';
 import { officeThingKeyOf } from '../shared/officeDeed.ts';
 import { OfficeLiveRoom, officeKoreanDay, officeUsageToday } from '../shared/officeLive.ts';
@@ -65,7 +67,11 @@ interface PersonRow { deskVersion: number; desk: unknown; avatarVersion: number;
 interface StickyRow { id: string; desk: string; body: string; color: string; by: string; at: string; place?: OfficeStickyPlace }
 interface LooseRow { of: [owner: string, kind: string, x: number, z: number]; at: [x: number, z: number]; day: string }
 /** 고양이와 한 사람의 사이(표 office_cat_bonds 의 한 줄). warm 은 at 때의 정이다 — 지금 값은 읽을 때 셈한다. today 는 day 에 센 횟수(쓰다듬기 · 부르기 · 선물 · 무릎). */
-interface CatBond { points: number; warm: number; at: number; day: string; today: number[]; gifts: number[] }
+interface CatBond { points: number; warm: number; at: number; day: string; today: number[]; gifts: number[]; met?: number }
+/** 고양이가 맡아 둔 쪽지(표 office_cat_mail, v1.193.0). 한 사람에 한 장이고 열쇠가 맡긴 사람이다. */
+interface CatMailRow { id: string; to: string; body: string; color: string; at: number; due: number }
+/** 그날 있었던 일 한 갈래(표 office_cat_days). 열쇠는 `<날> <갈래>`. */
+interface CatDayRow { n: number; who: string | null; what: string | null }
 /** 고양이의 오늘과 조절판(표 office_cat_state 의 한 줄). */
 interface CatState { day: string; used: number; usedAt: number | null; spilled: number; tune: OfficeCatTune }
 /** 서버의 표들을 글 하나로. nextChat 은 지운 줄의 번호를 다시 쓰지 않게 한다(표의 IDENTITY 와 같다). */
@@ -91,7 +97,7 @@ interface Tables {
   /** 액팅(표 office_acts, v1.187.0 — 서버 글 2026-12-24-office-acts.sql). 사람 → 조각 → 한 줄. text 가 null 이면 지운 자리다. 여기서도 글을 줄이지 않는다. */
   acts?: Record<string, Record<string, { version: number; text: string | null; at: string | null }>>;
   /** 고양이의 기억(v1.186.0 — 서버 글 2026-12-23-office-cat.sql). 이 칸이 생기기 전에 적힌 글에는 없다. 떨어진 물건은 위의 loose 에 적는다. */
-  cat?: { bonds: Record<string, CatBond>; state: CatState };
+  cat?: { bonds: Record<string, CatBond>; state: CatState; mail?: Record<string, CatMailRow>; days?: Record<string, CatDayRow> };
 }
 
 /** 서버의 RAISE EXCEPTION. 던지면 그 부르기가 고친 것은 하나도 남지 않는다. */
@@ -115,6 +121,7 @@ const FULL = '미리보기의 저장 공간(브라우저 5MB)이 가득 차서 �
 const BAD_CAT_DONE = '고양이에게 한 일의 모양이 올바르지 않아요.';
 const BAD_CAT_MESS = '고양이가 어지른 것의 모양이 올바르지 않아요.';
 const BAD_CAT_TUNE = '고양이의 빈도는 다섯 단계 가운데에서 골라 주세요.';
+const MAIL_WHO = '사무실에 들어올 수 있는 사람에게만 보낼 수 있어요.';
 
 const POSES = ['D', 'U', 'L', 'R'] as const;
 const DAY = 86_400_000, SEOUL = 9 * 3_600_000;
@@ -324,12 +331,22 @@ export function createOfficeTogetherPreview(options: OfficeTogetherPreviewOption
   }
   const catTable = (tables: Tables) => tables.cat ??= { bonds: {}, state: catState(tables) };
   const catWarm = (row: CatBond) => row.warm * 0.5 ** (Math.max(0, now() - row.at) / CAT_HALF);
+  /** 서버의 office_cat_note: 그날의 일에 더한다. 0 은 적지 않고, 장난 받지 않기를 켠 사람의 이름도 적지 않으며, 헬리콥터는 가장 큰 수가 남는다. */
+  function catNote(tables: Tables, rows: [kind: string, n: number, who?: string | null, what?: string | null][]) {
+    const days = catTable(tables).days ??= {};
+    for (const [kind, more, who = null, what = null] of rows) {
+      if (more <= 0) continue;
+      const key = `${officeKoreanDay(now())} ${kind}`, was = days[key], named = who !== null && tables.people[who]?.noprank !== true ? who : null;
+      days[key] = { n: Math.min(999, kind === 'heli' ? Math.max(was?.n ?? 0, more) : (was?.n ?? 0) + more), who: named ?? was?.who ?? null, what: what ?? was?.what ?? null };
+    }
+  }
   /** 서버의 office_cat_me: 줄이 없으면 모두 0. */
   function catMe(tables: Tables, id: string) {
     const row = tables.cat?.bonds[id];
     return {
       points: row?.points ?? 0, warm: row ? catWarm(row) : 0,
       today: row && row.day >= officeKoreanDay(now()) ? row.today : CAT_KINDS.map(() => 0), gifts: row?.gifts ?? OFFICE_CAT_GIFTS.map(() => 0),
+      met: row?.met ?? null,
     };
   }
   const artVersions = (tables: Tables) => Object.fromEntries(Object.entries(tables.arts).map(([id, art]) => [id, art.version]));
@@ -636,21 +653,37 @@ export function createOfficeTogetherPreview(options: OfficeTogetherPreviewOption
       const caller = person(tables, me), { used, usedAt, spilled, tune } = catState(tables);
       const near = Object.entries(tables.cat?.bonds ?? {}).filter(([id]) => isUser(id) && canEnter(tables, id)).map(([id, row]) => ({ id, warm: catWarm(row) }))
         .sort((a, b) => b.warm - a.warm || (a.id < b.id ? -1 : 1));
-      return { now: Math.floor(now()), me: catMe(tables, caller), best: near[0]?.warm ?? 0, top: near.filter(({ warm }) => warm >= 0.05).slice(0, 3), used, usedAt, spilled, tune };
+      const mail = Object.entries(tables.cat?.mail ?? {}).filter(([from, row]) => from === caller || (isUser(row.to) && canEnter(tables, row.to))).sort(([, a], [, b]) => a.due - b.due || (a.id < b.id ? -1 : 1))
+        .map(([from, { to, color, due, body, at }]) => ({ to, color, due, ...(from === caller ? { text: body, at } : {}) }));
+      return { now: Math.floor(now()), me: catMe(tables, caller), best: near[0]?.warm ?? 0, top: near.filter(({ warm }) => warm >= 0.05).slice(0, 3), used, usedAt, spilled, tune, mail };
+    }),
+    /** 일기에 쓸 지난 열나흘의 일(서버의 office_session_cat_diary). */
+    catDiary: (me: string | null): Promise<OfficeAnswer<unknown>> => call((tables) => {
+      person(tables, me);
+      const rows = Object.entries(tables.cat?.days ?? {}).map(([key, row]) => ({ day: key.slice(0, 10), kind: key.slice(11), ...row })).sort((a, b) => (`${a.day} ${a.kind}` < `${b.day} ${b.kind}` ? -1 : 1));
+      const from = officeKoreanDay(now() - 13 * DAY), named = (who: string | null) => (who !== null && isUser(who) && canEnter(tables, who) && tables.people[who]?.noprank !== true ? who : null);
+      return { now: Math.floor(now()), since: rows[0]?.day ?? null, days: rows.filter(({ day }) => day >= from).map(({ day, kind, n, who, what }) => [day, kind, n, named(who), what]) };
     }),
     /** 내가 고양이에게 한 일 더하기(서버의 office_session_cat_add). 하루 한도를 넘은 몫은 조용히 버린다. */
     catAdd: (me: string | null, done: unknown): Promise<OfficeAnswer<unknown>> => call((tables) => {
       const caller = person(tables, me), asked = stored(done ?? null);
       const upTo = (value: unknown, most: number): value is number => isInteger(value) && value >= 0 && value <= most;
       if (!isRecord(asked) || !Array.isArray(asked.got) || asked.got.length > OFFICE_CAT_GIFTS.length || !asked.got.every((gift) => upTo(gift, OFFICE_CAT_GIFTS.length - 1))) return refuse(BAD_CAT_DONE);
-      const { pet, call: called, lap } = asked, got = asked.got as number[];
-      if (!upTo(pet, 100) || !upTo(called, 100) || !upTo(lap, 100)) return refuse(BAD_CAT_DONE);
-      const was = catMe(tables, caller), more = [pet, called, got.length, lap], today = was.today.map((times, at) => Math.min(CAT_KINDS[at].most, times + more[at]));
+      const { pet, call: called, lap } = asked, got = asked.got as number[], did = asked.did === undefined ? {} : readOfficeCatDid(asked.did);
+      if (!upTo(pet, 100) || !upTo(called, 100) || !upTo(lap, 100) || !did || !(asked.met === undefined || typeof asked.met === 'boolean')) return refuse(BAD_CAT_DONE);
+      const was = catMe(tables, caller), more = [pet, called, got.length, lap], today = was.today.map((times, at) => Math.min(CAT_KINDS[at].most, times + more[at])), given = today[2] > was.today[2];
       if (today.some((times, at) => times !== was.today[at])) {
         const points = catScore(today) - catScore(was.today), gifts = [...was.gifts];
-        if (today[2] > was.today[2]) gifts[got[0]]++; // 선물의 수도 하루에 하나만 는다
-        catTable(tables).bonds[caller] = { points: was.points + points, warm: was.warm + points, at: now(), day: officeKoreanDay(now()), today, gifts };
+        if (given) gifts[got[0]]++; // 선물의 수도 하루에 하나만 는다
+        catTable(tables).bonds[caller] = { points: was.points + points, warm: was.warm + points, at: now(), day: officeKoreanDay(now()), today, gifts, ...(was.met === null ? {} : { met: was.met }) };
       }
+      const first = asked.met === true && was.met === null;
+      if (first) {
+        const { bonds } = catTable(tables), day = officeKoreanDay(now());
+        bonds[caller] = { ...(bonds[caller] ?? { points: 0, warm: 0, at: now(), day, today: CAT_KINDS.map(() => 0), gifts: OFFICE_CAT_GIFTS.map(() => 0) }), met: Math.floor(now()) };
+      }
+      catNote(tables, [['pet', pet, caller], ['call', called, caller], ['lap', lap, caller], ['gift', Number(given), caller, given ? String(got[0]) : null], ['met', Number(first), caller],
+        ...Object.entries(did).map(([kind, times]): [string, number, string] => [kind, times, caller])]);
       return catMe(tables, caller);
     }),
     /** 고양이가 떨어뜨린 것과 제자리로 돌린 것(서버의 office_session_cat_mess). 번호가 있으면 우당탕탕 — 번호마다 한 번, 25분에 한 번. */
@@ -669,7 +702,7 @@ export function createOfficeTogetherPreview(options: OfficeTogetherPreviewOption
         if (index <= state.used || (state.usedAt !== null && now() - state.usedAt < CAT_REST)) return { ok: false, n: 0 };
         catTable(tables).state = { ...state, used: index, usedAt: Math.floor(now()), spilled: state.spilled + count };
       }
-      let floor = looseToday(tables), n = 0;
+      let floor = looseToday(tables), n = 0, fixed = 0, last: LooseRow['of'] | null = null;
       for (const { of, at } of lines) {
         if (!isUser(of[0]) || !canEnter(tables, of[0])) continue;
         const rest = floor.filter((row) => !sameJson(row.of, of)), out = rest.length < floor.length;
@@ -677,9 +710,47 @@ export function createOfficeTogetherPreview(options: OfficeTogetherPreviewOption
         if (at === null ? !out : out || floor.length >= OFFICE_CAT_MESS.floor || tables.people[of[0]]?.noprank === true) continue;
         floor = at === null ? rest : [...floor, { of, at, day }];
         n++;
+        if (at === null) fixed++; else last = of;
       }
       tables.loose = floor;
+      const big = index !== null;
+      catNote(tables, [['drop', big ? 0 : n - fixed, last?.[0], last?.[1]], ['fix', fixed, me], ['riot', Number(big)], ['spill', (count as number | null) ?? 0]]);
       return { ok: true, n };
+    }),
+    /** 고양이에게 쪽지를 맡기거나(to 가 null 이면) 되돌려 받는다(서버의 office_session_cat_mail). 신호는 없다. */
+    catMail: (me: string | null, to: unknown, body: unknown, color: unknown): Promise<OfficeAnswer<unknown>> => call((tables) => {
+      const caller = person(tables, me);
+      if (to === null || to === undefined) {
+        if (tables.cat?.mail) delete tables.cat.mail[caller];
+        return { ok: true, mail: null };
+      }
+      if (to === caller) return refuse('내 책상으로는 보낼 수 없어요.');
+      if (typeof to !== 'string' || !isUser(to) || !canEnter(tables, to)) return refuse(MAIL_WHO);
+      const text = tidy(body);
+      if (text === '' || [...text].length > OFFICE_STICKY.text) return refuse('쪽지는 80자까지 쓸 수 있어요.');
+      if (typeof color !== 'string' || !STICKY_COLORS.includes(color)) return refuse('쪽지의 색이 올바르지 않아요.');
+      const mail = catTable(tables).mail ??= {};
+      if (mail[caller]) return refuse('한 번에 한 장만 맡길 수 있어요. 앞의 쪽지가 도착한 다음에 맡겨 주세요.');
+      const there = [...(tables.stickies ?? []).filter((row) => row.desk === to).map((row) => row.by), ...Object.entries(mail).filter(([, row]) => row.to === to).map(([from]) => from)];
+      if (there.length >= OFFICE_STICKY.desk) return refuse('이 책상에는 쪽지를 6장까지 붙일 수 있어요.');
+      if (there.filter((by) => by === caller).length >= OFFICE_STICKY.each) return refuse('한 책상에는 2장까지 붙일 수 있어요. 앞의 것을 떼고 맡겨 주세요.');
+      const at = Math.floor(now()), row: CatMailRow = { id: crypto.randomUUID(), to, body: text, color, at, due: at + (600 + Math.floor(Math.random() * 1801)) * 1000 };
+      mail[caller] = row;
+      return { ok: true, mail: { to, color, text, at, due: row.due } };
+    }),
+    /** 그 사람의 책상으로 갈 때가 된 쪽지를 붙인다(서버의 office_session_cat_post). 붙었을 때만 쪽지 표의 신호가 나간다. */
+    catPost: (me: string | null, to: unknown): Promise<OfficeAnswer<unknown>> => call((tables, signal) => {
+      person(tables, me);
+      if (typeof to !== 'string' || !isUser(to) || !canEnter(tables, to)) return refuse(MAIL_WHO);
+      const mail = tables.cat?.mail ?? {}, came = Object.entries(mail).filter(([, row]) => row.to === to && row.due <= now() + 60_000).sort(([, a], [, b]) => a.due - b.due || (a.id < b.id ? -1 : 1));
+      if (!came.length) return { n: 0 };
+      for (const [from, row] of came) {
+        delete mail[from];
+        (tables.stickies ??= []).push({ id: row.id, desk: to, body: row.body, color: row.color, by: from, at: new Date(now()).toISOString() });
+      }
+      catNote(tables, [['mail', came.length, to]]);
+      signal('scene');
+      return { n: came.length };
     }),
     /** 조절판(서버의 office_session_cat_tune). 사무실의 주인만. */
     catTune: (me: string | null, tune: unknown): Promise<OfficeAnswer<unknown>> => call((tables) => {
@@ -870,9 +941,9 @@ const OFFLINE = '서버에 닿지 못했어요. 인터넷 연결을 확인해 �
 const NOT_READY = '서버에 같이 있기 자리가 아직 준비되지 않았어요.';
 
 const CALLS = ['access', 'viewerSet', 'liveSet', 'sync', 'sceneSave', 'meSave', 'titleSet', 'doodleSave', 'stickyAdd', 'stickyRemove', 'looseSet', 'chatSend', 'chatRead', 'stickyAddAt', 'stickyMove', 'decoSave', 'kitRead', 'kitSave', 'noprankSet',
-  'catRead', 'catAdd', 'catMess', 'catTune', 'actsRead', 'actsSave'] as const;
+  'catRead', 'catAdd', 'catMess', 'catTune', 'catMail', 'catPost', 'catDiary', 'actsRead', 'actsSave'] as const;
 type ServerCall = (typeof CALLS)[number];
-const READS: readonly ServerCall[] = ['access', 'sync', 'chatRead', 'kitRead', 'catRead', 'actsRead'];
+const READS: readonly ServerCall[] = ['access', 'sync', 'chatRead', 'kitRead', 'catRead', 'catDiary', 'actsRead'];
 
 /** 로그인한 계정. assertCurrent 는 그 로그인이 끝났으면 던진다. */
 export interface OfficePreviewSession { actor: { id: string }; assertCurrent(): void }
@@ -890,7 +961,7 @@ export interface OfficeTogetherBridgeOptions {
 export type OfficeTogetherBridgeApi = Required<Pick<ElectronAPI,
   | 'officeAccessGet' | 'officeAccessSetViewer' | 'officeAccessSetLive' | 'onOfficeAccessChanged' | 'officeSceneSync' | 'officeSceneSave' | 'officeMeSave' | 'officeTitleSet'
   | 'officeDoodleSave' | 'officeDoodleSaveFine' | 'officeStickyAdd' | 'officeStickyRemove' | 'officeLooseSet' | 'officeStickyAddAt' | 'officeStickyMove' | 'officeDecoSave'
-  | 'officeChatSend' | 'officeChatRead' | 'officeKitRead' | 'officeKitSave' | 'officeNoPrankSet' | 'officeCatRead' | 'officeCatAdd' | 'officeCatMess' | 'officeCatTune' | 'officeActsRead' | 'officeActsSave' | 'officeActsSeen' | 'officeSyncFileGet' | 'officeSyncFilePut' | 'officeLayoutKeep' | 'officeArtKeep' | 'officeLayoutSavedAt'
+  | 'officeChatSend' | 'officeChatRead' | 'officeKitRead' | 'officeKitSave' | 'officeNoPrankSet' | 'officeCatRead' | 'officeCatAdd' | 'officeCatMess' | 'officeCatTune' | 'officeCatMail' | 'officeCatPost' | 'officeCatDiary' | 'officeActsRead' | 'officeActsSave' | 'officeActsSeen' | 'officeSyncFileGet' | 'officeSyncFilePut' | 'officeLayoutKeep' | 'officeArtKeep' | 'officeLayoutSavedAt'
   | 'officeLiveWatch' | 'officeLiveMove' | 'officeLiveDeed' | 'officeLiveMeter' | 'onOfficeLive'
   | 'crazyLiveOpen' | 'crazyLiveSend' | 'crazyLiveClose' | 'crazyLiveShare' | 'onCrazyLive'>>;
 /**
@@ -1130,6 +1201,12 @@ export function createOfficeTogetherBridge(options: OfficeTogetherBridgeOptions)
     officeCatAdd: (done, as) => through('catAdd', as, (me) => server.catAdd(me, done), parseOfficeCatMe),
     officeCatMess: (rows, index, count, as) => through('catMess', as, (me) => server.catMess(me, rows, index, count), (said) => (isRecord(said) && typeof said.ok === 'boolean' && isInteger(said.n) ? { ok: said.ok, n: said.n } : null)),
     officeCatTune: (tune, as) => through('catTune', as, (me) => server.catTune(me, tune), (said) => { const now = isRecord(said) ? parseOfficeCatTune(said.tune) : null; return now && { ok: true as const, tune: now }; }),
+    officeCatMail: (to, text, color, as) => through('catMail', as, (me) => server.catMail(me, to, text, color), (said) => {
+      const mail = isRecord(said) && said.mail !== null ? parseOfficeCatMail(said.mail) : null;
+      return (to === null) === (mail === null) ? { mail } : null;
+    }),
+    officeCatPost: (to, as) => through('catPost', as, (me) => server.catPost(me, to), (said) => (isRecord(said) && isInteger(said.n) ? { n: said.n } : null)),
+    officeCatDiary: (as) => through('catDiary', as, (me) => server.catDiary(me), parseOfficeCatDiary),
 
     officeLiveWatch: async (on, at, plays, badge) => { listen(); const session = sessionNow(); if (session || !on) live.watch(on ? session!.actor.id : null, at, plays, badge); },
     officeLiveMove: (move) => { const session = sessionNow(); if (session) live.move(session.actor.id, move); },

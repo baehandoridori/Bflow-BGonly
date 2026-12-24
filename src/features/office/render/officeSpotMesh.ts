@@ -12,6 +12,7 @@ import { OFFICE_SCREEN_FACE_Z, officeDoodleScreen, officeScreenSpots } from '../
 import { createOfficePixels, fillOfficeRect, officeShade } from '../domain/officePixels.ts';
 import type { OfficePixels } from '../domain/officePixels.ts';
 import { OFFICE_SCREEN_DARK, OFFICE_STICKY_SIDE, officeDeskPaperPlace } from '../domain/officeSpot.ts';
+import type { OfficeDeskPaper } from '../domain/officeSpot.ts';
 import type { OfficeDeskTop } from './OfficeScene.ts';
 import type { OfficeFurnitureKit } from './officeFurnitureMesh.ts';
 
@@ -22,6 +23,13 @@ const SIGN_FACE = '#f1efe9', SIGN_INK = '#2b2d3a', SIGN_DOTS = 400;
 
 /** 모니터가 없는 책상의 윗면 뒤쪽: 쪽지를 눕히는 높이와, 쪽지 · 팻말이 서는 깊이. */
 const BARE_Y = 0.774, BARE_Z = -0.36;
+
+/** 자리 없이 붙는 쪽지가 한 장 더 오면 설 자리(책상의 템플릿 좌표 — 종이의 아래 가운데). 고양이가 물어 온 쪽지를 여기에 붙인다. */
+export function officeNextPaper(screens: number, papers: readonly OfficeDeskPaper[]): { x: number; y: number; z: number } {
+  const spots = officeScreenSpots(screens), main = officeDoodleScreen(spots.length), face = main === null ? null : spots[main];
+  const lined = papers.slice(0, PAPERS).filter((one) => !(face && officeDeskPaperPlace(one))).length;
+  return { x: (face?.x ?? 0) + lined / 2 * PAPER_STEP, y: face ? face.y + face.h - 0.033 : BARE_Y, z: face ? OFFICE_SCREEN_FACE_Z + 0.007 + PAPER_THICK / 2 : BARE_Z };
+}
 
 /** 책상 하나에 걸린 것(낙서 · 쪽지 · 휴가 팻말)을 그 책상의 묶음 안에 짓는다. 좌표는 책상의 템플릿 좌표다. */
 export function buildOfficeSpot(kit: OfficeFurnitureKit, parent: Group, top: OfficeDeskTop): void {

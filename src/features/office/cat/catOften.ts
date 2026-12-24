@@ -104,6 +104,23 @@ export const CAT_BURY = { reach: 6, gap: 25_000 } as const;
 /** 자리 뺏기: 제 의자에서 일어나 이만큼(칸) 멀어질 때마다 이만큼의 몫으로, 이만큼(ms) 만에 한 번, 이만큼(칸) 안에 있던 고양이가 그 의자를 차지한다. stay 는 초. */
 export const CAT_STEAL = { far: 4, odds: 0.4, gap: 20 * CAT_MINUTE, reach: 18, stay: [120, 300] } as const;
 
+// ─── 낚싯대(catBait.ts · 휘두르는 사람의 PC 가 정한다) ───
+
+/**
+ * 휘두르는 간격(ms) · 고양이가 알아보는 거리(칸) · 자다가 깨어 덤빌 몫 · 이만큼(ms) 안에 또 휘두르면 이어진 것이다 · 이어서 이만큼 휘두르면 싫증을 내기
+ * 시작한다 · 끝을 떨어뜨리는 거리(칸) · 고양이가 놓친 끝이 아기 고양이의 품에 들어갈 몫. grab 과 air 는 끝마다(마우스 · 깃털 · 물고기 인형) 한 번에 잡을 몫과,
+ * 뛰는 순간 높이 채어 올려 공중에서 잡게 할 몫이다. 깃털이 제일 잘 잡히고, 마우스는 무거워 거의 뜨지 않는다.
+ */
+export const CAT_ROD = { every: 1_200, reach: 9, wake: 0.34, again: 9_000, bored: 7, near: 0.9, far: 2.3, kid: 0.13, grab: [0.44, 0.64, 0.4], air: [0.08, 0.5, 0.34] } as const;
+
+// ─── 고양이 우편(catMail.ts · 맡긴 사람의 PC 와, 가져다줄 때가 됐을 때 순서가 앞선 PC 가 정한다) ───
+
+/**
+ * 막 들어온 사람은 이만큼(ms) 기다린다(아무도 없는 사이에 때가 지났으면, 들어온 사람이 보는 앞에서 가져다준다) · 하던 일이 끝난 뒤 나서기까지(ms) · 쪽지가 손에서
+ * 입으로, 입에서 책상으로 가는 시간(ms).
+ */
+export const CAT_MAIL = { settle: 20_000, pause: 1_500, fly: 500 } as const;
+
 // ─── 책상 물건 ───
 
 /** 고양이가 떨어뜨려 바닥에 있는 책상 물건은 이만큼까지, 한 번에는 이만큼까지. 잡동사니는 화면에 이만큼까지, 이만큼(ms) 지나면 사라진다. */
@@ -115,3 +132,30 @@ export const CAT_TAP_AHEAD = 3_000;
 
 /** 초당 칸: 걷기 · 달리기. 한 번에 뛰어오르는 높이(칸)와, 뛰는 동안 바닥에서 갈 수 있는 거리. */
 export const CAT_GAIT = { walk: 1.6, run: 5.5, up: 2.3, across: 1.9 } as const;
+
+/**
+ * 안 던져지는 고양이(ms): 사람이 몸을 젖히고 · 내밀고 · 고양이가 얼굴에 달라붙어 있고 · 뛰어내린다. 그동안 사람은 앞이 안 보여 이만큼(칸)까지 좌우로
+ * 허둥댄다. 뛰어내리기 시작하는 높이와, 내려서는 자리(그 사람의 옆으로 · 앞으로 몇 칸).
+ */
+export const CAT_CLING = { wind: 400, push: 200, stuck: 4_300, off: 420, sway: 0.5, up: 0.6, aside: 0.7, front: 0.3 } as const;
+
+/** 단체 사진: 사진 모드를 켠 사람에게 다시 오기까지(ms)와, 와서 머무는 시간(초). */
+export const CAT_POSE = { gap: 20_000, stay: 45 } as const;
+
+// ─── 아기 고양이(kittenDay.ts · kittenPlay.ts) ───
+
+/** 아기 고양이의 하루를 바꾸는 숫자(이 묶음과 kittenDay.ts)를 고치면 하나 올린다. 까만 고양이의 시간표는 그대로다. */
+export const KITTEN_RULES = 1;
+/** 초당 칸: 뒤뚱뒤뚱 · 허둥지둥. */
+export const KITTEN_GAIT = { walk: 1.35, run: 3.2 } as const;
+/**
+ * 곁에 있다가 한 번 움직일 때마다의 몫: 딴 데로 새기 · 제자리에서 돌다 쓰러지기 · 까만 고양이에게 비비기 · 그냥 쓰러지기 · 폴짝 뛰기. 그리고 책상에서
+ * 떨어지는 것에 놀라 넘어질 몫 · 불렀을 때 엉뚱한 데로 먼저 달려갈 몫.
+ */
+export const KITTEN_ODDS = { stray: 0.15, spin: 0.075, rub: 0.06, flop: 0.05, hop: 0.09, startle: 0.6, lost: 0.35 } as const;
+/** 까만 고양이가 이만큼(ms) 넘게 더 몸을 말고 있을 때 이 높이(칸)까지의 자리에서만 등에 올라가 잔다. */
+export const KITTEN_NEST = { least: 26_000, high: 0.6 } as const;
+/** 헬리콥터: 이만큼(ms) 안에 누른 사람을 함께 세고, 사람 수마다 이 높이(칸)까지 떠오른다. 혼자 세 번 누르면 첫 높이다. */
+export const KITTEN_HELI = { window: 3_000, high: [0.32, 1, 1.5, 1.9, 2.3] } as const;
+/** 머리 위에 올라타는 하트의 수와, 타고 다닐 수 있는 가장 긴 시간(ms). */
+export const KITTEN_RIDE = { stage: 4, most: 30 * CAT_MINUTE } as const;

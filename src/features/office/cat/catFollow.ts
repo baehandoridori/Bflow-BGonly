@@ -145,20 +145,27 @@ export class CatFollow {
   }
 }
 
+/** 걷기 시작하는 거리와 멈추는 거리(칸). 달리 두어 문턱에서 떨지 않는다. */
+const HEEL = { go: 1.45, near: 1 } as const;
+
 /** 사람을 졸졸 따라간다: 곁에 있으면 올려다보고, 멀어지면 걸어서 · 더 멀면 뛰어서 쫓는다. */
 export class CatHeel {
+  private readonly gap: { go: number; near: number };
   private at: { x: number; z: number; dir: CatDir; now: number } | null = null;
   private walked = 0;
   private ran = 0;
   private still = 0;
 
+  constructor(gap: { go: number; near: number } = HEEL) { this.gap = gap; }
+
+  /** 걷고 있나. */
+  get going(): boolean { return this.at !== null && this.still === 0; }
   reset(): void { this.at = null; }
 
   step(who: CatPoint, from: CatPoint & { dir?: CatDir }, now: number, land: CatLand, step: CatStep): CatSeen {
     const was = this.at ?? { x: from.x, z: from.z, dir: from.dir ?? 0, now }, dt = Math.min(0.2, Math.max(0, now - was.now) / 1000), far = catFar(was.x, was.z, who.x, who.z);
     const base = { y: 0, ground: 0, step };
-    // 걷기 시작하는 거리와 멈추는 거리를 달리 둔다(문턱에서 떨지 않게).
-    const go = far > (this.still > 0 ? 1.45 : 1.0), path = go ? land.path({ x: was.x, z: was.z }, land.near(who.x, who.z, 2) ?? who) : null;
+    const go = far > (this.still > 0 ? this.gap.go : this.gap.near), path = go ? land.path({ x: was.x, z: was.z }, land.near(who.x, who.z, 2) ?? who) : null;
     if (!go || !path || path.far < 0.05) {
       this.still += dt;
       const dir = catDirOf(who.x - was.x, who.z - was.z, was.dir);

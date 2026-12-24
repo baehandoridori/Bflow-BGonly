@@ -404,6 +404,10 @@ export function registerOfficeServerIpc(deps: OfficeServerIpcDependencies) {
   ipc.handle('office-cat:add', async (_event, done, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.catAdd(me, done), asIs));
   ipc.handle('office-cat:mess', async (_event, rows, index, count, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.catMess(me, rows, index, count), asIs));
   ipc.handle('office-cat:tune', async (_event, tune, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.catTune(me, tune), asIs));
+  // 셋째 차례(v1.193.0 — 고양이 우편과 아기 고양이의 일기). 이 서버 글만 없는 서버면 둘만 쉰다.
+  ipc.handle('office-cat:mail', async (_event, to, text, color, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.catMail(me, to, text, color), asIs));
+  ipc.handle('office-cat:post', async (_event, to, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.catPost(me, to), asIs));
+  ipc.handle('office-cat:diary', async (_event, as, epoch) => call({ epoch, claim: { as }, write: false, later: true }, (me) => store.catDiary(me), asIs));
 
   return {
     /** 서버가 '출입이 바뀌었을 수 있다'고 했거나 실시간이 다시 붙었다. */

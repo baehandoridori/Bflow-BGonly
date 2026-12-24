@@ -875,7 +875,7 @@ export default function OfficeView() {
   // 고양이: 무대에 줄 것과 이름표 · 수첩(cat/useOfficeCat.tsx).
   const openCat = useCallback(() => { keepMyDesk(); setSide(null); setOpen({ type: 'cat', from: null }); }, [keepMyDesk]);
   const cat = useOfficeCat({
-    me: userId, owner: canEdit, shown, open: open?.type === 'cat' && problem === 'none', onOpen: openCat, onClose: () => setOpen(null), say,
+    me: userId, owner: canEdit, shown, open: open?.type === 'cat' && problem === 'none', onOpen: openCat, onClose: () => setOpen(null), say, mates: members,
     nameOf: (id) => usersRef.current.find((one) => one.id === id)?.name ?? '',
     artOf: (id) => wornArt(id, userId, id === userId ? art?.getState().avatar : membersRef.current.find((one) => one.id === id)?.avatar) ?? null,
   });

@@ -13,7 +13,7 @@ export interface CatBit { w: number; h: number; data: Uint8ClampedArray }
 export type CatEmote = 'heart' | 'z' | 'bang' | 'dots' | 'ask';
 
 /** 색표와 줄 글자. */
-type Sketch = readonly [colors: Readonly<Record<string, string>>, rows: readonly string[]];
+export type Sketch = readonly [colors: Readonly<Record<string, string>>, rows: readonly string[]];
 
 const EMOTES: Record<CatEmote, Sketch> = {
   heart: [{ a: '#ff6b81', b: '#ffb3bf', o: '#7c2338' }, [
@@ -254,7 +254,8 @@ const EXTRA: Readonly<Record<string, Sketch>> = {
 };
 
 const baked = new Map<Sketch, CatBit>();
-function bake(sketch: Sketch): CatBit {
+/** 글자로 적은 도트를 그림으로 만든다. 같은 것은 한 번만 만든다. */
+export function bake(sketch: Sketch): CatBit {
   const had = baked.get(sketch);
   if (had) return had;
   const [colors, rows] = sketch, bit = createOfficePixels(rows[0].length, rows.length);

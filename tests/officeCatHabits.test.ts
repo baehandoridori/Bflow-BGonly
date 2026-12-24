@@ -6,13 +6,15 @@ import { OFFICE_CAT_TUNE } from '../src/shared/officeCat.ts';
 import type { OfficeCatStage } from '../src/shared/officeCat.ts';
 import { catDaily, catPlayOf } from '../src/features/office/cat/catAnchor.ts';
 import type { CatAnchor, CatPlay } from '../src/features/office/cat/catAnchor.ts';
-import { catFar } from '../src/features/office/cat/catDice.ts';
+import { catFar, catSeed } from '../src/features/office/cat/catDice.ts';
 import { catBoxAt } from '../src/features/office/cat/catHabits.ts';
 import { CAT_CRATE, catToday } from '../src/features/office/cat/catCrate.ts';
 import type { CatCrate } from '../src/features/office/cat/catCrate.ts';
 import { catDayOf, catSlotKind, catSlotPlan, catSlotStart } from '../src/features/office/cat/catDay.ts';
 import type { CatWorld } from '../src/features/office/cat/catDay.ts';
-import { catDoing } from '../src/features/office/cat/catDoing.ts';
+import { catDoing, kittenDoing } from '../src/features/office/cat/catDoing.ts';
+import { kittenAlong, kittenHome } from '../src/features/office/cat/kittenDay.ts';
+import { kittenPlayOf, kittenSeenAt } from '../src/features/office/cat/kittenPlay.ts';
 import { CatFollow } from '../src/features/office/cat/catFollow.ts';
 import type { CatShown } from '../src/features/office/cat/catFollow.ts';
 import { CAT_STEP, buildCatLand } from '../src/features/office/cat/catLand.ts';
@@ -345,7 +347,7 @@ test('수첩의 지금: 하루와 반응의 어느 줄에도 온전한 한 문�
   const world = worldOf(catSunOffice()), names: Record<string, string> = { 'user-a': '가온', 'user-b': '나래' }, said = new Set<string>();
   const read = (land: CatLand, plan: CatPlan, play: CatPlay | null, me = 'user-b') => {
     for (const step of plan.steps) for (const part of [0.02, 0.6]) {
-      const { feeling, doing } = catDoing({ seen: catSeenAt(plan, step.t0 + (step.t1 - step.t0) * part), play, tie: null, land, me, nameOf: (u) => names[u] ?? '다솜', roomOf: (x, z) => land.grid.rooms[officeRoomAt(land.grid, Math.floor(x), Math.floor(z))]?.name ?? '' });
+      const at = step.t0 + (step.t1 - step.t0) * part, { feeling, doing } = catDoing({ at, seen: catSeenAt(plan, at), play, tie: null, land, me, nameOf: (u) => names[u] ?? '다솜', roomOf: (x, z) => land.grid.rooms[officeRoomAt(land.grid, Math.floor(x), Math.floor(z))]?.name ?? '' });
       assert.match(doing, /^[가-힣0-9 ']+어요$|^[가-힣0-9 ']+해요$/, doing); assert.doesNotMatch(doing, / {2}/); assert.ok(['sleepy', 'excited', 'bored', 'aloof', 'relaxed'].includes(feeling));
       said.add(doing);
     }
@@ -363,9 +365,38 @@ test('수첩의 지금: 하루와 반응의 어느 줄에도 온전한 한 문�
   assert.ok(tell(bury, 'user-a').includes('내 방구를 열심히 묻고 있어요'));
   for (const words of ['가온 님 의자를 노리고 있어요', '가온 님 의자를 차지하고 앉아 있어요']) assert.ok(tell(seat, 'user-b').includes(words), `${words}: ${tell(seat, 'user-b')}`);
   assert.ok(tell({ ...seat, m: 1 }, 'user-a').includes('나에게 의자를 비켜 주고 빤히 보고 있어요'));
+
+  // the third turn: the post, the rod, the box that somebody opened
+  const mail = { a: 'mail', p: 'desk-n1', g: 0, w: 900, to: [12.5, 7.5] } as Partial<CatAnchor>, post = { a: 'post', p: 'desk-n1', g: 0, to: [5, 6.5] } as Partial<CatAnchor>, swing = { a: 'swing', g: 1, to: [12.5, 7.5], l: 3 } as Partial<CatAnchor>, meet = { a: 'meet', to: [12.5, 7.5], m: 0, w: 22 } as Partial<CatAnchor>;
+  const { owner } = land.homes.find((one) => one.desk === 'desk-n1') as { owner: string };
+  for (const [what, me, words] of [
+    [mail, 'user-a', '내 쪽지를 받으러 오고 있어요'], [mail, 'user-b', '가온 님의 쪽지를 받으러 가고 있어요'], [mail, 'user-b', '쪽지를 물고 딴청을 피우고 있어요'],
+    [{ ...mail, w: undefined }, 'user-a', '맡았던 쪽지를 나에게 돌려주고 있어요'], [{ ...mail, w: undefined }, 'user-b', '가온 님에게 맡았던 쪽지를 돌려주고 있어요'],
+    [post, owner, '내 책상에 쪽지를 가져왔어요'], [post, 'user-f', '다솜 님 책상에 쪽지를 가져다주고 있어요'],
+    [swing, 'user-a', '내가 흔드는 낚싯대에 덤비고 있어요'], [swing, 'user-b', '가온 님이 흔드는 낚싯대에 덤비고 있어요'],
+    [meet, 'user-a', '수상한 상자를 지켜보고 있어요'], [meet, 'user-b', '가온 님에게 온 상자를 지켜보고 있어요'],
+  ] as const) assert.ok(tell(what as Partial<CatAnchor>, me).includes(words), `${words}: ${tell(what as Partial<CatAnchor>, me)}`);
 });
 
 // ─── 우는 입 ───
+
+test('수첩의 아기 고양이: 어느 줄에도 이름 밑의 한마디가 있고, 누가 데리고 있는지와 정대준의 등을 알아본다', () => {
+  const world = worldOf(), day = TODAY, said = new Set<string>(), nameOf = () => '다솜', more = { heels: false, me: 'user-a', nameOf };
+  for (let n = day; n < day + 3; n++) for (let k = 0; k < 144; k += 2) {
+    const big = catSlotPlan(world, n, k), home = kittenHome(world, n, k);
+    assert.ok(big && home);
+    const plan = kittenAlong(world, big, { t: catSlotStart(n, k), ...home }, catSeed('slot', n, k));
+    for (const step of plan.steps) {
+      const line = kittenDoing({ ...more, seen: kittenSeenAt(plan, (step.t0 + step.t1) / 2), play: null });
+      assert.ok(line.length >= 2 && line.length <= 16 && !/undefined|null|NaN|[.]$/.test(line), line);
+      said.add(line);
+    }
+  }
+  for (const line of ['정대준 등에서 낮잠', '뒤뚱뒤뚱 걷는 중', '넘어짐', '갸웃거리는 중']) assert.ok(said.has(line), line);
+  const play = (a: string, extra: object = {}) => kittenPlayOf(world, { k: 'd', c: 1, a, n: 5, t: 0, r: 3, u: 'user-b', x: 9.5, z: 8.5, ...extra } as never), now = (one: ReturnType<typeof play>, t: number, own = {}) => kittenDoing({ ...more, ...own, seen: kittenSeenAt(one.plan, t), play: one });
+  assert.deepEqual([now(play('lift'), 10), now(play('lift', { u: 'user-a' }), 10), now(play('lift', { m: 1 }), 10), now(play('heli', { i: 2 }), 100), now(play('heli', { i: 2 }), 2_600)], ['다솜 님 품 안', '내 품 안', '다솜 님 머리 위', '날려는 중', '날고 있음']);
+  assert.equal(kittenDoing({ ...more, heels: true, seen: kittenSeenAt(play('sit').plan, 10), play: null }), '졸졸 따라가는 중');
+});
 
 test('울면 입이 벌어지고, 다물면 원래 얼굴이다', () => {
   const at = here({ step: { t0: 0, t1: 5000, move: 'gaze', x: 0, z: 0, y: 0, dir: 0 }, opts: { eyes: { open: 1 } } }), of = (sing: Parameters<typeof catPose>[1]['sing']) => catPose(at, { yaw: 0, fish: null, twitch: null, held: null, reduce: false, sing }).frame.opts;

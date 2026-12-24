@@ -591,6 +591,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   officeCatAdd: (done: unknown, as: string) => ipcRenderer.invoke('office-cat:add', done, as, canonicalSessionEpoch),
   officeCatMess: (rows: unknown, index: number | null, count: number | null, as: string) => ipcRenderer.invoke('office-cat:mess', rows, index, count, as, canonicalSessionEpoch),
   officeCatTune: (tune: unknown, as: string) => ipcRenderer.invoke('office-cat:tune', tune, as, canonicalSessionEpoch),
+  // 고양이 우편과 아기 고양이의 일기(v1.193.0). to 가 null 이면 내가 맡긴 쪽지를 되돌려 받는다.
+  officeCatMail: (to: string | null, text: string | null, color: string | null, as: string) => ipcRenderer.invoke('office-cat:mail', to, text, color, as, canonicalSessionEpoch),
+  officeCatPost: (to: string, as: string) => ipcRenderer.invoke('office-cat:post', to, as, canonicalSessionEpoch),
+  officeCatDiary: (as: string) => ipcRenderer.invoke('office-cat:diary', as, canonicalSessionEpoch),
   // 내 캐릭터의 액팅(v1.187.0): 이 PC 의 조각 파일들(옷 한 벌마다 하나). 글은 화면이 만든 그대로다.
   officeActsAll: (as: string) => ipcRenderer.invoke('office-acts:all', as, canonicalSessionEpoch),
   officeActsPut: (piece: string, text: string | null, as: string) => ipcRenderer.invoke('office-acts:put', piece, text, as, canonicalSessionEpoch),

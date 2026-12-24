@@ -9,6 +9,8 @@
  */
 import type { OfficeCatAnchor, OfficeCatStage } from '../../../shared/officeCat.ts';
 import { OFFICE_CAT_STAGES } from '../../../shared/officeCat.ts';
+import { catBaited } from './catBait.ts';
+import type { CatBait } from './catBait.ts';
 import { catToday } from './catCrate.ts';
 import { catClamp, catDice, catDraw, catFar } from './catDice.ts';
 import { catCrashSteps, catSpotOf } from './catCrash.ts';
@@ -18,25 +20,33 @@ import type { CatBigKind, CatWorld } from './catDay.ts';
 import { catBoxAt } from './catHabits.ts';
 import { CAT_STEP, catBeside, catDirOf, catDirOfFacing, catSpotAt } from './catLand.ts';
 import type { CatDir, CatLand, CatPoint } from './catLand.ts';
-import { CAT_FOLLOW, CAT_GIFT_WAIT, CAT_LAP, CAT_SLOT } from './catOften.ts';
+import { CAT_CLING, CAT_FOLLOW, CAT_GAIT, CAT_GIFT_WAIT, CAT_LAP, CAT_MAIL, CAT_SLOT } from './catOften.ts';
+import { CAT_MEET, CAT_MEET_AT, CAT_MEET_COME, catParcelAt, catParcelDir, catParcelWay } from './catParcel.ts';
 import { CAT_LEAP, CatRoute, catLine } from './catPlan.ts';
-import type { CatEmoteName, CatPlan, CatStep } from './catPlan.ts';
+import type { CatEmoteName, CatPlace, CatPlan, CatStep } from './catPlan.ts';
 
 /** 받은 기준점: 처음 한 사람(u)이 늘 있다. */
 export interface CatAnchor extends OfficeCatAnchor { u: string }
 
-/** 사람에게 붙어 있는 동안: 들려 있거나(lift) 졸졸 따라간다(greet). 자리는 그 사람에게서 얻는다. */
-export interface CatTie { kind: 'lift' | 'greet'; u: string; from: number; until: number }
+/** 사람에게 붙어 있는 동안: 들려 있거나(lift) 졸졸 따라가거나(greet) 얼굴에 달라붙어 있다(cling). 자리는 그 사람에게서 얻는다. */
+export interface CatTie { kind: 'lift' | 'greet' | 'cling'; u: string; from: number; until: number }
+
+/** 쪽지 한 장이 자리를 옮기는 때(ms)와 그 두 끝(우편): 고양이의 입이면 null 이다. 사람의 손에서 오거나 책상으로 갈 때는 그 자리다. */
+export interface CatPaper { at: number; g: number; from: CatPlace | null; to: CatPlace | null }
 
 export interface CatPlay {
   anchor: CatAnchor;
   /** 반응과 그 뒤의 시간표를 이은 계획. 붙어 있는 동안의 앞부분(달려가기)도 여기 있다. */
   plan: CatPlan;
+  /** 책상의 물건을 보고 고쳐 앉기 전의 계획(고쳤을 때만). */
+  first?: CatPlan;
   tie: CatTie | null;
   /** 반응이 끝나는 때와, 이 계획이 끝나고 보통 시간표가 되는 때. */
   busy: number; until: number;
-  /** 우당탕탕이면 무엇이 언제 떨어지나. */
-  crash: CatCrashDone | null;
+  /** 우당탕탕이면 무엇이 언제 떨어지나 · 낚싯대면 줄 끝이 어떻게 움직이고 누가 잡나. */
+  crash: CatCrashDone | null; bait: CatBait | null;
+  /** 우편이면 쪽지가 언제 어디로 가나 · 첫 만남이면 상자의 뚜껑이 들썩이기 시작하는 때(catParcel.ts 의 CAT_MEET 가 여기서부터 잰다). */
+  paper?: CatPaper; zero?: number;
 }
 
 export const CAT_BIG_ORDER: readonly CatBigKind[] = ['dash', 'shelf', 'stare'];
@@ -89,11 +99,13 @@ function slipAway(route: CatRoute, who: CatPoint, far: number, r: number, gait: 
 
 /** 그 사람 곁으로 간다. 닿을 수 없으면 false. */
 function comeTo(route: CatRoute, who: CatPoint, more: Parameters<CatRoute['floor']>[2] = {}, gait: 'walk' | 'run' | 'fit' = 'fit'): boolean {
-  const at = catBeside(route.land, who, route);
+  const at = catBeside(route.land, who, route, 0.8, route.other);
   if (!at) return false;
   return route.floor(at, gait === 'fit' ? (catFar(at.x, at.z, route.x, route.z) > 7 ? 'run' : 'walk') : gait, more);
 }
 const facing = (route: CatRoute, who: CatPoint): CatDir => catDirOf(who.x - route.x, who.z - route.z, route.dir);
+/** 그 사람이 쪽지를 내민 손: 고양이 쪽으로, 허리 높이. */
+const handOf = (route: CatRoute, who: CatPoint): CatPlace => ({ x: who.x + (route.x - who.x) * 0.36, y: 0.62, z: who.z + (route.z - who.z) * 0.36 });
 
 /** 곁에서 쉰다: 앉아 있다가 식빵을 굽고, 오래면 잔다. */
 function rest(route: CatRoute, ms: number, r: number): void {
@@ -127,10 +139,13 @@ function squat(route: CatRoute, ms: number, r: number): void {
 export function catPlayOf(world: CatWorld, a: CatAnchor): CatPlay {
   const land = catToday(world.land, catDayOf(a.t)), y = a.y ?? 0, spot = catBoxAt(land, a.x, a.z, y) ?? catSunAt(world, a.t, a.x, a.z, y) ?? catSpotAt(land, a.x, a.z, y), who = point(a.to) ?? { x: a.x, z: a.z + 1 };
   const route = new CatRoute(land, a.t, { x: a.x, z: a.z, y, dir: spot?.dir ?? catDirOf(who.x - a.x, who.z - a.z, 0), spot }), stay = (a.w ?? 0) * 1000, stage = a.l ?? 1;
-  let tie: CatTie | null = null, crash: CatCrashDone | null = null;
+  // 아기 고양이가 벌써 그 사람 곁에 와 있으면 그 자리는 비킨다.
+  if (a.j) route.other = { x: a.j[0], z: a.j[1] };
+  let tie: CatTie | null = null, crash: CatCrashDone | null = null, bait: CatBait | null = null, paper: CatPaper | undefined, zero: number | undefined;
 
   switch (a.a) {
     case 'pet': petted(route, a, who); if (stay) rest(route, stay, a.r); break;
+    case 'swing': bait = catBaited(route, a, who); rest(route, 6_000, a.r); break;
     case 'enough': {
       const toward = facing(route, who);
       route.act('swat', 700, { dir: toward, beat: [0.42, 1], emotes: [['bang', 120]], voice: [['hiss', 90]] });
@@ -199,7 +214,16 @@ export function catPlayOf(world: CatWorld, a: CatAnchor): CatPlay {
       break;
     }
     case 'lift': tie = { kind: 'lift', u: a.u, from: a.t, until: a.t + catHoldFor(a.l) }; break;
+    // 던지려 했다: 던져지지 않는다.
+    case 'cling': tie = { kind: 'cling', u: a.u, from: a.t, until: a.t + CAT_CLING.wind + CAT_CLING.push + CAT_CLING.stuck }; break;
     case 'sit':
+      // 얼굴에서 뛰어내린다: 적힌 자리가 내려설 바닥이다(모르는 앱은 그 자리에 그만큼 서 있는다).
+      if (a.m === 2) {
+        Object.assign(route, { x: who.x, z: who.z, y: CAT_CLING.up, spot: null });
+        route.leap({ x: a.x, z: a.z, y: 0 }, CAT_CLING.off, 0.2);
+        if (stay) rest(route, stay, a.r);
+        break;
+      }
       // 무릎이나 품에서 놓였다: 바닥부터 딛는다.
       if (y > 0 && !spot) route.down();
       if (a.m === 1) route.act('puff', 420, { dir: facing(route, who) }).act('groom', 2600, { dir: 1 }); else route.act('stand', 420);
@@ -231,6 +255,57 @@ export function catPlayOf(world: CatWorld, a: CatAnchor): CatPlay {
       if (route.goto(chair)) squat(route, stay, a.r);
       break;
     }
+    case 'mail': {
+      // 쪽지를 맡긴다(w 가 가져다줄 때까지의 초). w 가 없으면 맡겼던 것을 되돌려 준다.
+      const g = a.g ?? 0;
+      if (a.m) route.act('yawn', 1_800, { way: 'twitch' }); else route.act(route.y > 0 || spot ? 'gaze' : 'stand', 420, { way: 'twitch', dir: facing(route, who) });
+      comeTo(route, who, a.w ? {} : { way: 'carry' });
+      const dir = facing(route, who), hand = handOf(route, who);
+      if (!a.w) {
+        route.act('stand', 620, { dir, way: 'carry' });
+        paper = { at: route.t, g, from: null, to: hand };
+        route.act('gaze', 2_600, { dir, way: 'proud', opts: { up: 0.1 } });
+        rest(route, 6_000, a.r);
+        break;
+      }
+      // 올려다보고 냄새를 맡아 보고 문다. 그러고는 곧바로 가져다주지 않는다: 몇 칸 비켜 가서 세수부터 한다.
+      route.act('gaze', 1_000, { dir, opts: { up: 0.34 }, voice: [['ask', 160]] }).act('stand', 1_100, { dir, way: 'sniff' });
+      paper = { at: route.t, g, from: hand, to: null };
+      route.act('stand', 700, { dir, way: 'carry' });
+      slipAway(route, who, 2.6, a.r);
+      route.act('gaze', 1_700, { dir: 0, look: Math.floor(catDraw(a.r, 'where') * 0x7fffffff) }).act('groom', 6_200, { dir: 1 });
+      break;
+    }
+    case 'post': {
+      // 맡아 둔 쪽지를 그 책상(p)에 붙인다. 오르지 않는 책상이면 앞 바닥(to)에서 한다.
+      const home = land.homes.find((one) => one.desk === a.p) ?? { ...who, y: 0.74 }, tops = land.by.desk.filter((one) => one.prop === a.p), top = tops[Math.floor(catDraw(a.r, 'top') * tops.length)];
+      if (a.m) route.act('yawn', 2_000).act('stretch', 2_400);
+      if (!top || !route.goto(top)) route.floor(who);
+      const dir = catDirOf(home.x - route.x, home.z - route.z, route.dir);
+      route.act('stand', 700, { dir, way: 'carry' });
+      paper = { at: route.t, g: a.g ?? 0, from: null, to: { x: home.x, y: home.y + 0.42, z: home.z } };
+      // 앞발로 꾹 눌러 붙이고, 해냈다는 얼굴을 한다.
+      route.act('tap', 1_400, { dir, tap: { key: 'nudge', desk: '', beats: [CAT_MAIL.fly + 60], r: a.r } }).act('gaze', 2_800, { dir: top && route.spot === top ? top.dir : 0, way: 'proud', opts: { up: 0.2 } });
+      rest(route, 8_000, a.r);
+      break;
+    }
+    case 'meet': {
+      // 아기 고양이의 상자(to)를 누가 열었다: 달려와 지켜보다가 털을 세우고, 끝에는 빈 상자를 차지한다. 상자는 연 사람의 화면에만 있다(catParcel.ts). m 은 그 화면이 돌아간 만큼.
+      const turn = a.m ?? 0, at = (by: readonly [number, number]) => ({ ...catParcelAt(who, turn, by), y: 0 }), east = catParcelDir(turn, 2), front = catParcelDir(turn, 0), wide = { open: 1, pupil: 1 };
+      if (a.i) route.act('yawn', 900, { way: 'twitch' }); else route.act(route.y > 0 || spot ? 'gaze' : 'stand', 360, { way: 'twitch', dir: facing(route, who), emotes: [['bang', 0]] });
+      route.down();
+      const path = catParcelWay(land, who, turn, route);
+      if (path) route.along(path, 'run', Math.min(CAT_MEET_COME.most, path.far / CAT_GAIT.run * 1000));
+      route.act('gaze', CAT_MEET_COME.ready, { dir: path ? east : facing(route, who), opts: { up: 0.05 } });
+      const from = zero = route.t, till = (ms: number) => Math.max(0, from + ms - route.t);
+      if (!path) { rest(route, 9_000, a.r); break; }
+      route.act('gaze', till(CAT_MEET.puff), { dir: east, opts: { up: -0.1, eyes: { open: 1, pupil: 1.06 } } }).leap(at(CAT_MEET_AT.back), 330, 0.34, 'puff', { dir: east, emotes: [['bang', 80]] }).act('puff', till(CAT_MEET.calm), { dir: east, beat: [0.33, 1] });
+      route.act('gaze', till(CAT_MEET.peer), { dir: east, opts: { up: 0.05, eyes: wide } }).act('gaze', till(CAT_MEET.go), { dir: east, opts: { up: -0.12, side: 0.3, eyes: wide } });
+      route.along(catLine(route, at(CAT_MEET_AT.ready)), 'walk', till(CAT_MEET.wiggle)).act('wiggle', till(CAT_MEET.leap), { dir: east }).leap(at(CAT_MEET_AT.in), till(CAT_MEET.sit), 0.8, 'leap', { dir: east });
+      route.act('sit', till(CAT_MEET.glad), { dir: front }).act('sit', till(CAT_MEET.loaf), { dir: front, opts: { eyes: { style: 'happy', open: 1 } } }).act('loaf', Math.max(6_000, stay), { dir: front, opts: { awake: 1 } });
+      route.leap(at(CAT_MEET_AT.out), 440, 0.6).act('stand', 220);
+      break;
+    }
     case 'crash': {
       const kind = CAT_BIG_ORDER[a.m ?? 0] ?? 'dash';
       crash = catCrashSteps(route, kind, a.p ?? '', catBigCount(kind, a.r), a.r, who);
@@ -239,9 +314,9 @@ export function catPlayOf(world: CatWorld, a: CatAnchor): CatPlay {
   }
 
   const busy = route.t;
-  if (tie) return { anchor: a, plan: route.plan(), tie, busy: tie.until, until: tie.until, crash };
+  if (tie) return { anchor: a, plan: route.plan(), tie, busy: tie.until, until: tie.until, crash, bait };
   const plan = catAfter(world, route, a.r);
-  return { anchor: a, plan, tie, busy, until: plan.t1, crash };
+  return { anchor: a, plan, tie, busy, until: plan.t1, crash, bait, ...(paper ? { paper } : {}), ...(zero === undefined ? {} : { zero }) };
 }
 
 /** route 가 끝난 자리와 시각에서 시간표로 돌아가는 길을 이어 붙인다. */

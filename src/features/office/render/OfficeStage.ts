@@ -103,6 +103,7 @@ import { readTerraceQuality, reportTerraceLevel, subscribeTerraceQuality } from 
 import { readWeather, subscribeWeather, terraceSkyAt } from './terraceWeather.ts';
 import { buildCatLand } from '../cat/catLand.ts';
 import type { CatDeskThing } from '../cat/catMess.ts';
+import type { CatPlace } from '../cat/catPlan.ts';
 import type { CatSky } from '../cat/render/catLight.ts';
 import { OfficeCat } from '../cat/render/OfficeCat.ts';
 import type { OfficeCatHome, OfficeCatState, OfficeCatTurn } from '../cat/render/OfficeCat.ts';
@@ -110,7 +111,6 @@ import { OfficeLighting } from './light/OfficeLighting.ts';
 import type { OfficeLightHand, OfficeLightMode } from './light/OfficeLighting.ts';
 import { OFFICE_HAND_ON, officeFacingAim, officeHandAim, officeHandAimVec, officeLightFxOn, officeLightLook, saveOfficeLightFx } from '../domain/officeLightSky.ts';
 import { officeBoardNumber, officeBoardTitle } from '@/shared/officeBoards';
-import { officeCatCalled } from '@/shared/officeCat';
 import type { OfficeCatTune } from '@/shared/officeCat';
 import { OFFICE_DEED } from '@/shared/officeDeed';
 import type { OfficeDeedAsk, OfficeLiveDeed, OfficeThingKey } from '@/shared/officeDeed';
@@ -136,7 +136,7 @@ import type { OfficeDeskPerson, OfficeMyDeskFrom, OfficeMyDeskView, OfficeOtherD
 import { isOfficeDummy, officeDummyName, officeDummyPerson } from '../domain/officeDummies';
 import type { OfficeDummyWorld } from '../domain/officeDummies';
 import { officeRoomsSameShape } from '../domain/officeFloorArt';
-import { officeArtOfKey, officeFurniture, officeNearestOpenSeat, officePropPoint, officePropRect, officePropSize, officePropTop, officeSeats } from '../domain/officeFurniture';
+import { officeArtOfKey, officeFurniture, officeNearestOpenSeat, officePropOption, officePropPoint, officePropRect, officePropSize, officePropTop, officeSeats } from '../domain/officeFurniture';
 import type { OfficeSeat } from '../domain/officeFurniture';
 import type { OfficePixels } from '../domain/officePixels';
 import { readBackgroundActivityState, subscribeBackgroundActivity } from '@/utils/backgroundActivity';
@@ -196,12 +196,13 @@ import type { OfficeBoardContent, OfficeBoardFace } from './officeBoardPaint';
 import { OFFICE_OUTPUT_COLOR_SPACE, officeColor } from './officeColor';
 import { OFFICE_FINE_LAYER, OFFICE_FINE_MARK, OFFICE_OVER_LAYER } from './officeDeskFine';
 import type { ClubInvite } from '../club/clubInvite';
-import { OFFICE_HOP_SECONDS, OfficePeople, officeHopLift } from './officePeople';
+import { OFFICE_HOP_SECONDS, OfficePeople, officeHeadUp, officeHopLift } from './officePeople';
 import { officeAquaria, officeAquariumAimed, officeAquariumNear, officeFacesAquarium, officeGlassGaze, officeThroughGlass, type AquariumStand } from '../domain/officeAquarium';
 import type { Visitor } from '../../habitat/aquarium/visitors';
 import type { Swimmer } from '../../habitat/aquarium/model.ts';
 import { OfficeTankGlass } from '../domain/officeTankGlass.ts';
 import type { OfficeShownPerson } from './officePeople';
+import { officeNextPaper } from './officeSpotMesh';
 import { OfficeSeatLabels } from './officeSeatLabels';
 
 /** 방구 불에 튀어 오를 때 머리 위에 뜨는 말(실험실과 같다). */
@@ -494,7 +495,7 @@ export interface OfficeDevHandle {
   /** 고양이의 지금(없으면 null)과, 고양이만 움직여 화면만 다시 얹은 횟수. */
   cat(): (ReturnType<OfficeCat['peek']> & { reused: number }) | null;
   /** 고양이에게 시켜 본다: 쓰다듬기 · 안기 · 내려놓기 · 선물 받기, 이 종류(m)의 우당탕탕. */
-  catDo(what: 'pet' | 'lift' | 'down' | 'gift' | 'riot', m?: number): boolean;
+  catDo(what: 'pet' | 'lift' | 'down' | 'gift' | 'riot' | 'fling', m?: number): boolean;
 }
 
 declare global {
@@ -994,7 +995,9 @@ export class OfficeStage {
     }
     this.wake();
   }
-  photoMode(on:boolean){if(on)this.setFirstPerson(false);this.photo=on}
+  photoMode(on:boolean){if(on)this.setFirstPerson(false);if(this.photo!==on)this.cat?.photo(on);this.photo=on}
+  /** 사진 패널의 타이머: 이만큼(ms) 뒤에 찍는다. null 이면 타이머가 없다(찍었거나 그만두었다). */
+  photoCue(ms:number|null){this.cat?.cue(ms)}
   photoView():{tilt:number;fov:number;near:number;turn:number}{return {...this.angleGoal,near:this.viewNear,turn:this.turn}}
   photoSet(v:{tilt:number;fov:number;near:number;turn:number}){
     this.setViewAngle({tilt:v.tilt,fov:v.fov},true);this.setViewNear(v.near,true);this.setViewTurn(officeTurn(v.turn),true);this.wake();
@@ -1009,7 +1012,7 @@ export class OfficeStage {
   }
   photoCanvas(){
     if(!this.lab||this.lost||this.disposed)throw Error('촬영할 수 없는 상태예요.');
-    this.draw();return this.lab.capture(this.canvas);
+    this.draw();const shot=this.lab.capture(this.canvas);this.cat?.stamp(shot);return shot;
   }
   quietAlarm(){this.lab?.quiet()}
   /**
@@ -1502,7 +1505,7 @@ export class OfficeStage {
         const ice=this.icePoses.get(id); if(ice)return ice;
         const p=this.play?.poseOf(id)??null;
         if (!this.space && this.lab?.inFlight(id) && !this.lab.draining(id)) return p;
-        return this.lab?.pose(id,p)??p;
+        return this.lab?.pose(id,p)??p??this.flailing(id);
       },
       emberOf: (id) => this.smokers.ember(id, performance.now(), this.reduce),
       doingOf: (id) => this.doingOf(id),
@@ -2117,7 +2120,7 @@ export class OfficeStage {
   sayOf(userId: string, text: string): void {
     if (this.disposed || !this.people || !this.loop) return;
     if (userId === this.myId) this.cat?.touch();
-    if (officeCatCalled(text)) this.cat?.called(userId);
+    this.cat?.heard(userId, text);
     if (this.people.say(userId, text)) this.stir();
     else if (userId !== this.myId) this.options.onSpeechAway?.(userId, text);
   }
@@ -2912,7 +2915,7 @@ export class OfficeStage {
     const free = this.labFree(), lab = free ? this.lab?.reach(this.walker) : null;
     const tank = free && this.options.onOpenAquarium && officeAquariumNear(this.aquaria, this.grid, this.walker);
     return officeFAction({
-      open: this.open, holding: mine === 'carry' || mine === 'hand' ? mine : this.holdingThing() ? 'thing' : this.cat?.holding ? 'cat' : null, held: this.heldState(),
+      open: this.open, holding: mine === 'carry' || mine === 'hand' ? mine : this.holdingThing() ? 'thing' : this.cat?.rodding ? 'rod' : this.cat?.holding ? 'cat' : null, held: this.heldState(),
       seated, seatIsMine: seated && !editing && this.seatId === deco.mySeat,
       facing: this.walker.dir, board: pick === 'board' && board && !doorFirst ? board.id : null, vent: pick === 'vent' && vent ? { id: vent.id, side: vent.side } : null,
       person, nearMySeat: !seated && !!this.nearMySeat(), mySeatTaken: !seated && this.people?.seatsTaken().get(deco.mySeat ?? '') === 'walk', nearSeat: !seated && !!this.nearOpenSeat(),
@@ -2966,7 +2969,8 @@ export class OfficeStage {
     else if (action.type === 'person') this.meet(action.id);
     // 고양이: 안을 수도 있으면 짧게 누르기는 쓰다듬기, 꾹 누르기는 안기다(떼거나 때가 될 때 정한다 — render/OfficeCat.ts).
     else if (action.type === 'cat') this.cat?.key(action.does);
-    else if (action.type === 'catDown') this.cat?.putDown(null);
+    else if (action.type === 'catDown') this.cat?.downKey();
+    else if (action.type === 'swing') this.cat?.swingRod(null);
     else if (action.type === 'throw') { const ahead = OFFICE_FACING_STEP[this.walker.dir]; this.throwTo(ahead.x, ahead.z); }
     else if (action.type === 'release') this.play?.letGo();
     else if (action.type === 'stand') this.standUp();
@@ -3190,7 +3194,7 @@ export class OfficeStage {
         playing = { busy: true, changed: true };
       }
     });
-    const chairPose = this.chairs.pose(this.myId), mine = this.iceSelf ?? chairPose ?? lab?.pose(this.myId, this.myPose, this.walker) ?? this.myPose;
+    const chairPose = this.chairs.pose(this.myId), mine = this.iceSelf ?? chairPose ?? lab?.pose(this.myId, this.myPose, this.walker) ?? this.myPose ?? this.flailing(this.myId);
     const lift = officeHopLift(this.hop) + (mine?.lift ?? this.iceFloat);
     this.labelPose = mine || lift ? { x: mine?.x ?? this.walker.x, z: mine?.z ?? this.walker.z, lift, roll: mine?.roll ?? 0 } : null;
     this.scene.placePerson(this.me, mine ?? this.walker, seated, lift, mine?.roll ?? 0);
@@ -3286,6 +3290,7 @@ export class OfficeStage {
                         : action?.type === 'push' ? { power: lab?.strength ?? 0 }
                           : action?.type === 'gymOff' ? { checking: !lab?.exercising }
                             : action?.type === 'gym' || action?.type === 'siren' ? { machine: this.propName(action.id) }
+                              : action?.type === 'cat' || action?.type === 'catDown' ? this.cat?.prompt()
                               // F 가 할 일이 없을 때만: 닿는 운동 기구를 남이 쓰고 있으면 알린다(그 기구는 F 를 잡지 않는다).
                               // 끌 수 있었을 의자에 '장난 받지 않기'인 동료가 앉아 있으면 그 까닭도(운동 기구의 안내가 먼저다).
                               : !action && !this.open && this.labFree() ? { busy: this.propName(lab?.reach(this.walker).busy?.id), refuses: this.chairRefuserName() } : {});
@@ -3327,10 +3332,10 @@ export class OfficeStage {
     const marking = this.scene.stepMark(dt, this.reduce);
     // 나를 가리는 가로 벽은 낮은 턱으로 내려간다. 내려가고 올라오는 동안은 계속 그린다.
     const dropping = this.scene.stepWalls(focusAt, dt, this.reduce || !!walk, pose.position, !!walk);
-    const cat = this.stepCat(true), catAt = this.cat?.at;
-    // 문짝은 누가 가까이 가면 열리고 지나가면 닫힌다 — 나와, 걸어 다니는 남들과 고양이(움직임 '최소'면 바로). 열리고 닫히는 동안은 계속 그린다.
+    const cat = this.stepCat(true);
+    // 문짝은 누가 가까이 가면 열리고 지나가면 닫힌다 — 나와, 걸어 다니는 남들과 고양이들(움직임 '최소'면 바로). 열리고 닫히는 동안은 계속 그린다.
     // 닫힌 나무 · 젖빛 문짝이 나를 가릴 자리에 서 있는 동안에도 열어 둔다(벽 가림과 같은 눈으로 본다).
-    const leafing = this.scene.stepDoors([this.walker, ...(this.people?.walkers() ?? []), ...this.chairs.poses(), ...(catAt ? [catAt] : [])], dt, this.reduce, walk ? undefined : { me: focusAt, eye: pose.position });
+    const leafing = this.scene.stepDoors([this.walker, ...(this.people?.walkers() ?? []), ...this.chairs.poses(), ...(this.cat?.at ?? [])], dt, this.reduce, walk ? undefined : { me: focusAt, eye: pose.position });
     // 세로로 선 벽은 내려가지 않는다: 몸이 그런 벽에 절반 넘게 가려지면 가려진 부분을 벽 위에 옅게 비춘다(켜고 끄는 표시 — 움직임이 아니다).
     this.seeThrough = this.scene.stepSeeThrough(this.me, camera);
     const talking = !!this.people?.layTags(dt, this.reduce);
@@ -4137,7 +4142,7 @@ export class OfficeStage {
         people: () => this.playPeople(),
         // 창이 가려져 있으면(그리지 않는다) 놀이에 들어가지 않는다. 책상 위 물건을 들고 있는 동안에도 그렇다(손이 없다).
         // 장외로 날아가 있는 동안(돌아올 때까지)에도 받지 않는다: 내 화면에서 나는 거리에 있다. 기구 위는 그대로 받는다(들리면 내려온다 — holdStill).
-        free: () => this.seatId === null && this.open === null && this.loop !== null && !this.lost && !this.deco.getState().edit.on && !this.cat?.holding && !this.holdingThing() && !this.lab?.flying,
+        free: () => this.seatId === null && this.open === null && this.loop !== null && !this.lost && !this.deco.getState().edit.on && !this.cat?.carrying && !this.holdingThing() && !this.lab?.flying,
       },
       send: (deed) => this.options.onDeed?.(deed),
       say: (u, text) => { if (u === this.myId) this.say(text); else if (this.loop) { this.people?.quip(u, text); this.stir(); } },
@@ -4379,7 +4384,7 @@ export class OfficeStage {
       }
     }
     const held = this.heldState();
-    if (event.code === 'Escape') return !event.repeat && held !== 'tumble' && (this.dropThing() || !!this.cat?.putDown(null) || !!this.play?.letGo());
+    if (event.code === 'Escape') return !event.repeat && held !== 'tumble' && (this.dropThing() || !!this.cat?.escape() || !!this.play?.letGo());
     // 들렸거나 손을 잡힌 동안의 이동키는 빠져나오는 키가 아니다(v1.163.0 — 상대가 움직이면 풀리던 것): 무대가 받아 두되 걷지 않고(onFrame 의 held),
     // 들린 사람은 제 화면에서 버둥거린다. 내려오고 놓는 것은 Esc · F 다. 놓이면 누르고 있던 그 키로 걷는다. 굴러가는 동안의 키와, 들리기 전부터
     // 누르고 있던 키의 되풀이는 예전처럼 버린다(들리는 순간 holdStill 이 비운 키를 되살리지 않는다).
@@ -5140,7 +5145,7 @@ export class OfficeStage {
 
   /** 지금 물건을 집을 수 있는 때인가: 서 있거나 앉아 있고, 꾸미는 중 · 누구를 들거나 손을 잡은 중이 아니다. */
   private handsFree(): boolean {
-    return !this.disposed && this.mayThing && !this.holdingThing() && !this.cat?.holding && !this.deco.getState().edit.on && (this.play?.mine().state ?? 'none') === 'none';
+    return !this.disposed && this.mayThing && !this.holdingThing() && !this.cat?.carrying && !this.cat?.rodding && !this.deco.getState().edit.on && (this.play?.mine().state ?? 'none') === 'none';
   }
 
   /** F 가 닿는 바닥의 물건(가장 가까운 것)과 거기까지의 거리. */
@@ -5388,7 +5393,7 @@ export class OfficeStage {
     if (!scene || !home) return;
     const stage = this, { walker } = this;
     this.cat = new OfficeCat({
-      get me() { return stage.myId; }, world: scene.world, fine: scene.fine,
+      get me() { return stage.myId; }, host: this.host, canvas: this.canvas, world: scene.world, fine: scene.fine,
       shows: (x, z) => scene.spaceShows(x, z), doorsBy: (at) => scene.doorsBy(at),
       self: () => {
         const { seatId } = this, id = seatId?.split('#')[0], kind = id && this.deco.getState().deco.layout.props.find((prop) => prop.id === id)?.kind;
@@ -5397,7 +5402,7 @@ export class OfficeStage {
       others: () => this.people?.spots() ?? [], gym: (id) => !!this.lab?.using(id), alarm: () => !!this.lab?.alarm,
       owner: (u) => u === OFFICE_OWNER_USER_ID, slow: () => this.livePace !== 'normal',
       send: (deed) => this.options.onDeed?.({ v: 1, ...deed }),
-      things: (desk) => this.catThings(desk), floor: () => this.things.floor(),
+      things: (desk) => this.catThings(desk), pin: (desk) => this.catPin(desk), floor: () => this.things.floor(),
       fall: (fall, since, look) => { this.things.fall(fall.of as OfficeThingKey, since, fall.long * 1000, fall.to, look); this.loop?.invalidate(); },
       tidy: (of) => { this.things.tidy(of); this.wake(); },
       pose: (u) => {
@@ -5405,6 +5410,11 @@ export class OfficeStage {
         const dir = mine ? walker.dir : this.people?.present().find((one) => one.u === u)?.dir;
         return at && dir ? { x: at.x, z: at.z, y: at.y, face: officeTurnFacing(this.builtTurn, dir) } : null;
       },
+      crown: (u) => {
+        const face = this.me?.frame[0] as OfficeFacing | undefined, pixels = u === this.myId ? face && this.art.getState().avatar[face] : this.people?.trailPixels(u);
+        return pixels ? { pixels, up: u === this.myId ? officeHeadUp(0, face && this.motion?.rise(face)) : this.people?.shownAt(u)?.up ?? 0 } : null;
+      },
+      renderer: () => (this.lost ? null : this.renderer), dressing: () => this.deco.getState().edit.on,
       project: (x, y, z, up, right) => this.project(x, y, z, up, right),
       eyeTo: ({ x, y, z }) => { const eye = this.camera.position; return Math.hypot(x - eye.x, y - eye.y, z - eye.z); },
       view: () => {
@@ -5414,7 +5424,7 @@ export class OfficeStage {
       },
       tank: (id) => this.deco.getState().deco.layout.props.find((prop) => prop.id === id) ?? null,
       swimmer: (n) => this.tankGlass?.swimmer(n) ?? null,
-      reduce: () => this.reduce, calm: () => this.pace.maxFps !== undefined || this.open !== null, free: () => this.catFree(),
+      reduce: () => this.reduce, calm: () => this.pace.maxFps !== undefined || this.open !== null, free: () => this.catFree(), hands: () => this.catHands(),
       onScreen: () => this.catShows() && !this.clubActive,
       far: (at) => (officeSameRoom(this.grid, walker, at) ? Math.hypot(at.x - walker.x, at.z - walker.z) : Infinity),
       facing: (at) => { const dx = at.x - walker.x, dz = at.z - walker.z, far = Math.hypot(dx, dz), ahead = OFFICE_FACING_STEP[walker.dir]; return far < 0.45 || (dx * ahead.x + dz * ahead.z) / far >= 0.5; },
@@ -5439,13 +5449,21 @@ export class OfficeStage {
   /** 고양이가 달라진 것을 바로 화면에 얹어도 되나: 사무실이 가려져 있지 않다. */
   private catShows(): boolean { return !this.railView && this.open !== 'habitat' && this.open !== 'desk'; }
 
+  /** 고양이에게 얼굴을 붙잡혀 서서 허둥대는 사람의 모습. 그런 사람이 아니면 null. */
+  private flailing(u: string): OfficePose | null {
+    if (!this.cat?.clings(u)) return null;
+    const at = u !== this.myId ? this.people?.present().find((one) => one.u === u && !one.seated) : this.seatId ? null : this.walker;
+    return at ? this.cat.flail(u, at) : null;
+  }
   /** 이 PC 가 고양이의 일을 정해도 되는 때: 사무실이 보이고, 꾸미는 중 · 얼음땡 · 게임 중이 아니다. */
   private catReady(): boolean {
     return this.loop !== null && !this.lost && this.catShows() && !this.iceActive && !this.clubActive && !this.lab?.flying && !this.deco.getState().edit.on;
   }
   /** 고양이를 만지거나 안고 있을 수 있는 때: 창이 열려 있지 않고, 꾸미기 · 게임 · 사람끼리 하는 일 · 기구 위가 아니며 손이 비어 있다. 앉아 있어도 된다. */
-  private catFree(): boolean {
-    return this.open === null && !this.iceActive && !this.clubActive && !this.lab?.held && !this.lab?.flying && !this.lab?.occupied && !this.holdingThing()
+  private catFree(): boolean { return this.open === null && this.catHands(); }
+  /** 손이 비어 있나(낚싯대는 창이 열려 있는 동안에도 들고 있는다). */
+  private catHands(): boolean {
+    return !this.iceActive && !this.clubActive && !this.lab?.held && !this.lab?.flying && !this.lab?.occupied && !this.holdingThing()
       && !this.deco.getState().edit.on && (this.play?.mine().state ?? 'none') === 'none';
   }
 
@@ -5459,11 +5477,23 @@ export class OfficeStage {
     cat.setLand(buildCatLand(layout, new Set(shy)), (at) => { const { mode } = readWeather(); return mode === 'auto' ? terraceSkyAt(at) : mode; }, clock);
   }
 
+  /** 그 책상을 꾸며 놓은 모습과 그 주인. */
+  private catDesk(desk: string): { view: OfficeMyDeskView; person: string } | null {
+    const mine = this.deskShown?.view, other = this.othersShown?.views.find((view) => view.desk.id === desk);
+    return mine?.desk.id === desk ? { view: mine, person: this.myId } : other ? { view: other, person: other.person } : null;
+  }
+  /** 그 책상에 쪽지가 한 장 더 붙으면 설 자리와, 지금 붙어 있는 장수(고양이가 물어다 붙인다). */
+  private catPin(desk: string): (CatPlace & { papers: number }) | null {
+    const shown = this.catDesk(desk), prop = shown?.view.desk ?? this.deco.getState().deco.layout.props.find((one) => one.id === desk), papers = (shown && this.spots?.get(shown.person)?.papers) ?? [];
+    const spot = prop && officeNextPaper(shown?.view.screens ?? officePropOption(prop, 'screens'), papers), at = prop && spot && officePropPoint(prop, spot.x, spot.z);
+    return spot && at ? { x: at.x, y: spot.y, z: at.z, papers: papers.length } : null;
+  }
+
   /** 그 책상에 지금 올라가 있는 소품들과 세계의 자리(고양이가 칠 수 있는 것). */
   private catThings(desk: string): CatDeskThing[] {
-    const mine = this.deskShown?.view, other = mine?.desk.id === desk ? null : this.othersShown?.views.find((view) => view.desk.id === desk), view = other ?? (mine?.desk.id === desk ? mine : null);
-    const person = other ? other.person : this.myId, y = view && officePropTop(view.desk)?.y;
-    if (!view || typeof y !== 'number') return [];
+    const shown = this.catDesk(desk), y = shown && officePropTop(shown.view.desk)?.y;
+    if (!shown || typeof y !== 'number') return [];
+    const { view, person } = shown;
     return view.items.flatMap(({ x, z, index }): CatDeskThing[] => {
       const item = this.deskItemsOf(person)[index], at = officePropPoint(view.desk, x, z), of: OfficeThingKey | null = item ? [person, item.kind, item.x, item.z] : null;
       return of && at && this.thingIndex(of) === index && !this.things.isOut(of) ? [{ of, x: at.x, z: at.z, y }] : [];
@@ -5483,8 +5513,14 @@ export class OfficeStage {
     return this.cat?.book((u) => this.nameOf(u) ?? '동료', (x, z) => { const room = officeRoomAt(this.grid, Math.floor(x), Math.floor(z)); return room < 0 ? '사무실' : this.deco.getState().deco.layout.rooms[room]?.name ?? '사무실'; }) ?? null;
   }
   /** 수첩에서: 고양이 곁으로 걸어간다 · 떨어뜨린 것을 모두 제자리로 · 조절판을 바꾼다(주인). */
-  visitCat(): void { this.cat?.visit(); }
+  visitCat(who: 0 | 1 = 0): void { this.cat?.visit(who); }
+  /** 수첩에서 낚싯대를 골랐다: 끝에 그것을 달고 든다(null 이면 넣는다). */
+  takeRod(tip: number | null): boolean { return this.cat?.takeRod(tip) ?? false; }
   tidyCat(): void { this.cat?.tidy(); }
+  /** 수첩에서: 서버가 맡아 준 내 쪽지를 받으러 온다 · 되돌려 받은 쪽지를 돌려주러 온다 · 아기 고양이의 사진. */
+  giveCatMail(letter: Parameters<OfficeCat['giveMail']>[0]): void { this.cat?.giveMail(letter); }
+  takeCatMail(letter: Parameters<OfficeCat['takeMail']>[0]): void { this.cat?.takeMail(letter); }
+  kittenPortrait(...asked: Parameters<OfficeCat['portrait']>): ReturnType<OfficeCat['portrait']> { return this.cat?.portrait(...asked) ?? null; }
   /** 수첩에서 소리를 켰다: 고양이가 짧게 대답한다. */
   chirpCat(): void { this.cat?.chirp(); }
   tuneCat(tune: OfficeCatTune): void { this.cat?.retune(tune); }

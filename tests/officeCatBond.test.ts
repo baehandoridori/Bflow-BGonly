@@ -10,7 +10,7 @@ function counted(me: OfficeCatMe, done: OfficeCatDone): OfficeCatMe {
   const each = [1, 1, 2, 2], most = [5, 2, 1, 1], add = [done.pet, done.call, done.got.length, done.lap], next = me.today.map((was, i) => Math.min(most[i], was + add[i]));
   const sum = (list: number[]) => Math.min(10, list.reduce((all, many, i) => all + many * each[i], 0)), more = sum(next) - sum(me.today), gifts = me.gifts.slice();
   if (next[2] > me.today[2]) gifts[done.got[0]]++;
-  return { points: me.points + more, warm: me.warm + more, today: next, gifts };
+  return { points: me.points + more, warm: me.warm + more, today: next, gifts, ...(me.met === undefined ? {} : { met: me.met }) };
 }
 function place(options: { dead?: boolean } = {}) {
   const state = { now: Date.UTC(2026, 11, 23, 3), me: NONE, dead: options.dead ?? false, adds: [] as OfficeCatDone[], reads: 0 };
@@ -78,6 +78,64 @@ test('기억: 서버를 부르지 못하면 모아 두었다가 다음에 함께
   assert.equal(state.me.points, 4);
   await bond.load();
   assert.equal(bond.state, 'ready'); assert.equal(bond.points, 4);
+});
+
+test('기억: 점수가 없는 일(일기에만 적힌다)은 화면의 셈을 바꾸지 않고, 모여서 함께 가며, 헬리콥터는 가장 많이 모인 때만 남는다', async () => {
+  const { state, bond } = place();
+  await bond.load();
+  let heard = 0;
+  bond.onChange = () => { heard++; };
+  bond.note('kid'); bond.note('kid'); bond.note('heli', 2); bond.note('heli', 5); bond.note('heli', 3); bond.note('dig');
+  assert.equal(bond.points, 0); assert.equal(heard, 0);
+  await bond.flush();
+  assert.deepEqual(state.adds, [{ pet: 0, call: 0, lap: 0, got: [], did: { kid: 2, heli: 5, dig: 1 } }]);
+  // What was not sent goes with the next one; the server takes at most a hundred at a time.
+  state.dead = true;
+  for (let i = 0; i < 70; i++) bond.note('rod');
+  await bond.flush(true);
+  for (let i = 0; i < 70; i++) bond.note('rod');
+  bond.note('heli', 4);
+  state.dead = false;
+  await bond.flush(true);
+  assert.deepEqual(state.adds[2].did, { rod: 100, heli: 4 });
+  await bond.flush(true);
+  assert.equal(state.adds.length, 3);
+});
+
+test('기억: 아기 고양이를 만난 때는 한 번만 실리고, 서버가 아는 것이 맞다', async () => {
+  const { state, bond } = place(), first = state.now;
+  assert.equal(bond.met, null);
+  state.me = { ...NONE, met: null };
+  await bond.load();
+  assert.equal(bond.met, null);
+  state.dead = true;
+  bond.meet();
+  assert.equal(bond.met, first);
+  state.now += 1000;
+  bond.meet();
+  assert.equal(bond.met, first, '두 번째는 아무 일도 아니다');
+  await bond.flush(true);
+  assert.equal(state.adds[0].met, true);
+  state.dead = false;
+  // The server does not know yet, and this PC still means to tell it.
+  await bond.load();
+  assert.equal(bond.met, first);
+  state.me = { ...NONE, met: first + 77 };
+  await bond.flush(true);
+  assert.equal(state.adds[1].met, true);
+  assert.equal(bond.met, first + 77, '서버가 적은 때');
+  bond.meet(); await bond.flush(true);
+  assert.equal(state.adds.length, 2);
+  // Forgotten on the server (someone cleared it) means not met; a server without the column says nothing about it.
+  state.me = { ...NONE, met: null };
+  await bond.load();
+  assert.equal(bond.met, null);
+  bond.meet();
+  state.me = NONE;
+  await bond.flush(true);
+  assert.equal(bond.met, state.now, '그 칸이 없는 서버면 이 PC 가 아는 대로');
+  bond.earn('pet');
+  assert.equal(bond.met, state.now, '쓰다듬어도 그대로');
 });
 
 test('기억: 겹쳐 읽어도 한 번만 부르고, 가장 큰 정에 견준 몫을 안다', async () => {

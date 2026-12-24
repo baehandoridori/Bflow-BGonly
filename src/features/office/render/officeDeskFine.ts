@@ -261,6 +261,28 @@ void main() {
   gl_FragColor = vec4(1.0, 0.9, 0.62, ink * pane * edge);
 }`;
 
+// 도트로 찍는 가는 것(낚싯대와 그 줄 · 매달린 공의 줄 — cat/render/CatThread.ts): 점마다 세계의 자리 하나와, 거기서 화면의 도트로 옮긴 네모(cell 의 xy)다.
+// 메시의 원점을 지나는 판의 도트에 맞춰 끊으므로 비스듬한 줄도 고양이의 그림처럼 계단으로 보인다. cell 의 z 는 카메라 쪽으로 당긴 만큼(칸).
+const THREAD_VERTEX = `attribute vec3 tint, cell; varying vec3 vTint; varying float vNear; centroid varying vec2 vAt;
+${SPAN_VARYING}
+void main() {
+  vTint = tint; vNear = cell.z;
+  vec4 home = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0), at = modelViewMatrix * vec4(position, 1.0);
+  float k = home.z < -0.2 && at.z < -0.05 ? home.z / at.z : 1.0;
+  at.xy = (home.xy + (floor((at.xy * k - home.xy) * 64.0 + 0.5) + cell.xy) / 64.0) / k;
+  gl_Position = projectionMatrix * at;
+  vAt = gl_Position.zw;
+${SPAN}
+}`;
+const THREAD_FRAGMENT = `varying vec3 vTint; varying float vNear; centroid varying vec2 vAt; uniform vec3 light, lift;
+${OFFICE_STAGE_DEPTH}
+void main() {
+  float at = clamp(vAt.x / vAt.y * 0.5 + 0.5 - vCell * vNear, 0.0, 1.0);
+  if (at > officeStageDepth()) discard;
+  gl_FragDepth = at;
+  gl_FragColor = vec4(vTint * light + lift, 1.0);
+}`;
+
 /** 고양이와 그 곁의 작은 그림. officeFineFace 의 판에 건다. 바꾸는 값은 uniforms 에 그대로 적는다(size · shift 는 칸). */
 export function officeFineCatMaterial(map: Texture | null, view: OfficeFineView): ShaderMaterial {
   return new ShaderMaterial({
@@ -307,6 +329,14 @@ export function officeFineSunMaterial(view: OfficeFineView): ShaderMaterial {
     uniforms: { size: { value: new Vector2(1, 1) }, ray: { value: new Vector2(1, 1) }, lean: { value: 0 }, ink: { value: 0 }, low: view.low, lens: view.lens },
     vertexShader: FLOOR_SHADE_VERTEX, fragmentShader: SUN_FRAGMENT, transparent: true, depthWrite: false,
     blending: CustomBlending, blendSrc: SrcAlphaFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor,
+  });
+}
+
+/** 도트로 찍는 가는 것. light · lift 는 테라스의 빛(곱하고 더한다)이다. */
+export function officeFineThreadMaterial(view: OfficeFineView): ShaderMaterial {
+  return new ShaderMaterial({
+    uniforms: { light: { value: new Vector3(1, 1, 1) }, lift: { value: new Vector3() }, low: view.low, lens: view.lens },
+    vertexShader: THREAD_VERTEX, fragmentShader: THREAD_FRAGMENT, ...STAMP,
   });
 }
 

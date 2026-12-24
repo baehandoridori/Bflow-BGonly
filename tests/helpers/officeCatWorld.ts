@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { DEFAULT_OFFICE_LAYOUT } from '../../src/shared/officeLayout.ts';
 import type { OfficeLayout, OfficeProp, OfficeRoom } from '../../src/shared/officeLayout.ts';
 import { OFFICE_CAT_TUNE, parseOfficeCatDeed } from '../../src/shared/officeCat.ts';
@@ -5,14 +6,18 @@ import type { OfficeCatDeed, OfficeCatMessRow, OfficeCatStage, OfficeCatTune } f
 import { officeThingKeyOf } from '../../src/shared/officeDeed.ts';
 import type { OfficeThingKey } from '../../src/shared/officeDeed.ts';
 import { CatBrain } from '../../src/features/office/cat/catBrain.ts';
+import { KittenBrain } from '../../src/features/office/cat/kittenBrain.ts';
 import type { CatHost, CatSelf } from '../../src/features/office/cat/catBrain.ts';
 import { catDayOf, catSlotOf, catSlotPlan } from '../../src/features/office/cat/catDay.ts';
 import { catDice, catFar } from '../../src/features/office/cat/catDice.ts';
 import { buildCatLand } from '../../src/features/office/cat/catLand.ts';
 import type { CatLand, CatPoint } from '../../src/features/office/cat/catLand.ts';
+import type { CatLetter } from '../../src/features/office/cat/catMail.ts';
 import type { CatDeskThing, CatFall } from '../../src/features/office/cat/catMess.ts';
 import { CAT_SLOT } from '../../src/features/office/cat/catOften.ts';
-import type { CatPlan } from '../../src/features/office/cat/catPlan.ts';
+import { catSeenAt } from '../../src/features/office/cat/catPlan.ts';
+import type { CatPlan, CatStep } from '../../src/features/office/cat/catPlan.ts';
+import { officeHits } from '../../src/features/office/domain/officeGrid.ts';
 import { terraceSkyAt } from '../../src/features/office/render/terraceWeather.ts';
 
 /**
@@ -93,15 +98,38 @@ export function randomCatOffice(seed: number): OfficeLayout {
   return { ...DEFAULT_OFFICE_LAYOUT, rooms, wallItems, props };
 }
 
+const seenOn = (step: CatStep, t: number) => catSeenAt({ t0: step.t0, t1: step.t1, steps: [step] }, t);
+/** Every line begins where the one before ended, and nothing on the floor stands in a wall or a piece of furniture. */
+export function checkCatPlan(land: CatLand, plan: CatPlan, name: string): void {
+  let was: CatStep | null = null;
+  for (const step of plan.steps) {
+    assert.ok(step.t1 > step.t0, `${name}: a line of no time (${step.move})`);
+    if (was) {
+      assert.ok(Math.abs(step.t0 - was.t1) < 0.01, `${name}: a hole in time before ${step.move}`);
+      const a = seenOn(was, was.t1), b = seenOn(step, step.t0);
+      assert.ok(Math.hypot(a.x - b.x, a.z - b.z, a.y - b.y) < 0.02, `${name}: ${was.move} ends elsewhere than ${step.move} begins`);
+    }
+    if (step.path && step.y === 0) for (let i = 0; i <= 24; i++) {
+      const at = seenOn(step, step.t0 + (step.t1 - step.t0) * i / 24);
+      // Its body (0.24) may brush a corner between two looks of the path finder; the middle of it never does.
+      assert.ok(!officeHits(land.grid, at.x, at.z, 0.17), `${name}: walks through something at ${at.x.toFixed(2)}, ${at.z.toFixed(2)}`);
+    }
+    if (!step.path && !step.to && step.y === 0) assert.ok(land.clear(step.x, step.z) || land.ground(Math.floor(step.x), Math.floor(step.z)), `${name}: ${step.move} inside something at ${step.x}, ${step.z}`);
+    was = step;
+  }
+}
+
 export interface CatPc {
-  u: string; brain: CatBrain; on: boolean;
+  u: string; brain: CatBrain; kid: KittenBrain; on: boolean;
   /** How far this computer's clock is off (ms). */
   skew: number;
   self: CatSelf & { since: number };
   bond: { stage: OfficeCatStage; warm: number; given: boolean; gifts: number[] };
   floor: Map<string, { of: OfficeThingKey; at: CatPoint }>;
   falls: CatFall[]; notes: Map<string, string>;
-  patted: number; twitched: number;
+  patted: number; twitched: number; stroked: number;
+  /** Letters somebody else delivered while this one looked on · what has no points. */
+  came: string[]; did: Array<[string, number]>;
 }
 export interface CatNetOptions {
   layout?: OfficeLayout; people?: number; seed?: number; tune?: OfficeCatTune; start?: number; sky?: (at: number) => string;
@@ -123,7 +151,7 @@ export class CatNet {
   /** What went through the road: one for every message, and what it costs (itself and every other computer that hears it). */
   sent: Array<{ at: number; u: string; deed: OfficeCatDeed }> = [];
   billed = 0;
-  readonly server = { used: 0, usedAt: -Infinity, loose: new Map<string, OfficeCatMessRow>(), calls: 0, spilled: 0 };
+  readonly server = { used: 0, usedAt: -Infinity, loose: new Map<string, OfficeCatMessRow>(), calls: 0, spilled: 0, mail: new Map<string, CatLetter>(), posts: [] as Array<{ by: string; to: string; at: number; found: number }> };
   readonly land: CatLand;
   /** Gym machines somebody is on. */
   readonly gyms = new Set<string>();
@@ -142,7 +170,7 @@ export class CatNet {
   private make(u: string, i: number, land: CatLand): CatPc {
     const { options } = this, pc = {
       u, on: true, skew: options.exact ? 0 : (this.dice() - 0.5) * 600, self: { x: 9.5 + i * 0.6, z: 8.5, seat: null, sat: 0, lap: false, gym: false, plays: true, ready: true, active: false, since: 0 },
-      bond: { stage: (1 + i % 5) as OfficeCatStage, warm: 0.5, given: false, gifts: [0, 0, 0, 0, 0, 0, 0, 0] }, floor: new Map(), falls: [], notes: new Map(), patted: 0, twitched: 0,
+      bond: { stage: (1 + i % 5) as OfficeCatStage, warm: 0.5, given: false, gifts: [0, 0, 0, 0, 0, 0, 0, 0] }, floor: new Map(), falls: [], notes: new Map(), patted: 0, twitched: 0, stroked: 0, came: [], did: [],
     } as unknown as CatPc;
     const things = (id: string): CatDeskThing[] => {
       const desk = land.desks.find((one) => one.id === id);
@@ -162,9 +190,17 @@ export class CatNet {
         return seen && { x: seen.x, z: seen.z, y: seen.y };
       },
       bond: () => pc.bond, earn: (what) => { if (what === 'gift') pc.bond.given = true; }, recall: (key) => pc.notes.get(key) ?? null, keep: (key, value) => { pc.notes.set(key, value); },
-      twitch: () => { pc.twitched++; }, patted: () => { pc.patted++; },
+      twitch: () => { pc.twitched++; }, patted: () => { pc.patted++; }, beside: () => pc.kid.resting(this.clock + pc.skew), post: (to) => this.post(pc, to), arrived: (to) => { pc.came.push(to); },
     };
     pc.brain = new CatBrain(host);
+    pc.kid = new KittenBrain({
+      me: u, now: host.now, random: this.dice, self: host.self, others: host.others, send: host.send, stage: () => pc.bond.stage, earn: host.earn, did: (what, many = 1) => { pc.did.push([what, many]); }, patted: () => { pc.stroked++; },
+      shown: () => {
+        // On a person or behind them the screen knows where it is: where that person stands.
+        const t = this.clock + pc.skew, on = pc.kid.bound(t) ?? pc.brain.bound(t), who = this.pcs.find((one) => one.u === on);
+        return who ? { x: who.self.x, z: who.self.z } : pc.kid.seen(t);
+      },
+    }, pc.brain);
     pc.brain.setLand(land, options.sky ?? (() => 'sun'));
     pc.brain.setTune(options.tune ?? OFFICE_CAT_TUNE);
     return pc;
@@ -180,7 +216,13 @@ export class CatNet {
     this.sent.push({ at: this.clock, u: from.u, deed: read });
     this.billed += 1 + to.length;
     const { lost = 0, late = 300 } = this.options;
-    for (const one of to) if (this.dice() >= lost) this.queue.push({ when: this.clock + 40 + this.dice() * late, run: () => { if (one.on) one.brain.hear(from.u, JSON.parse(text)); } });
+    for (const one of to) if (this.dice() >= lost) this.queue.push({ when: this.clock + 40 + this.dice() * late, run: () => { if (one.on) this.hear(one, from.u, JSON.parse(text)); } });
+  }
+
+  /** Each cat hears its own, as render/OfficeCat.ts passes it on. */
+  private hear(pc: CatPc, from: string, deed: OfficeCatDeed): void {
+    if (deed.a === 'cast') return;
+    if (deed.a === 'kpat' || ('c' in deed && deed.c === 1)) pc.kid.hear(from, deed); else pc.brain.hear(from, deed);
   }
 
   /** What office_session_cat_mess does: one number once, twenty-five minutes, and no more than twenty-eight on the floor. */
@@ -201,6 +243,26 @@ export class CatNet {
     } }));
   }
 
+  /** office_session_cat_mail: the server keeps the letter of this person, and the cat comes for it. minutes is how long it is carried. */
+  mail(pc: CatPc, to: string, g: number, minutes: number): CatLetter {
+    const letter = { to, g, due: this.clock + minutes * 60_000 };
+    this.server.mail.set(pc.u, letter);
+    pc.brain.giveMail(letter);
+    return letter;
+  }
+  /** office_session_cat_mail with nothing in it: the letter is handed back. */
+  unmail(pc: CatPc): void { const letter = this.server.mail.get(pc.u); this.server.mail.delete(pc.u); if (letter) pc.brain.takeMail(letter); }
+  /** office_session_cat_post: what has come due (or will within a minute) for that desk is on it. */
+  private post(pc: CatPc, to: string): Promise<boolean> {
+    return new Promise((done) => this.queue.push({ when: this.clock + 60 + this.dice() * 200, run: () => {
+      if (this.options.dead) { done(false); return; }
+      const due = [...this.server.mail].filter(([, one]) => one.to === to && one.due <= this.clock + 60_000);
+      for (const [from] of due) this.server.mail.delete(from);
+      this.server.posts.push({ by: pc.u, to, at: this.clock, found: due.length });
+      done(true);
+    } }));
+  }
+
   /** Time goes on by ms, in steps of `step`; `each` runs before every step. */
   async run(ms: number, each: (net: CatNet) => void = () => undefined, step = 100): Promise<void> {
     for (const end = this.clock + ms; this.clock < end;) {
@@ -210,12 +272,12 @@ export class CatNet {
       for (const one of due) one.run();
       await null; await null;
       each(this);
-      for (const pc of this.pcs) if (pc.on) pc.brain.tick();
+      for (const pc of this.pcs) if (pc.on) { pc.brain.tick(); pc.kid.tick(); }
     }
   }
 
   /** A computer closes the office, or opens it (a fresh one, as after a new start). */
-  leave(pc: CatPc): void { pc.brain.letGo(); pc.on = false; }
+  leave(pc: CatPc): void { pc.kid.letGo(); pc.brain.letGo(); pc.on = false; }
   join(pc: CatPc): void {
     pc.on = true;
     const fresh = this.make(pc.u, this.pcs.indexOf(pc), buildCatLand(this.options.layout ?? catOffice()));
@@ -225,12 +287,21 @@ export class CatNet {
     Object.assign(fresh, { floor: pc.floor, self: pc.self, bond: pc.bond, notes: pc.notes, on: true });
     this.pcs[this.pcs.indexOf(pc)] = fresh;
     fresh.brain.setBig(this.server.used, Number.isFinite(this.server.usedAt) ? this.server.usedAt : null, this.server.spilled);
-    for (const one of this.pcs) if (one !== fresh && one.on) one.brain.welcome();
+    fresh.brain.setMail([...this.server.mail.values()]);
+    for (const one of this.pcs) if (one !== fresh && one.on) { one.brain.welcome(); one.kid.welcome(); }
   }
 
   /** How far apart the cats on the screens are (a cat that hangs on a person is where that person is). */
   apart(): number {
     const at = this.pcs.filter((one) => one.on).map((one) => { const tie = one.brain.tie(this.clock), seen = one.brain.seen(this.clock); return tie ? { x: 900 + CAT_PEOPLE.indexOf(tie.u as never) * 9, z: 0 } : seen ?? { x: -900, z: 0 }; });
+    return Math.max(0, ...at.map((one) => catFar(one.x, one.z, at[0].x, at[0].z)));
+  }
+  /** The same for the kitten. While the cat hangs on a person, every screen has the kitten follow by itself. */
+  strayed(): number {
+    const at = this.pcs.filter((one) => one.on).map((one) => {
+      const t = this.clock, on = one.kid.bound(t), heel = one.kid.heeling(t), seen = one.kid.seen(t);
+      return on ? { x: 900 + CAT_PEOPLE.indexOf(on as never) * 9, z: 0 } : heel ? { x: -500, z: 0 } : seen ?? { x: -900, z: 0 };
+    });
     return Math.max(0, ...at.map((one) => catFar(one.x, one.z, at[0].x, at[0].z)));
   }
   count(a: string): number { return this.sent.filter((one) => one.deed.a === a).length; }

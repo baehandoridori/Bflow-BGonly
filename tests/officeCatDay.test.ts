@@ -12,14 +12,13 @@ import { catTyped, catTypedBy, catTypingLong } from '../src/features/office/cat/
 import { buildCatLand, catDirOf } from '../src/features/office/cat/catLand.ts';
 import type { CatLand } from '../src/features/office/cat/catLand.ts';
 import { CAT_BIG_FROM, CAT_BIG_SPAN, CAT_MUCH, CAT_SLOT, catTapRate } from '../src/features/office/cat/catOften.ts';
-import { officeHits } from '../src/features/office/domain/officeGrid.ts';
 import { catSeenAt, catYield } from '../src/features/office/cat/catPlan.ts';
 import type { CatPlan, CatStep } from '../src/features/office/cat/catPlan.ts';
 import { catMonthOf, catSunny } from '../src/features/office/cat/catSun.ts';
 import { createOfficePixels } from '../src/features/office/domain/officePixels.ts';
 import { lightSources, paintBeams } from '../src/features/office/render/OfficeDaylight.ts';
 import { terraceLight } from '../src/features/office/render/terraceWeather.ts';
-import { catOffice, catSunOffice, randomCatOffice } from './helpers/officeCatWorld.ts';
+import { catOffice, catSunOffice, checkCatPlan, randomCatOffice } from './helpers/officeCatWorld.ts';
 
 const NORMAL: OfficeCatTune = [2, 2, 2, 2], TODAY = catDayOf(Date.UTC(2026, 11, 23, 3)), sunny = () => 'sun';
 const worldOf = (layout: OfficeLayout, tune: OfficeCatTune = OFFICE_CAT_TUNE, sky: (at: number) => string = sunny): CatWorld => ({ land: buildCatLand(layout), tune, sky });
@@ -27,26 +26,6 @@ const one = (step: CatStep, t: number) => catSeenAt({ t0: step.t0, t1: step.t1, 
 /** Every line of these days, with its day and slot. */
 function* lines(world: CatWorld, days: number, from = TODAY): Generator<{ n: number; k: number; h: number; step: CatStep; i: number; plan: CatPlan }> {
   for (let n = from; n < from + days; n++) for (let k = 0; k < 144; k++) { const plan = catSlotPlan(world, n, k); for (const [i, step] of (plan?.steps ?? []).entries()) yield { n, k, h: k / 6, step, i, plan: plan as CatPlan }; }
-}
-
-/** Every line begins where the one before ended, and nothing on the floor stands in a wall or a piece of furniture. */
-function checkPlan(land: CatLand, plan: CatPlan, name: string): void {
-  let was: CatStep | null = null;
-  for (const step of plan.steps) {
-    assert.ok(step.t1 > step.t0, `${name}: a line of no time (${step.move})`);
-    if (was) {
-      assert.ok(Math.abs(step.t0 - was.t1) < 0.01, `${name}: a hole in time before ${step.move}`);
-      const a = one(was, was.t1), b = one(step, step.t0);
-      assert.ok(Math.hypot(a.x - b.x, a.z - b.z, a.y - b.y) < 0.02, `${name}: ${was.move} ends elsewhere than ${step.move} begins`);
-    }
-    if (step.path && step.y === 0) for (let i = 0; i <= 24; i++) {
-      const at = one(step, step.t0 + (step.t1 - step.t0) * i / 24);
-      // Its body (0.24) may brush a corner between two looks of the path finder; the middle of it never does.
-      assert.ok(!officeHits(land.grid, at.x, at.z, 0.17), `${name}: walks through something at ${at.x.toFixed(2)}, ${at.z.toFixed(2)}`);
-    }
-    if (!step.path && !step.to && step.y === 0) assert.ok(land.clear(step.x, step.z) || land.ground(Math.floor(step.x), Math.floor(step.z)), `${name}: ${step.move} inside something at ${step.x}, ${step.z}`);
-    was = step;
-  }
 }
 
 test('하루: 같은 날짜 · 칸 · 배치면 늘 같은 계획이다', () => {
@@ -73,7 +52,7 @@ test('하루: 어느 시각에도 벽과 가구를 뚫지 않고, 칸이 바뀔 
     for (let k = 0; k < 144; k += step) {
       const plan = catSlotPlan(world, TODAY, k), next = catHome(world, TODAY, k + 1), t1 = catSlotStart(TODAY, k) + CAT_SLOT;
       assert.ok(plan && next, `${name} ${k}: 계획이 있다`);
-      checkPlan(world.land, plan, `${name} ${k}`);
+      checkCatPlan(world.land, plan, `${name} ${k}`);
       const end = catSeenAt(plan, t1);
       assert.ok(Math.abs(plan.t1 - t1) < 1, `${name} ${k}: 칸의 끝에 끝난다`);
       assert.ok(Math.hypot(end.x - next.x, end.z - next.z, end.y - next.y) < 0.05, `${name} ${k}: 다음 칸의 자리에서 끝난다`);
@@ -113,7 +92,7 @@ test('하루: 자리가 없는 사무실 · 걸을 칸이 없는 사무실', () 
   const tiny = worldOf({ ...DEFAULT_OFFICE_LAYOUT, rooms: [{ id: 'r', name: '방', rects: [{ x: 0, z: 0, w: 2, d: 1 }], floor: '#888888', wall: '#888888' }], wallItems: [], props: [] });
   assert.equal(tiny.land.alive, true);
   assert.ok(tiny.land.spots.length > 0);
-  checkPlan(tiny.land, catSlotPlan(tiny, TODAY, 60) as CatPlan, '두 칸');
+  checkCatPlan(tiny.land, catSlotPlan(tiny, TODAY, 60) as CatPlan, '두 칸');
   const none = worldOf({ ...DEFAULT_OFFICE_LAYOUT, rooms: [], wallItems: [], props: [] });
   assert.equal(none.land.alive, false);
   assert.equal(catSlotPlan(none, TODAY, 60), null);
@@ -279,7 +258,7 @@ test('상자: 있는 날에는 뛰어들고 상자째 걷고, 자정에 나타�
       if (crate) days++;
       for (let k = 0; k < 144; k += k < 2 || k > 141 ? 1 : by) {
         const plan = catSlotPlan(world, n, k) as CatPlan, next = catHome(world, n, k + 1), end = catSeenAt(plan, plan.t1);
-        checkPlan(land, plan, `${name} ${n - TODAY}일 ${k}`);
+        checkCatPlan(land, plan, `${name} ${n - TODAY}일 ${k}`);
         assert.ok(next && Math.hypot(end.x - next.x, end.z - next.z, end.y - next.y) < 0.05, `${name} ${n - TODAY}일 ${k}: 다음 칸의 자리에서 끝난다`);
         for (const step of plan.steps) {
           if (step.spot?.kind === 'box') { assert.ok(crate, '상자가 없는 날'); if (step.to && step.to.y > step.y) into++; if (step.path) crept++; continue; }

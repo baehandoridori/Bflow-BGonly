@@ -1174,6 +1174,14 @@ export interface ElectronAPI extends CalendarApiInputContract {
   officeCatMess?: (rows: import('../shared/officeCat').OfficeCatMessRow[], index: number | null, count: number | null, as: string) => Promise<OfficeAnswer<{ ok: boolean; n: number }>>;
   /** 조절판의 네 숫자. 사무실의 주인만 바꾼다. */
   officeCatTune?: (tune: import('../shared/officeCat').OfficeCatTune, as: string) => Promise<OfficeAnswer<{ ok: true; tune: import('../shared/officeCat').OfficeCatTune }>>;
+  /**
+   * 고양이 우편(v1.193.0, 서버 글 2026-12-24-office-kitten.sql — 없는 서버면 not-ready). 쪽지 한 장을 맡기거나(한 사람이 한 번에 한 장), to 가 null 이면 되돌려 받는다.
+   * post 는 그 사람의 책상으로 갈 때가 된 쪽지를 붙인다 — 여러 PC 가 불러도 한 번만 붙는다.
+   */
+  officeCatMail?: (to: string | null, text: string | null, color: string | null, as: string) => Promise<OfficeAnswer<{ mail: import('../shared/officeCat').OfficeCatMail | null }>>;
+  officeCatPost?: (to: string, as: string) => Promise<OfficeAnswer<{ n: number }>>;
+  /** 아기 고양이의 일기에 쓸 지난 열나흘의 일. 일기를 펼칠 때만 부른다. */
+  officeCatDiary?: (as: string) => Promise<OfficeAnswer<import('../shared/officeCat').OfficeCatDiary>>;
   /** 맞춤 표(이 PC 의 office-sync 파일). 받은 값은 readOfficeSyncFile 로 읽는다. */
   officeSyncFileGet?: (as: string) => Promise<unknown>;
   officeSyncFilePut?: (file: OfficeSyncFile, as: string) => Promise<void>;

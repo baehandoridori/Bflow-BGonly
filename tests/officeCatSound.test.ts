@@ -280,7 +280,7 @@ test('무대: 쓰다듬으면 대답하고 골골거리며, 끄면 조용하고,
   let run: OfficeStageRun | null = null;
   const deeds: OfficeCatDeed[] = [], notes = new Map([['greet', String(start)]]), home: OfficeCatHome = {
     now: () => start + (run?.clock() ?? 0), bond: () => ({ stage: 3, warm: 0.5, given: false, gifts: [0, 0, 0, 0, 0, 0, 0, 0] }), earn: () => undefined, mess: async () => true, loud: true,
-    recall: (key) => notes.get(key) ?? null, keep: (key, value) => { notes.set(key, value); }, tag: () => undefined, say: () => undefined,
+    recall: (key) => notes.get(key) ?? null, keep: (key, value) => { notes.set(key, value); }, met: () => true, parcel: () => false, meet: () => undefined, did: () => undefined, post: async () => true, arrived: () => undefined, tag: () => undefined, say: () => undefined,
   };
   run = await runOfficeStage({ cat: home, myId: 'user-a', userName: '가', onDeed: (deed) => { if (deed.k === 'd') deeds.push(deed); } }, catOffice());
   const { dev, stage } = run, now = run, seat = () => { const at = dev.cat(); return !!at?.at && at.at.y === 0 && at.at.x > 8 && at.at.x < 13 && at.at.z < 7.6 && !at.act && !!at.step && !at.step.to && !at.step.path && at.step.t1 - at.now > 4000 && at.move !== 'curl'; };
