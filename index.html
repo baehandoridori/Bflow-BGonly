@@ -40,6 +40,31 @@
         color: #8b8da3;
         font-size: 14px;
       }
+
+      /* 빨간 오류 글의 닫기. 넉넉히 눌리되 글 상자의 키는 늘리지 않는다. */
+      #error-close {
+        display: grid;
+        flex: none;
+        place-items: center;
+        width: 40px;
+        height: 40px;
+        margin: -10px;
+        padding: 0;
+        border: 0;
+        border-radius: 6px;
+        background: transparent;
+        color: inherit;
+        cursor: pointer;
+      }
+
+      #error-close:hover {
+        background: rgb(255 255 255 / 20%);
+      }
+
+      #error-close:focus-visible {
+        outline: 2px solid currentColor;
+        outline-offset: -2px;
+      }
     </style>
   </head>
   <!-- v1.20.x: font-family를 inline에서 제거 — index.css의 var(--font-family)가 즉시 반영되도록.
@@ -52,17 +77,31 @@
         <div class="initial-loading-text">로딩 중...</div>
       </div>
     </div>
-    <div id="error-display" style="display:none; position:fixed; bottom:20px; left:20px; right:20px; background:#FF6B6B; color:#fff; padding:16px; border-radius:8px; font-size:13px; z-index:9999; white-space:pre-wrap;"></div>
+    <div id="error-display" style="display:none; gap:16px; position:fixed; bottom:20px; left:20px; right:20px; background:#FF6B6B; color:#fff; padding:16px; border-radius:8px; font-size:13px; z-index:9999;">
+      <div id="error-text" style="flex:1; min-width:0; max-height:40vh; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere;"></div>
+      <button id="error-close" type="button" aria-label="닫기" title="닫기">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
+      </button>
+    </div>
     <script>
       // 전역 에러 캐치 — React 마운트 실패 시 화면에 표시
-      window.onerror = function(msg, src, line) {
-        var el = document.getElementById('error-display');
-        if (el) { el.style.display = 'block'; el.textContent = '[오류] ' + msg + '\n' + (src||'') + ':' + line; }
-      };
-      window.addEventListener('unhandledrejection', function(e) {
-        var el = document.getElementById('error-display');
-        if (el) { el.style.display = 'block'; el.textContent = '[Promise 오류] ' + (e.reason && e.reason.message || e.reason || ''); }
-      });
+      (function() {
+        var box = document.getElementById('error-display');
+        var text = document.getElementById('error-text');
+        var close = document.getElementById('error-close');
+        var closed = {};
+        function show(message) {
+          // 닫은 글은 다시 띄우지 않는다 — 화면을 그릴 때마다 나는 오류면 닫자마자 또 뜬다.
+          if (closed[message]) return;
+          text.textContent = message;
+          box.style.display = 'flex';
+        }
+        // 글을 쓰거나 게임을 하다가 눌러도 포커스는 하던 곳에 둔다.
+        close.addEventListener('mousedown', function(e) { e.preventDefault(); });
+        close.addEventListener('click', function() { closed[text.textContent] = true; box.style.display = 'none'; });
+        window.onerror = function(msg, src, line) { show('[오류] ' + msg + '\n' + (src||'') + ':' + line); };
+        window.addEventListener('unhandledrejection', function(e) { show('[Promise 오류] ' + (e.reason && e.reason.message || e.reason || '')); });
+      })();
     </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
