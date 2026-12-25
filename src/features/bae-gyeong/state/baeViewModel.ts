@@ -37,6 +37,7 @@ import type { SheetItem } from '../make/sheet/sheetPlayer';
 import type { BoardPerspLink } from '../make/board/boardWindow';
 import { materialSentence } from '../pick/pickModel';
 import { pickBases, pickRefs } from './pickFor';
+import { placeAsk } from './placeName';
 import { useBaeJobs, visibleBaeJobs } from './useBaeJobs';
 import { reviewPane, useBaeReviews } from './useBaeReviews';
 
@@ -129,7 +130,7 @@ export function materialProps(a: { onAddRefs(files: File[]): void; isAdmin: bool
     kind: s.kind === 'same' || s.bases.length ? 'same' : 'new',
     request: s.request, onRequest: s.setRequest,
     dirNotes: dirNotes(s.request), dirUnclosed: dirUnclosed(s.request),
-    placeName: s.placeName, onPlaceName: s.setPlaceName, place: s.place, onPlace: s.setPlace,
+    placeName: s.placeName, placeAsk: placeAsk(s.bases), onPlaceName: s.setPlaceName, place: s.place, onPlace: s.setPlace,
     time: s.time, times: TIMES_BUILTIN.map((t) => ({ id: t.id, label: t.label })), onTime: s.setTime,
     persp: link.value, persps: link.options, onPersp: link.onPick, perspHint: link.hint,
     guideUse: s.persp === 'auto' ? null : g.placed, onGuideUse: link.onUse, guideUseText: link.useText,

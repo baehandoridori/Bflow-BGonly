@@ -3,16 +3,14 @@
  * 이미 넣은 그림은 빼고 보이고, 지금 재료의 장소가 맨 위로 온다. 그만두면 아무 일도 없다.
  */
 import { toast } from 'sonner';
-import { baePlaceNameOf } from '@/shared/bae/lineage';
 import { BAE_BASE_MAX } from '@/shared/bae/place';
 import { nearRatio } from '../make/board/guideMath';
 import { openPick, type PickedPicture } from '../pick/usePick';
-import { shownJobs } from './placeName';
+import { placeOf, placeOfBases } from './placeName';
 import { baeBoard, baeResumeAsk, readBaeDraft, useBaeMake } from './useBaeMake';
 
-const placeOf = (id: string | null | undefined) => (id ? baePlaceNameOf(id, shownJobs()) : null);
 /** 지금 재료의 장소: 적어 둔 이름, 없으면 기준 배경의 장소 */
-const hereNow = (): string | null => { const { placeName, bases } = useBaeMake.getState(); return placeName.trim() || placeOf(bases.find((b) => b.jobId)?.jobId); };
+const hereNow = (): string | null => { const { placeName, bases } = useBaeMake.getState(); return placeName.trim() || placeOfBases(bases); };
 const idsOf = (list: readonly { jobId?: string | null }[]) => list.flatMap((x) => (x.jobId ? [x.jobId] : []));
 
 const BASE = { title: '어느 배경과 같은 장소인가요', go: '기준으로 넣기' };

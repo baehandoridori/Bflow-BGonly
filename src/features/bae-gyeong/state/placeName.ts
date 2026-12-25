@@ -18,6 +18,12 @@ export const summaryDeps: PatchSummaryDeps = {
   put: (j) => { const now = { ...j, updatedAt: new Date().toISOString() }; if (inMine(j.id)) useBaeJobs.getState().putLocal(now); useBaeTeam.getState().put(now); },
 };
 
+export const placeOf = (id: string | null | undefined): string | null => (id ? baePlaceNameOf(id, shownJobs()) : null);
+/** 이 기준 배경들의 장소 이름: 새 그림의 장소 이름을 비워 두면 물려받는다 */
+export const placeOfBases = (bases: readonly { jobId?: string | null }[]): string | null => placeOf(bases.find((b) => b.jobId)?.jobId);
+/** 비어 있는 장소 이름 칸에 흐리게 적는 말 */
+export const placeAsk = (bases: readonly { jobId?: string | null }[]): string => { const up = placeOfBases(bases); return up ? `비우면 기준과 같은 ‘${up}’` : '예) 편의점 앞, 거실'; };
+
 export async function namePlace(jobId: string, name: string): Promise<void> {
   // 막 그린 그림은 아직 목록에 없을 수 있다
   if (!shownJobs().has(jobId)) await useBaeJobs.getState().load().catch(() => undefined);

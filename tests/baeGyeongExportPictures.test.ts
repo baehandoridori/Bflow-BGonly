@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { saveItems } from '../src/features/bae-gyeong/home/menuItems.ts';
-import { exportName, fhdSize, recordSaves, sideBySide } from '../src/features/bae-gyeong/make/exportPictures.ts';
+import { exportName, fhdSize, hasPng, recordSaves, sideBySide } from '../src/features/bae-gyeong/make/exportPictures.ts';
 import { shapeOf } from '../src/features/bae-gyeong/make/saveShape.ts';
 
 // 다른 모양으로 저장하기 (설계 5.8): 1920×1080 과 러프와 나란히. 화면이 그림을 만들고, 메인은 저장 창과 쓰기만 한다.
@@ -36,6 +36,10 @@ test('러프가 없으면 까닭을 말하고, 고친 그림은 처음 그린 �
   const went: string[] = []; const items = (j: never) => saveItems(recordSaves(j, rows), (k) => went.push(k)); const say = (j: never) => items(j).map((x) => [x.name, x.off, x.text]);
   assert.deepEqual(say(n), [['1920×1080으로', false, '자르지 않고 크기만 줄여요'], ['러프와 나란히', false, '러프와 그림을 한 장에 담아요']]); assert.deepEqual(say(u), [['1920×1080으로', false, '자르지 않고 크기만 줄여요'], ['러프와 나란히', true, '러프가 없는 그림이에요']]);
   assert.deepEqual(say(i), [], '할 수 있는 것이 하나도 없으면 단추도 없다'); assert.equal(saveItems({ fhd: [1080, 1920], side: null }, () => undefined)[0].name, '1080×1920으로'); items(n).forEach((x) => x.go()); assert.deepEqual(went, ['fhd', 'side']);
+});
+test('레이어 기록에는 그림 원본이 따로 없다: PSD 폴더만 열고, 눌러도 안 되는 저장 단추는 두지 않는다', () => {
+  const n = rec('n', { images: { rough: 'x' }, result: { w: 2048, h: 1152 } }); const l = rec('l', { kind: 'layers', parentJobId: 'n', result: { w: 2048, h: 1152 } });
+  assert.deepEqual(recordSaves(l, [n, l]), { fhd: null, side: null }); assert.deepEqual([hasPng(l), hasPng(n), hasPng(rec('u', { kind: 'upscale' }))], [false, true, true]);
 });
 function shaping(o: { own?: boolean; rough?: boolean; cancel?: boolean } = {}) {
   const log: string[] = []; const text = async (b: Blob) => b.text();

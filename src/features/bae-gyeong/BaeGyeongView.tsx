@@ -15,7 +15,7 @@ import { ImportPick, type ImportTool } from './home/ImportPick';
 import { InkBoard } from './home/InkBoard';
 import { Workbench, type BaeStartKind } from './home/Workbench';
 import type { BaeDropView, BaeDropZone, BaeJobViewProps, BaeNowView, BaeRecordListProps, BaeReviewActions } from './home/benchTypes';
-import { recordSaves } from './make/exportPictures';
+import { hasPng, recordSaves } from './make/exportPictures';
 import { savePng, saveShape } from './state/savePicture';
 import { bookMarks } from './state/bookMarks';
 import { recGraph } from './records/model';
@@ -393,7 +393,7 @@ export default function BaeGyeongView() {
   });
   /** 기록 한 건을 파일로: 원래 크기 그대로, 또는 다른 모양으로 */
   const savesFor = (j: BaeJob): Pick<BaeJobViewProps, 'saves' | 'onSave' | 'onSaveAs'> => {
-    const saves = recordSaves(j, rows); const title = j.name ?? '';
+    if (!hasPng(j)) return {}; const saves = recordSaves(j, rows); const title = j.name ?? '';
     return { saves, onSave: () => { void savePng(j.id, title); }, onSaveAs: (kind) => { void saveShape(kind, { id: j.id, title, saves, src: j.images.result ?? null }); } };
   };
   /** 팀 기록 한 건 (검수자): 도장 칸이 오른쪽에. 다른 사람의 원본은 이 PC 에 없어서 PNG 저장 · 다듬기는 내 작업일 때만. */
@@ -561,7 +561,7 @@ export default function BaeGyeongView() {
             onMend: mend,
             onInk: ink,
             onRewind: rewind,
-            onSave: () => { if (bench) void savePng(bench.id, bench.title); },
+            onSave: !showActive && benchRecord && !hasPng(benchRecord) ? undefined : () => { if (bench) void savePng(bench.id, bench.title); },
             onSaveAs: (kind) => { if (bench?.saves) void saveShape(kind, { id: bench.id, title: bench.title, saves: bench.saves, src: showActive ? null : benchRecord?.images.result ?? null }); },
             // 크게 보기: 작업판 그대로 두고 확대 보기 (휠 · 끌기 · 작은 지도 · 원본 크기)
             onZoom: (src) => { if (bench) zoom.open({ src, alt: bench.pic.alt, title: bench.title }); },

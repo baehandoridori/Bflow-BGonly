@@ -27,4 +27,6 @@ export function exportName(title: string, what?: [number, number] | 'side'): str
 export function sideRough(j: BaeJob, rows: readonly BaeJob[]): BaeSavesView['side'] {
   const r = roughOwner(j.id, new Map([...rows, j].map((x) => [x.id, x]))); return r && r.kind !== 'angle' && r.images.rough ? { jobId: r.id, src: r.images.rough } : null;
 }
-export const recordSaves = (j: BaeJob, rows: readonly BaeJob[]): BaeSavesView => ({ fhd: fhdSize(j.result.w ?? 0, j.result.h ?? 0), side: sideRough(j, rows) });
+/** 이 PC 에 그림 원본(result.png)이 남는 기록인가. 레이어로 나눈 기록에는 PSD 만 있다 */
+export const hasPng = (j: Pick<BaeJob, 'kind'>): boolean => j.kind !== 'layers';
+export const recordSaves = (j: BaeJob, rows: readonly BaeJob[]): BaeSavesView => (hasPng(j) ? { fhd: fhdSize(j.result.w ?? 0, j.result.h ?? 0), side: sideRough(j, rows) } : { fhd: null, side: null });
