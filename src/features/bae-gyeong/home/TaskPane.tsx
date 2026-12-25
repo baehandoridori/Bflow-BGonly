@@ -2,15 +2,16 @@
  * 지금 할 일 칸 (설계 5.1 의 표). 상태마다 할 일만 놓는다. 토막마다 열쇠가 있어서, 주문서가 오거나 다 그려지는 순간에도 적던 칸이 그대로 남는다.
  */
 import { useEffect, useRef } from 'react';
-import { AlertTriangle, Loader2, Wrench } from 'lucide-react';
+import { Wrench } from 'lucide-react';
 import { fixCount, type BaeMark } from '@/shared/bae/edit/marks';
 import { AfterDone, AfterPick } from './AfterPick';
+import { FixedNote } from './FixedNote';
 import { MarkList } from './MarkList';
 import { FixPane } from './FixPane';
 import { AutoDraw, OrderAsk, OrderSheet, PdRead } from './OrderPane';
 import { ReviewDoor, ReviewTask } from './ReviewTask';
 import { SaveButtons } from './SaveButtons';
-import type { BaeBenchActions, BaeBenchView, BaeBookView, BaeFixedView } from './benchTypes';
+import type { BaeBenchActions, BaeBenchView, BaeBookView } from './benchTypes';
 
 export interface TaskPaneProps {
   b: BaeBenchView; a: BaeBenchActions; book: BaeBookView;
@@ -49,7 +50,7 @@ export function TaskPane({ b, a, book, fixed, openId, onOpen, onHot }: TaskPaneP
       {s === 'done' ? (
         <section key="done" className="bae-sec is-done" aria-label={b.fixed?.title ?? '다 그렸어요'}>
           <h4 className="bae-sec-h">{b.fixed?.title ?? '다 그렸어요'}</h4>
-          {b.fixed ? <Fixed v={b.fixed} /> : null}
+          {b.fixed ? <FixedNote v={b.fixed} /> : null}
           {b.pic.clock ? <p className="bae-hint bae-num">{b.pic.clock}</p> : null}
           <SaveButtons saves={b.saves} onSave={a.onSave} onSaveAs={a.onSaveAs}>
             {b.pic.canMark && a.onFix ? <button type="button" className={`bae-btn${n ? ' bae-btn-primary' : ' bae-btn-tint'}`} onClick={a.onFix}><Wrench size={16} aria-hidden="true" />{n ? `찍어 둔 ${n}곳 고치기` : '여기서 바로 고치기'}</button> : null}
@@ -59,7 +60,7 @@ export function TaskPane({ b, a, book, fixed, openId, onOpen, onHot }: TaskPaneP
       {s !== 'done' && b.fixed ? (
         <section key="fixed" className="bae-sec" aria-label={b.fixed.title}>
           <h4 className="bae-sec-h">{b.fixed.title}</h4>
-          <Fixed v={b.fixed} />
+          <FixedNote v={b.fixed} />
         </section>
       ) : null}
       {b.gate && a.onGate ? (
@@ -89,25 +90,5 @@ export function TaskPane({ b, a, book, fixed, openId, onOpen, onHot }: TaskPaneP
       {v ? <OrderSheet key="sheet" v={v} revise={!asking} /> : null}
       {b.review && a.review ? <ReviewDoor key="review" v={b.review} onOpen={a.review.onOpen} /> : null}
     </div>
-  );
-}
-
-/** 고친 그림이 어떻게 됐나 (설계 5.3 '끝나면'): 표시 밖이 얼마나 바뀌었는지, PD 가 알아들은 말, 0원으로 하는 것 둘. */
-function Fixed({ v }: { v: BaeFixedView }) {
-  const { inset, swap } = v;
-  return (
-    <>
-      {v.why ? <p className="bae-op-status is-warn" role="status"><AlertTriangle size={14} aria-hidden="true" /><span>{v.why}</span></p> : null}
-      {v.text ? <p className="bae-sec-p bae-num">{v.text}</p> : null}
-      {v.heard ? <p className="bae-hint"><b>PD가 알아들은 말</b> {v.heard}</p> : null}
-      {inset ? <div className="bae-sec-acts"><button type="button" className="bae-btn bae-btn-primary" disabled={inset.busy} onClick={inset.onGo}>{inset.busy ? <Loader2 size={16} className="bae-spin" aria-hidden="true" /> : null}{inset.busy ? '이어 붙이는 중' : '표시한 곳만 이어 붙이기'}</button><span className="bae-hint">0원</span></div> : null}
-      {swap ? (
-        <div className="bae-seg bae-seg-fill" role="group" aria-label="어느 그림을 볼까요 (0원)" title="0원으로 바꿔 볼 수 있어요">
-          {([[true, '표시한 곳만'], [false, '새 그림 전체']] as const).map(([on, label]) => (
-            <button key={label} type="button" className="bae-btn bae-btn-s" aria-pressed={swap.on === on} disabled={swap.busy} onClick={() => { if (swap.on !== on) swap.onSwap(); }}>{label}</button>
-          ))}
-        </div>
-      ) : null}
-    </>
   );
 }

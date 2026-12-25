@@ -359,6 +359,7 @@ export interface BaeJobViewProps {
   facts: BaeFactView[];          // 크기 · 그림 · 비용 · 만든 때 · 만든 사람
   mat: BaeMaterialsView;
   fix: BaeFixListView | null;    // 고친 그림이 아니면 null
+  half: BaeFixedView | null;     // 표시한 곳만 이어 붙이기 전이면 그 사정: 다 된 그림이 아니라서 저장과 다음 일이 없다
   pd: BaeJobPdView | null;
   /** 있으면 PD 글을 이 모양으로 (PD가 이렇게 이해했어요 · 노란 칸 · 영어 주문서 보기) */
   orderPane?: BaeOrderPaneView | null;

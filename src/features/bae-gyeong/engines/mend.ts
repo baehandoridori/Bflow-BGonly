@@ -4,7 +4,7 @@ import { baeShareOf, type BaeInsetShare } from '@/shared/bae/jobs';
 import type { MendJob, MendReply } from './mendWorker';
 import { engine } from './workerCall';
 
-const MendEngine = engine<MendJob, MendReply>(() => new Worker(new URL('./mendWorker.ts', import.meta.url), { type: 'module' }), '끼우기가 멈췄어요');
+const MendEngine = engine<MendJob, MendReply>(() => new Worker(new URL('./mendWorker.ts', import.meta.url), { type: 'module' }), '이어 붙이기가 멈췄어요');
 
 /** areas 는 표시마다 새 그림이 들어갈 수 있던 자리의 테두리 그림. */
 export interface BaeMendOutcome extends BaeInsetShare { blob: Blob; areas: { n: number; url: string }[] }

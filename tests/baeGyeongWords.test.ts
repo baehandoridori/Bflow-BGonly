@@ -8,7 +8,7 @@ import { TOOL_TEXT } from '../src/features/bae-gyeong/make/board/boardText.ts';
 import { screenWords } from '../src/features/bae-gyeong/state/screenWords.ts';
 import { doneRecord, startApp } from './helpers/baeMakeRig.ts';
 
-const OLD = ['페인트통', '스포이드', '선 사이 틈', '메모 펜', '레퍼런스', '지문', 'AI 이미지'];
+const OLD = ['페인트통', '스포이드', '선 사이 틈', '메모 펜', '레퍼런스', '지문', 'AI 이미지', '끼워져', '끼우기', '끼운 그림'];
 /** 화면 폴더의 글자(문자열 · 템플릿 조각 · JSX 글)만. 주석과 was: 칸은 보지 않는다. */
 function texts(dir: string): { file: string; text: string }[] {
   const out: { file: string; text: string }[] = [];

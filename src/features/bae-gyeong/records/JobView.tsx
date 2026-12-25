@@ -7,6 +7,7 @@ import { AlertTriangle, ArrowLeft, CopyPlus, FolderOpen, Layers, Loader2, Maximi
 import { isBaeCommentJobId } from '@/shared/bae/comments';
 import type { BaeJobViewProps } from '../home/benchTypes';
 import { FactsDl, InlineFacts, MaterialsBlock, OrderBlock, ResultFrame, ResultTools } from '../home/BenchParts';
+import { FixedNote } from '../home/FixedNote';
 import { MarkList } from '../home/MarkList';
 import { OrderPane } from '../home/OrderPane';
 import { ReviewNote } from '../home/ReviewTask';
@@ -60,6 +61,13 @@ export function JobView(p: BaeJobViewProps) {
             </div>
           )}
 
+          {p.result && p.half ? (
+            <section className="bae-jv-sec" aria-label={p.half.title}>
+              <h3 className="bae-side-title">{p.half.title}</h3>
+              <FixedNote v={p.half} />
+              <p className="bae-hint">이어 붙인 뒤에 저장하거나 이어서 만들 수 있어요.</p>
+            </section>
+          ) : null}
           {p.result ? (
             <div className="bae-jv-tools">
               <div className="bae-tool-group" role="group" aria-labelledby="bae-jv-see">

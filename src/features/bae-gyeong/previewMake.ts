@@ -191,7 +191,7 @@ export function createPreviewMake(ctx: PreviewMakeContext): PreviewMakeMethods {
       const v = { alt: c.variant.alt === true, noise: c.variant.noise === true };
       const prev: BaeJobFinish = meta.result.finish ?? {};
       const lockPrev = prev.lock && prev.lock.moved > 0 ? prev.lock : null;
-      const inset = c.inset !== undefined ? baeInsetOf(c.inset) : prev.inset ?? null; if (c.inset !== undefined && !inset) throw new Error('끼운 그림의 값이 올바르지 않아요.');
+      const inset = c.inset !== undefined ? baeInsetOf(c.inset) : prev.inset ?? null; if (c.inset !== undefined && !inset) throw new Error('이어 붙인 그림의 값이 올바르지 않아요.');
       if (v.alt && !lockPrev && !inset) throw new Error('색 맞춤을 한 그림이 아니에요.');
       const named = baeVariantFile(v); let bytes: Uint8Array | null = null;
       if (named) { if (c.png) { f[named] = c.png; bytes = c.png; } else bytes = f[named] ?? null; }

@@ -6,7 +6,7 @@ import {
   dirNotes, dirUnclosed, guideSummaryKo, sizeChoices, promptCountText, carryList,
 } from '@/shared/bae/order';
 import { BAE_LIBRARY_DEFAULT } from '@/shared/bae/library';
-import { baeJobHasLock, baeJobVariant, type BaeInsetShare, type BaeJob, type BaeJobSummary, type BaeLayersDone, type BaeVariant } from '@/shared/bae/jobs';
+import { baeJobHasLock, baeJobVariant, baeNeedsInset, type BaeInsetShare, type BaeJob, type BaeJobSummary, type BaeLayersDone, type BaeVariant } from '@/shared/bae/jobs';
 import type { BaeEditRecord } from '@/shared/bae/edit/marks';
 import { BAE_STAMP_LABEL, type BaeStamp, type BaeStampEvent } from '@/shared/bae/review';
 import { BAE_BASE_MAX, baeBaseFieldView, baeStyleForPlace, baePlaceMode } from '@/shared/bae/place';
@@ -574,18 +574,20 @@ export function stampPanelView(j: BaeJob, history: BaeStampEvent[] | undefined, 
     edit: a.canStamp ? { saving: a.saving, blocked: finished ? '' : '아직 만드는 중이라 도장을 찍을 수 없어요. 다 그린 뒤에 찍어 주세요.', onStamp: a.onStamp } : null,
   };
 }
-/** 한 건 보기의 고친 곳. 번호는 그림의 표시와 같은 것이다. */
-function fixList({ summary: { edit } }: BaeJob): BaeFixListView | null {
-  return edit ? { title: edit.scope === 'marks' ? '표시한 곳만 고쳤어요' : '그림 전체를 다시 그렸어요', marks: edit.marks.map(({ n, ...m }) => ({ ...m, id: `e${n}` })), whole: edit.whole, changed: edit.changed ?? [], heard: edit.heard ?? '' } : null;
+/** 한 건 보기의 고친 곳. 번호는 그림의 표시와 같은 것이고, 제목은 지금 보이는 그림이 무엇인지 말한다. */
+function fixList(j: BaeJob): BaeFixListView | null {
+  const { edit } = j.summary; const title = edit?.scope !== 'marks' ? '그림 전체를 다시 그렸어요' : baeNeedsInset(j) ? '아직 이어 붙이지 않았어요' : j.result.finish?.inset?.on === false ? '새로 그린 그림 전체를 보고 있어요' : '표시한 곳만 고쳤어요';
+  return edit ? { title, marks: edit.marks.map(({ n, ...m }) => ({ ...m, id: `e${n}` })), whole: edit.whole, changed: edit.changed ?? [], heard: edit.heard ?? '' } : null;
 }
-export function jobViewProps(j: BaeJob, rate: number, localResult: string | null, extra: Pick<BaeJobViewProps, 'backLabel' | 'onBack' | 'review' | 'saves' | 'onSave' | 'onSaveAs' | 'onNoise' | 'onLock' | 'onUpscale' | 'onUseBase' | 'onLayers' | 'onAngle' | 'onShowPsd'>,
+export function jobViewProps(j: BaeJob, rate: number, localResult: string | null, extra: Pick<BaeJobViewProps, 'backLabel' | 'onBack' | 'review' | 'saves' | 'onSave' | 'onSaveAs' | 'onNoise' | 'onLock' | 'onUpscale' | 'onUseBase' | 'onLayers' | 'onAngle' | 'onShowPsd'> & { /** 이 PC 에 원본이 없다 */ away?: boolean },
   busy?: BaeToolBusy, upBusy = false): BaeJobViewProps {
   const pd = j.pd; const look = byPicture(j);   // 그림을 보고 고친 그림에는 새 주문서가 없다
-  const src = localResult ?? j.images.result ?? null;
+  const src = localResult ?? j.images.result ?? null; const { away = false, ...can } = extra; const { backLabel, onBack, review } = can;
+  const half = src && baeNeedsInset(j) ? fixedView({ jobId: j.id, edit: j.summary.edit!, variant: baeJobVariant(j), inset: null, heard: '', away, record: true }) : null;
   return {
-    ...extra, title: recordTitle(j), kindLabel: KIND_LABEL[j.kind], when: whenText(j.createdAt),
+    ...(half ? { backLabel, onBack, review } : can), half, title: recordTitle(j), kindLabel: KIND_LABEL[j.kind], when: whenText(j.createdAt),
     live: j.status === 'drawing' ? { main: '그리는 중', sub: '이 PC 나 다른 PC 에서 아직 그리는 중이에요' } : null,
-    result: src && j.status === 'done' ? { src, alt: '만든 배경 그림', aspect: j.result.w && j.result.h ? j.result.w / j.result.h : 16 / 9, facts: recordResultFacts(j, rate), tools: recordTools(j, localResult, busy, upBusy) } : null,
+    result: src && j.status === 'done' ? { src, alt: '만든 배경 그림', aspect: j.result.w && j.result.h ? j.result.w / j.result.h : 16 / 9, facts: recordResultFacts(j, rate), tools: half ? null : recordTools(j, localResult, busy, upBusy) } : null,
     failed: j.status === 'failed' ? { title: '그림을 만들지 못했어요', text: j.result.error ?? '' } : j.status === 'stopped' ? { title: '그만뒀어요', text: j.result.error ?? '' } : null,
     facts: [...recordResultFacts(j, rate), { k: '만든 때', v: whenText(j.createdAt) }, { k: '만든 사람', v: j.userName },
       ...(j.result.model ? [{ k: j.result.finish?.upscale ? '4K 모델' : '그림 모델', v: j.result.model }] : [])],

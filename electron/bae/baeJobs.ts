@@ -276,7 +276,7 @@ export function createBaeJobs(deps: BaeJobsDeps) {
         const prev: BaeJobFinish = meta.result?.finish ?? {};
         const lockPrev = prev.lock && prev.lock.moved > 0 ? prev.lock : null;
         const insetNew = v.alt && c.inset !== undefined ? baeInsetOf(c.inset) : null;
-        if (c.inset !== undefined && !insetNew) throw new Error('끼운 그림의 값이 올바르지 않아요.');
+        if (c.inset !== undefined && !insetNew) throw new Error('이어 붙인 그림의 값이 올바르지 않아요.');
         const inset = insetNew ?? prev.inset ?? null;
         if (v.alt && !lockPrev && !inset) throw new Error('색 맞춤을 한 그림이 아니에요.');
         const named = baeVariantFile(v);

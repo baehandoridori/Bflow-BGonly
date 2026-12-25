@@ -62,6 +62,8 @@ function useLocalResult(jobId: string | null, updatedAt: string | null = null): 
   useEffect(() => { if (jobId) useBaeLocal.getState().ensure(jobId); }, [jobId, updatedAt]);
   return url;
 }
+/** 이 PC 에 원본이 없는 것을 확인했다 (물어본 뒤에야 안다) */
+const useAway = (jobId: string | null | undefined): boolean => useBaeLocal((s) => !!jobId && s.urls[jobId] === null);
 /** 표시한 곳만 끼우기 전에 앱이 꺼졌던 그림을 만든 PC 에서 열면, 저절로 한 번 이어 붙인다 (0원). */
 function useInsetOnOpen(rec: BaeJob | null, local: string | null, me: string | undefined) {
   const id = rec && local && rec.userId === me && baeNeedsInset(rec) ? rec.id : null; const tried = useRef(new Set<string>());
@@ -177,7 +179,7 @@ export default function BaeGyeongView() {
   useEffect(() => { if (showActive && !folded) setSeen(nowKey); }, [showActive, folded, nowKey]);
   const benchRecord = withPd(filePic || showActive ? null : picked ?? (active ? null : rows[0] ?? null));
   const localBench = useLocalResult(benchRecord?.id ?? null, benchRecord?.updatedAt ?? null);
-  const awayBench = useBaeLocal((s) => !!benchRecord && s.urls[benchRecord.id] === null);   // 물어본 뒤에야 안다
+  const awayBench = useAway(benchRecord?.id);
   useInsetOnOpen(benchRecord, localBench, currentUser?.id);
   const recordPicked = withPd(rows.find((r) => r.id === recSel) ?? null);
   // 한 건의 PD 글: 처음 열 때와 그 줄이 바뀌었을 때만 받는다 (결과 판만 바꾼 줄도 PD 글은 그대로 보여 준다)
@@ -187,7 +189,7 @@ export default function BaeGyeongView() {
   useEffect(() => { if (recEditable && benchRecord) void baeAdoptDraft(benchRecord).catch(() => undefined); }, [recEditable, benchRecord?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (recordPicked) void jobs.loadDetail(recordPicked.id, recordPicked.updatedAt); }, [recordPicked?.id, recordPicked?.updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
   const localRec = useLocalResult(recordPicked?.id ?? null, recordPicked?.updatedAt ?? null);
-  useInsetOnOpen(recordPicked, localRec, currentUser?.id);
+  useInsetOnOpen(recordPicked, localRec, currentUser?.id); const awayRec = useAway(recordPicked?.id);
   // 팀 기록 한 건: 목록에서 빠져도(예: '도장 없음'에서 도장을 찍음) 연 채로 둔다
   const teamBase: BaeJob | null = recScope === 'team' && teamSel ? (team.rows.find((r) => r.id === teamSel) ?? team.details[teamSel] ?? null) : null;
   const teamDetail = teamBase ? team.details[teamBase.id] : undefined;
@@ -195,6 +197,7 @@ export default function BaeGyeongView() {
     ? (teamDetail && teamDetail.updatedAt >= teamBase.updatedAt ? teamDetail : { ...teamBase, pd: teamBase.pd ?? teamDetail?.pd, stampBy: teamBase.stampBy ?? teamDetail?.stampBy, stampNote: teamBase.stampNote ?? teamDetail?.stampNote })
     : null;
   const localTeam = useLocalResult(teamPicked && teamPicked.userId === currentUser?.id ? teamPicked.id : null, teamPicked?.updatedAt ?? null);
+  useInsetOnOpen(teamPicked, localTeam, currentUser?.id); const awayTeam = useAway(teamPicked?.id);
   useEffect(() => { if (teamPicked) { void useBaeTeam.getState().loadDetail(teamPicked.id, teamPicked.updatedAt); void useBaeTeam.getState().loadHistory(teamPicked.id); } }, [teamPicked?.id, teamPicked?.updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (recordPicked) void useBaeTeam.getState().loadHistory(recordPicked.id); }, [recordPicked?.id, recordPicked?.updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
   // 검수자에서 빠지면 곧바로 팀 기록을 닫는다 ('members' 신호 → 권리 다시 읽기)
@@ -400,7 +403,7 @@ export default function BaeGyeongView() {
   const teamJobView = (j: BaeJob) => {
     const mine = j.userId === currentUser?.id;
     const p = jobViewProps(j, rate, mine ? localTeam : null, {
-      backLabel: '팀 기록으로', onBack: () => { setTeamSel(null); setFocusComment(null); },
+      backLabel: '팀 기록으로', onBack: () => { setTeamSel(null); setFocusComment(null); }, away: !mine || awayTeam,
       ...(mine ? savesFor(j) : {}), review: null,
       onNoise: mine ? () => noiseFor(targetOf(j), localTeam, j, j.name ?? '') : undefined,
       onLock: mine ? () => { const t = targetOf(j); if (t) void tools.toggleLock(t); } : undefined,
@@ -587,7 +590,7 @@ export default function BaeGyeongView() {
         : <TeamRecords scope={scopeSeg} rate={rate} actorId={currentUser.id} busy={working} picked={teamAt} onPick={setTeamAt} onOpen={openRec} onZoom={bigger} onAct={recAct} />)}
       {activeTab === 'records' && !(recScope === 'team' && access.canReview) && (recordPicked
         ? <JobView {...withUpscaleFact(jobViewProps(recordPicked, rate, localRec, {
-          backLabel: '기록으로', onBack: () => { setRecSel(null); setFocusComment(null); }, ...savesFor(recordPicked),
+          backLabel: '기록으로', onBack: () => { setRecSel(null); setFocusComment(null); }, away: awayRec, ...savesFor(recordPicked),
           review: recReview ? { v: recReview, onEdit: () => { setTab('bench'); pickRecord(recordPicked.id); openReview(recordPicked); } } : null,
           onNoise: () => noiseFor(targetOf(recordPicked), localRec, recordPicked, recordPicked.name ?? ''),
           onLock: () => { const t = targetOf(recordPicked); if (t) void tools.toggleLock(t); },
