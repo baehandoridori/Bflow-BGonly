@@ -29,10 +29,19 @@ function readBooks(raw: unknown): Books {
   return trimBooks(out);
 }
 
+/** 고치기로 보낸 표시와 말 */
+export type BaeMarksSent = Pick<BaeMarkBook, 'marks' | 'whole'>;
+/** 보낸 것을 뺀 나머지: 번호도 내용도 그대로인 것만 뺀다 (보낸 뒤에 바꾼 말은 새로 할 일이다). */
+function leftOver(b: BaeMarkBook, sent: BaeMarksSent): BaeMarkBook {
+  const gone = new Map(sent.marks.map((m) => [m.id, JSON.stringify(m)]));
+  return { ...b, marks: b.marks.filter((m) => gone.get(m.id) !== JSON.stringify(m)), whole: b.whole === sent.whole ? '' : b.whole };
+}
+
 interface MarksState {
   books: Books;
   put(pic: string, p: Partial<Pick<BaeMarkBook, 'marks' | 'whole'>>): void;
-  drop(pic: string): void;
+  /** 고친 그림이 나왔다: 보낸 것만 지운다 (그리는 사이에 새로 적은 것은 남는다) */
+  spend(pic: string, sent: BaeMarksSent): void;
   /** 찍어 둔 것을 다른 작업으로 (그림이 나오기 전에 주문서를 다시 만들면 작업 번호가 바뀐다) */
   move(from: string, to: string): void;
   /** 초안에서 읽은 것으로 채운다. 읽는 사이에 찍은 것은 그대로 둔다 */
@@ -45,7 +54,10 @@ export const useBaeMarks = create<MarksState>((set) => ({
     const { [pic]: _old, ...rest } = s.books;
     return { books: now.marks.length || now.whole ? trimBooks({ ...rest, [pic]: now }) : rest };
   }),
-  drop: (pic) => set((s) => { const { [pic]: _old, ...rest } = s.books; return { books: rest }; }),
+  spend: (pic, sent) => set((s) => {
+    const { [pic]: book, ...rest } = s.books; if (!book) return s; const now = leftOver(book, sent);
+    return { books: now.marks.length || now.whole ? { ...rest, [pic]: now } : rest };
+  }),
   move: (from, to) => set((s) => {
     const { [from]: book, ...rest } = s.books;
     return book && from !== to ? { books: { ...rest, [to]: book } } : s;

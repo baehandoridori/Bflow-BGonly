@@ -7,6 +7,7 @@ import { create } from 'zustand';
 import { toast } from 'sonner';
 import type { BaeVariant } from '@/shared/bae/jobs';
 import { baeUpscalePlan } from '@/shared/bae/upscaleView';
+import { cleanIpcErrorMessage } from '@/utils/ipcErrorMessage';
 import { baeGw } from '../useBaeStore';
 import { afterFailText, afterSteps, baePngName, runAfter, type BaeAfterAt, type BaeAfterPick, type BaeAfterStep } from './afterSteps';
 import { benchPrefs } from './benchPrefs';
@@ -28,15 +29,33 @@ interface AfterState {
   askFolder(): Promise<void>;
   changeFolder(): Promise<void>;
   start(d: BaeDrawn): Promise<void>;
+  /** 저장하지 못했을 때: 폴더를 다시 고르고 저장만 이어서 */
+  saveAgain(jobId: string): Promise<void>;
 }
 
-/** 4K 는 한 번에 한 장. 앞 그림이 아직이면 기다린다 */
-let line: Promise<unknown> = Promise.resolve();
-const oneByOne = <T,>(run: () => Promise<T>): Promise<T> => { const p = line.then(run, run); line = p.catch(() => undefined); return p; };
+const noFolder = (e: unknown) => toast.error(cleanIpcErrorMessage(e, '폴더를 고르지 못했어요.'));
 
 export const useBaeAfter = create<AfterState>((set, get) => {
   const keep = (pick: BaeAfterPick) => { benchPrefs.set('after', pick); set({ pick }); };
   const pickFolder = async () => { const name = await baeGw().saveFolder('pick'); if (name) set({ folder: name }); return name; };
+  const drawn = new Map<string, BaeDrawn>();
+  /** 정한 차례를 한다. had = 앞에서 이미 한 것 */
+  const go = async (d: BaeDrawn, steps: BaeAfterStep[], had: BaeAfterStep[]) => {
+    const put = (p: Partial<BaeAfterAt>) => set((s) => ({ at: { ...s.at, [d.jobId]: { ...(s.at[d.jobId] ?? { jobId: d.jobId, steps, done: [], doing: null, failed: null, bigId: null, file: null }), ...p } } }));
+    await runAfter(steps, {
+      noise: () => useBaeTools.getState().noiseOn({ jobId: d.jobId, variant: d.variant, hasLock: d.hasLock }),
+      upscale: async () => {
+        if (baeUpscalePlan({ ratio: d.ratio, w: d.w, h: d.h }).done) return;   // 이미 그 크기로 그렸다
+        const png = await baeGw().localFile(d.jobId, 'result.png'); if (!png) throw new Error('이 PC 에 원본이 없어요.');
+        put({ bigId: await useBaeUpscale.getState().runQuiet({ blob: new Blob([png as BlobPart], { type: 'image/png' }), label: d.title, parentJobId: d.jobId, ratio: d.ratio }) });
+      },
+      save: async () => {
+        const big = get().at[d.jobId]?.bigId ?? null;
+        put({ file: await baeGw().saveAuto(big ?? d.jobId, baePngName(d.title, d.jobId, big ? '_4K' : '')) });
+      },
+    }, (p) => put({ ...p, done: [...had, ...p.done] }));
+    const at = get().at[d.jobId]; if (at?.failed) toast.error(afterFailText(at));
+  };
 
   return {
     pick: benchPrefs.get('after'), folder: null, at: {},
@@ -44,7 +63,7 @@ export const useBaeAfter = create<AfterState>((set, get) => {
     setPick: async (step, on) => {
       if (step === 'save' && on) {
         try { if (!(get().folder ?? await baeGw().saveFolder('get').then((f) => { set({ folder: f }); return f; })) && !(await pickFolder())) return; }
-        catch (e) { toast.error(e instanceof Error ? e.message : String(e)); return; }
+        catch (e) { noFolder(e); return; }
       }
       keep({ ...get().pick, [step]: on });
     },
@@ -53,24 +72,13 @@ export const useBaeAfter = create<AfterState>((set, get) => {
       set({ folder });
       if (!folder && get().pick.save) keep({ ...get().pick, save: false });
     },
-    changeFolder: async () => { try { await pickFolder(); } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); } },
+    changeFolder: async () => { try { await pickFolder(); } catch (e) { noFolder(e); } },
 
-    start: async (d) => {
-      const steps = afterSteps(get().pick, d.scope); if (!steps.length) return;
-      const put = (p: Partial<BaeAfterAt>) => set((s) => ({ at: { ...s.at, [d.jobId]: { ...(s.at[d.jobId] ?? { jobId: d.jobId, steps, done: [], doing: null, failed: null, bigId: null, file: null }), ...p } } }));
-      await runAfter(steps, {
-        noise: () => useBaeTools.getState().noiseOn({ jobId: d.jobId, variant: d.variant, hasLock: d.hasLock }),
-        upscale: async () => {
-          if (baeUpscalePlan({ ratio: d.ratio, w: d.w, h: d.h }).done) return;   // 이미 그 크기로 그렸다
-          const png = await baeGw().localFile(d.jobId, 'result.png'); if (!png) throw new Error('이 PC 에 원본이 없어요.');
-          put({ bigId: await oneByOne(() => useBaeUpscale.getState().runQuiet({ blob: new Blob([png as BlobPart], { type: 'image/png' }), label: d.title, parentJobId: d.jobId, ratio: d.ratio })) });
-        },
-        save: async () => {
-          const big = get().at[d.jobId]?.bigId ?? null;
-          put({ file: await baeGw().saveAuto(big ?? d.jobId, baePngName(d.title, d.jobId, big ? '_4K' : '')) });
-        },
-      }, put);
-      const at = get().at[d.jobId]; if (at?.failed) toast.error(afterFailText(at));
+    start: async (d) => { const steps = afterSteps(get().pick, d.scope); if (!steps.length) return; drawn.set(d.jobId, d); await go(d, steps, []); },
+    saveAgain: async (jobId) => {
+      const at = get().at[jobId]; const d = drawn.get(jobId); if (!d || at?.failed?.step !== 'save') return;
+      try { if (!(await pickFolder())) return; } catch (e) { noFolder(e); return; }
+      if (get().at[jobId]?.failed) await go(d, ['save'], at.done);
     },
   };
 });

@@ -16,7 +16,7 @@ export function waitNow(j: BaeActiveJob, sec: number, hasLibrary: boolean, krwPe
   const n: Omit<WaitNow, 'step'> = { sec, partials: j.partials.length, reads: [], orderSec: j.orderSec, drawSec: null, won: null };
   if (j.phase === 'done' && j.result) return { ...n, step: 'done', drawSec: j.result.sec, won: j.result.costUsd == null ? null : Math.round(j.result.costUsd * krwPerUsd) };
   if (j.phase === 'ordering') return { ...n, step: 'order', reads: waitReads(j, hasLibrary) };
-  if (j.phase === 'revising') return { ...n, step: 'revise' };
+  if (j.phase === 'revising' || (j.phase === 'ordered' && j.fix && j.orderSec === null)) return { ...n, step: 'revise' };   // 고쳐 그리기를 막 눌러 PD 에게 보낼 것을 준비하는 동안도
   if (j.finishing) return { ...n, step: 'inset', reads: [j.finishing] };
   return { ...n, step: j.angle ? (j.angle.memo === 'reading' ? 'memo' : 'angle') : 'draw' };
 }

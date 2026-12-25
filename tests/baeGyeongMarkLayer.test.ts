@@ -55,7 +55,7 @@ test('그림마다 따로 적고, 빈 책은 남기지 않는다', () => {
   assert.deepEqual([S().books.a.marks.length, S().books.a.whole, S().books.b.marks.length], [1, '전체', 0]);
   assert.ok(S().books.a.at >= S().books.b.at);
   S().put('b', { whole: '' }); assert.ok(!('b' in S().books), '적은 것이 없으면 자리를 차지하지 않는다');
-  S().drop('a'); assert.deepEqual(S().books, {});
+  S().spend('a', S().books.a); assert.deepEqual(S().books, {});
 });
 test('초안에서 어긋난 표시는 버리고, 아무 말 없는 번호도 되살리지 않는다', () => {
   S().restore({ j: { marks: [pin('좋아요'), { id: 'x', kind: 'pin', x: 4, y: 0, say: '밖' }, pin(''), { kind: 'pin' }], whole: 7, at: 'x' }, k: { marks: 'no', whole: '밤처럼', at: 5 } });

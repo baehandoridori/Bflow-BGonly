@@ -20,7 +20,7 @@ import { BaeSettingsTab } from './settings/BaeSettingsTab';
 import { baeBoard, baeDraftVsRecord, baeRecordEditBlock, baeWorking, readBaeDraft, useBaeMake, type BaeDraftMatch } from './state/useBaeMake';
 import { marksOf, useBaeMarks } from './state/useBaeMarks';
 import { useBaeLocal, useBaeTools, type BaeToolTarget } from './state/useBaeTools';
-import { baeUpRunning, useBaeUpscale } from './state/useBaeUpscale';
+import { baeUpParent, baeUpRunning, useBaeUpscale } from './state/useBaeUpscale';
 import { useBaePcCheck } from './state/useBaePcCheck';
 import { useBaeJobs, visibleBaeJobs } from './state/useBaeJobs';
 import { BaeMakeLayer, useBenchUsual, useSeconds } from './state/BaeMakeLayer';
@@ -56,7 +56,7 @@ export default function BaeGyeongView() {
   const tools = useBaeTools();
   const upscale = useBaeUpscale();
   /** 4K로 키우는 중인 그림이 나온 기록 (그 기록의 4K 버튼이 '키우는 중') */
-  const upParent = upscale.up && baeUpRunning(upscale.up.phase) ? upscale.up.parentJobId : null;
+  const upParent = baeUpParent(upscale);
   const [drop, setDrop] = useState<{ mode: 'drag' | 'paste'; file: File | null } | null>(null);
   const importFileRef = useRef<HTMLInputElement>(null);
   const [imported, setImported] = useState<File | null>(null);   // '불러온 그림 손보기'로 고른 그림
@@ -113,8 +113,8 @@ export default function BaeGyeongView() {
   }, [access.canUse]);
 
   const active = make.job;
-  const live = active && (active.phase === 'ordering' || active.phase === 'drawing');
-  const sec = useSeconds(active?.startedAt ?? null, !!live || active?.phase === 'revising');
+  const working = !!active && baeWorking(active);
+  const sec = useSeconds(active?.startedAt ?? null, working);
   const zoom = useImageViewer();
   const rows = useMemo(() => visibleBaeJobs(jobs), [jobs]);
   const withPd = (j: BaeJob | null): BaeJob | null => { if (!j) return null; const d = jobs.details[j.id]; return d && (d.updatedAt >= j.updatedAt || !j.pd) ? { ...j, pd: d.pd, stampBy: d.stampBy, stampNote: d.stampNote } : j; };
@@ -125,7 +125,6 @@ export default function BaeGyeongView() {
   const books = useBaeMarks((s) => s.books);
   const usual = useBenchUsual(rows, rate);
   // 작게 접었거나 다른 그림을 보는 동안 끝난 작업은, 한 번 볼 때까지 위에 한 줄로 알린다
-  const working = !!active && baeWorking(active);
   const folded = showActive && !make.makingBig;
   const nowKey = active ? `${active.id}:${active.phase}` : '';
   const [seen, setSeen] = useState('');
@@ -141,7 +140,7 @@ export default function BaeGyeongView() {
   useEffect(() => {
     if (!recEditable || !benchRecord) return;
     let gone = false; const rec = benchRecord;
-    const t = window.setTimeout(() => { void baeDraftVsRecord(rec).then((v) => { if (!gone) setRecMatch({ id: rec.id, v }); }).catch(() => undefined); }, 600);
+    const t = window.setTimeout(() => { void baeDraftVsRecord(rec).then((v) => { if (!gone) setRecMatch({ id: rec.id, v }); }).catch(() => { if (!gone) setRecMatch({ id: rec.id, v: 'differs' }); }); }, 600);
     return () => { gone = true; window.clearTimeout(t); };
   }, [recEditable, benchRecord?.id, benchRecord?.images.rough, make.boardRev, make.request, make.ratio, make.refs.length, make.bases.length]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (recordPicked) void jobs.loadDetail(recordPicked.id, recordPicked.updatedAt); }, [recordPicked?.id, recordPicked?.updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -271,10 +270,9 @@ export default function BaeGyeongView() {
   };
   /** 4K로 키우는 중이면 그 창을 다시 띄운다 (같은 기록이면 알림 없이). 띄웠으면 true. */
   const upscaleBusyShown = (jobId: string | null) => {
-    const cur = useBaeUpscale.getState().up;
-    if (!cur || !baeUpRunning(cur.phase)) return false;
-    useBaeUpscale.getState().show();
-    if (!jobId || cur.parentJobId !== jobId) toast('지금 키우는 그림이 끝나면 다른 그림을 키울 수 있어요');
+    const s = useBaeUpscale.getState(); if (!s.quiet && !baeUpRunning(s.up?.phase)) return false;
+    if (!s.quiet) s.show();   // 이어서 하는 4K 는 창 없이 돈다
+    if (!jobId || baeUpParent(s) !== jobId) toast('지금 키우는 그림이 끝나면 다른 그림을 키울 수 있어요'); else if (s.quiet) toast('이 그림을 4K로 키우는 중이에요. 끝나면 기록에 남아요');
     return true;
   };
   /** 결과 도구의 4K로 키우기: 이 PC 원본(없으면 서버 미리보기)으로 4K 창 (14d 2장 '결과 크게 보기의 4K로 키우기'). */
@@ -327,11 +325,11 @@ export default function BaeGyeongView() {
   const reopenAngle = () => { if (!useBaeAngle.getState().reopenAngle()) toast('다시 열 그림이 없어요. 결과나 그림 파일로 다른 각도로를 열어 주세요.'); };
 
   const rowViews = rows.map((j) => ({ ...recordRow(j, rate, null), fresh: marked.has(j.id) }));
-  const activeRow = active && !rows.some((r) => r.id === active.id) && (live || active.phase === 'ordered')
+  const activeRow = active && !rows.some((r) => r.id === active.id) && (working || active.phase === 'ordered')
     ? [{ id: active.id, thumb: active.angle?.rough ?? active.inputs?.rough.small ?? null, thumbAlt: null,
       title: active.angle ? `다른 각도 ${active.angle.label}` : active.order?.summary?.slice(0, 40) || '새 배경', name: '', sub: '',
-      kindLabel: KIND_LABEL[active.kind], when: '', took: live ? `${sec}초째` : '', cost: wonOf(active.orderCostUsd ?? 0, rate), state: 'live' as const,
-      stateLabel: active.phase === 'drawing' ? '그리는 중' : active.phase === 'ordering' ? '주문서 쓰는 중' : '주문서 확인 대기', stamp: null }]
+      kindLabel: KIND_LABEL[active.kind], when: '', took: working ? `${sec}초째` : '', cost: wonOf(active.orderCostUsd ?? 0, rate), state: 'live' as const,
+      stateLabel: active.phase === 'drawing' ? '그리는 중' : active.phase === 'ordering' ? '주문서 쓰는 중' : working ? '주문서 고치는 중' : '주문서 확인 대기', stamp: null }]
     : [];
   const allRows = [...activeRow, ...rowViews];
   const onRename = async (id: string, name: string) => {

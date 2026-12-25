@@ -23,6 +23,7 @@ test('바로 그리기: 켰고, 재료가 그대로이고, 어긋난 것이 없�
 
 test('무엇에서 나왔는지는 순서대로, 파일은 null', () => {
   assert.deepEqual(baeFromOf([{ jobId: 'a' }, {}], [{ jobId: null }, { jobId: 'r' }], 'abcd'), { bases: ['a', null], refs: [null, 'r'], rough: 'abcd' });
+  assert.deepEqual(baeFromOf([], [], ''), { bases: [], refs: [] }, '러프의 지문을 못 만들었으면 칸을 비워 두지 않고 뺀다 (같은 러프끼리 잘못 묶이지 않게)');
 });
 
 test('기준 배경이 어느 기록에서 왔는지는 초안에도 남는다', () => {

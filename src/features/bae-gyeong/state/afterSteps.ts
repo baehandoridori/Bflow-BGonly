@@ -1,4 +1,6 @@
 /** 끝나면 이어서 (설계 5.2): 그림이 다 되면 이 PC 에서 이어 하는 일. 셋 다 0원이다. 여기는 셈과 글만 (돌리는 곳은 useBaeAfter). */
+import { cleanIpcErrorMessage } from '../../../utils/ipcErrorMessage.ts';
+
 export type BaeAfterStep = 'noise' | 'upscale' | 'save';
 export interface BaeAfterPick { noise: boolean; upscale: boolean; save: boolean }
 /** 처음에는 노이즈 제거만. 그다음부터는 마지막에 고른 대로. */
@@ -22,7 +24,7 @@ export async function runAfter(steps: readonly BaeAfterStep[], run: Record<BaeAf
   const done: BaeAfterStep[] = [];
   for (const step of steps) {
     on({ done: [...done], doing: step, failed: null });
-    try { await run[step](); } catch (e) { on({ done: [...done], doing: null, failed: { step, message: e instanceof Error ? e.message : String(e) } }); return; }
+    try { await run[step](); } catch (e) { on({ done: [...done], doing: null, failed: { step, message: cleanIpcErrorMessage(e, '까닭을 알 수 없어요.') } }); return; }
     done.push(step);
   }
   on({ done, doing: null, failed: null });

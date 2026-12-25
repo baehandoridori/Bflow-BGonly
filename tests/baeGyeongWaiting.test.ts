@@ -62,6 +62,8 @@ test('지금 어느 걸음인지', () => {
   const step = (o: object) => waitNow(j(o), 7, true, 1400).step;
   assert.deepEqual([step({ phase: 'ordering' }), step({ phase: 'revising' }), step({}), step({ angle: { memo: 'reading' } }), step({ angle: { memo: 'done' } }), step({ angle: { memo: null } })],
     ['order', 'revise', 'draw', 'memo', 'angle', 'angle']);
+  // 고쳐 그리기를 막 눌러 PD 에게 보낼 것을 준비하는 동안. 주문서가 온 뒤 그림을 준비하는 동안은 그리는 걸음이다
+  const going = { phase: 'ordered', going: true, fix: { src: 'x' } }; assert.deepEqual([step({ ...going, orderSec: null }), step({ ...going, orderSec: 3 })], ['revise', 'draw']);
   assert.deepEqual(waitWords(waitNow(j({ finishing: '기울기만큼 돌리는 중', partials: ['1'] }), 7, true, 1400)), ['기울기만큼 돌리는 중']);
   const end = waitNow(j({ phase: 'done', result: { sec: 35, costUsd: 0.1043 } }), 0, true, 1400);
   assert.deepEqual([end.step, clockText(end, BAE_MEASURED)], ['done', '주문서 20초 · 그림 35초 · 146원']);

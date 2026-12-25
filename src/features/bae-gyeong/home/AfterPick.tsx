@@ -2,11 +2,11 @@
  * 끝나면 이어서 (설계 5.2). 기다리는 동안에는 무엇을 이어 할지 고르는 스위치(AfterPick), 다 그린 뒤에는 어디까지 했는지(AfterDone).
  */
 import { useEffect } from 'react';
-import { AlertTriangle, Check, Circle, Loader2 } from 'lucide-react';
+import { AlertTriangle, Check, Circle, FolderOpen, Loader2 } from 'lucide-react';
 import { afterFailText, type BaeAfterStep } from '../state/afterSteps';
 import { useBaeAfter } from '../state/useBaeAfter';
 import { useBaeTools } from '../state/useBaeTools';
-import { baeUpRunning, useBaeUpscale } from '../state/useBaeUpscale';
+import { baeUpParent, baeUpRunning, useBaeUpscale } from '../state/useBaeUpscale';
 import '../windows/bae-windows.css';
 
 const STEPS: readonly BaeAfterStep[] = ['noise', 'upscale', 'save'];
@@ -37,7 +37,7 @@ export function AfterPick({ scope }: { scope: 'marks' | 'all' | null }) {
 export function AfterDone({ jobId, running }: { jobId: string; running?: boolean }) {
   const at = useBaeAfter((s) => s.at[jobId]);
   const noise = useBaeTools((s) => s.busy[jobId]?.step ?? '');
-  const up = useBaeUpscale((s) => (!s.up || !baeUpRunning(s.up.phase) ? '' : s.up.parentJobId === jobId ? s.up.step : '앞 그림을 키우는 중이에요. 끝나면 할게요'));
+  const up = useBaeUpscale((s) => (s.quiet && baeUpParent(s) === jobId ? s.quiet.step : s.quiet || baeUpRunning(s.up?.phase) ? '앞 그림을 키우는 중이에요. 끝나면 할게요' : ''));
   if (!at || (running && !at.doing && !at.failed)) return null;
   const said = (s: BaeAfterStep) => {
     if (at.done.includes(s)) return s === 'noise' ? '지웠어요' : s === 'save' ? at.file ?? '저장했어요' : at.bigId ? '키웠어요' : '이미 4K 크기예요';
@@ -56,6 +56,7 @@ export function AfterDone({ jobId, running }: { jobId: string; running?: boolean
         ))}
       </ul>
       {at.failed ? <p className="bae-op-status is-error" role="alert"><AlertTriangle size={14} aria-hidden="true" /><span>{afterFailText(at)}</span></p> : null}
+      {at.failed?.step === 'save' ? <button type="button" className="bae-btn bae-btn-tint bae-btn-s" onClick={() => void useBaeAfter.getState().saveAgain(jobId)}><FolderOpen size={14} aria-hidden="true" />폴더 고르고 저장</button> : null}
     </section>
   );
 }

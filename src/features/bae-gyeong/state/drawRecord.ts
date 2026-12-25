@@ -27,7 +27,7 @@ export const baeCallKind = (bases: readonly unknown[]): 'new' | 'same' => (bases
 export const shouldAutoDraw = (s: { on: boolean; stale: boolean; misfit: boolean; revising: boolean }): boolean => s.on && !s.stale && !s.misfit && !s.revising;
 
 /** 함께 보낸 그림들이 어느 기록에서 왔는지 (순서대로). rough = 보낸 러프 그림의 지문. */
-export const baeFromOf = (bases: readonly Picked[], refs: readonly Picked[], rough: string): BaeFrom => ({ bases: bases.map(idOf), refs: refs.map(idOf), rough });
+export const baeFromOf = (bases: readonly Picked[], refs: readonly Picked[], rough: string): BaeFrom => ({ bases: bases.map(idOf), refs: refs.map(idOf), ...(rough ? { rough } : {}) });
 
 /**
  * 말로 고칠 때의 부모와 적을 것. 다 그린 그림을 고치면 그 그림에서 나온 고친 그림이다.

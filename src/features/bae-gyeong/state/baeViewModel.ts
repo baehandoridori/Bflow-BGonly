@@ -168,11 +168,14 @@ function drawOpts(): BaeDrawOptsView {
 }
 /** 재료 창이 그 그림 때와 다르다는 알림 (고치면 지금 재료 창에 있는 것으로 그린다) */
 const matchNote = (m: BaeDraftMatch | null): BaeMendView['note'] => (
-  m === 'empty' ? { tone: 'warn', text: '재료 창이 비어 있어요. 이 그림의 러프를 재료 창에 다시 넣어야 고칠 수 있어요.' }
-    : m === 'differs' ? { tone: 'warn', text: '재료 창의 러프나 설명이 이 그림 때와 달라요. 고치면 지금 재료 창에 있는 것으로 다시 그려요.' } : null);
+  m === null ? { tone: 'info', text: '재료 창이 이 그림 때와 같은지 보는 중이에요.' }
+    : m === 'empty' ? { tone: 'warn', text: '재료 창이 비어 있어요. 이 그림의 러프를 재료 창에 다시 넣어야 고칠 수 있어요.' }
+      : m === 'differs' ? { tone: 'warn', text: '재료 창의 러프나 설명이 이 그림 때와 달라요. 고치면 지금 재료 창에 있는 것으로 다시 그려요.' } : null);
+/** 재료를 다 견주기 전이거나 비었으면 누르지 못한다 (무엇으로 그려질지 모르는 채 돈을 쓰지 않게) */
+const matchBlocks = (m: BaeDraftMatch | null) => m === null || m === 'empty';
 /** 찍고 적은 것으로 주문서를 고치고 이어서 그리기 (단추 한 번). busy = 지금 못 하는 까닭 (다른 그림을 그리는 중) */
 const mendView = (m: BaeDraftMatch | null, u: BaeUsual, busy = ''): BaeMendView => (
-  { cost: bothCostText(u), note: busy ? { tone: 'info', text: '지금 그리는 그림이 끝나면 고칠 수 있어요.' } : matchNote(m), blocked: m === 'empty' || !!busy, opts: drawOpts() });
+  { cost: bothCostText(u), note: busy ? { tone: 'info', text: '지금 그리는 그림이 끝나면 고칠 수 있어요.' } : matchNote(m), blocked: matchBlocks(m) || !!busy, opts: drawOpts() });
 
 /** 지금 작업의 주문서 (작업대, 2026-11-18). 주문서가 없으면 null. */
 export function activeOrderPane(j: BaeActiveJob, seconds: number, usual: BaeUsual): BaeOrderPaneView | null {
@@ -229,7 +232,7 @@ function recordRevise(j: BaeJob, edit: BaeRecordEdit): NonNullable<BaeOrderPaneV
     text: s.reviseText, onText: (t) => s.set('reviseText', t), onRevise: () => { void s.reviseRecord(j, undefined, edit.onStarted); },
     busySec: null, onStop: () => undefined, again: true, cost: orderCost(edit.usual),
     note: matchNote(edit.match),
-    blocked: edit.match === 'empty',
+    blocked: matchBlocks(edit.match),
   };
 }
 

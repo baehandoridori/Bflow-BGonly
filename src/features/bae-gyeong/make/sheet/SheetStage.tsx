@@ -61,7 +61,7 @@ export function SheetStage(p: SheetStageProps) {
   }, [canLift, p.hint]);
 
   // ── 손으로 들추기 ──
-  const hold = useRef<{ id: number; x: number; y: number; grab: Pt; moved: boolean } | null>(null);
+  const hold = useRef<{ id: number; x: number; y: number; grab: Pt; moved: boolean; told?: boolean } | null>(null);
   const spot = (e: PointerEvent): Pt => { const r = root.current!.getBoundingClientRect(); return [((e.clientX - r.left) / r.width) * box.w - SHEET.PAD.l, ((e.clientY - r.top) / r.height) * box.h - SHEET.PAD.t]; };
   const down = (e: PointerEvent, byCorner: boolean) => {
     if (e.button !== 0 || !canLift || (!byCorner && (e.target as Element).closest('[data-no-lift]'))) return;
@@ -73,7 +73,7 @@ export function SheetStage(p: SheetStageProps) {
   const move = (e: PointerEvent) => {
     const h = hold.current; if (!h || h.id !== e.pointerId) return;
     if (!h.moved) { if (Math.hypot(e.clientX - h.x, e.clientY - h.y) <= 6) return; h.moved = true; root.current!.setPointerCapture(e.pointerId); }
-    if (canLift) { player.current?.lift(h.grab, spot(e)); p.onLifted(); }
+    if (canLift) { player.current?.lift(h.grab, spot(e)); if (!h.told) { h.told = true; p.onLifted(); } }   // 이 PC 에 적는 일이라 한 번만
   };
   const end = (e: PointerEvent) => { const h = hold.current; if (!h || h.id !== e.pointerId) return; hold.current = null; if (h.moved) player.current?.drop(); };
   const turn = (v: number) => { const n = Math.min(100, Math.max(0, v)); setCorner(n); if (n) { player.current?.lift(ear, liftAt(n, a)); p.onLifted(); } else player.current?.drop(); };
