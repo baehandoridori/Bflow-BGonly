@@ -17,7 +17,7 @@ import { RecordList } from './records/RecordList';
 import { JobView } from './records/JobView';
 import { useImageViewer } from './view/ImageViewer';
 import { BaeSettingsTab } from './settings/BaeSettingsTab';
-import { baeBoard, baeDraftVsRecord, baeRecordEditBlock, baeWorking, readBaeDraft, useBaeMake, type BaeDraftMatch } from './state/useBaeMake';
+import { baeAdoptDraft, baeBoard, baeRecordEditBlock, baeWorking, readBaeDraft, useBaeMake } from './state/useBaeMake';
 import { useBaeAfter } from './state/useBaeAfter';
 import { fixTargetOfActive, fixTargetOfFile, fixTargetOfRecord, useBaeFix, type BaeFixTarget } from './state/useBaeFix';
 import { marksOf, useBaeMarks } from './state/useBaeMarks';
@@ -150,15 +150,9 @@ export default function BaeGyeongView() {
   const recordPicked = withPd(rows.find((r) => r.id === recSel) ?? null);
   // 한 건의 PD 글: 처음 열 때와 그 줄이 바뀌었을 때만 받는다 (결과 판만 바꾼 줄도 PD 글은 그대로 보여 준다)
   useEffect(() => { if (benchRecord) void jobs.loadDetail(benchRecord.id, benchRecord.updatedAt); }, [benchRecord?.id, benchRecord?.updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
-  // 작업대에서 보는 내 기록의 주문서 고치기 (2026-11-23): 재료 창이 그 그림 때와 같은지 본다 (그리는 손을 따라가지 않게 잠깐 쉬었다가)
-  const [recMatch, setRecMatch] = useState<{ id: string; v: BaeDraftMatch } | null>(null);
+  // 작업대에서 보는 내 기록의 주문서 고치기 (2026-11-23). 어느 그림의 재료인지 적히지 않은 예전 초안이면, 이 기록의 것인지 한 번 견준다
   const recEditable = !!benchRecord && !!currentUser && benchRecord.userId === currentUser.id && !baeRecordEditBlock(benchRecord);
-  useEffect(() => {
-    if (!recEditable || !benchRecord) return;
-    let gone = false; const rec = benchRecord;
-    const t = window.setTimeout(() => { void baeDraftVsRecord(rec).then((v) => { if (!gone) setRecMatch({ id: rec.id, v }); }).catch(() => { if (!gone) setRecMatch({ id: rec.id, v: 'differs' }); }); }, 600);
-    return () => { gone = true; window.clearTimeout(t); };
-  }, [recEditable, benchRecord?.id, benchRecord?.images.rough, make.boardRev, make.request, make.ratio, make.refs.length, make.bases.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (recEditable && benchRecord) void baeAdoptDraft(benchRecord).catch(() => undefined); }, [recEditable, benchRecord?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (recordPicked) void jobs.loadDetail(recordPicked.id, recordPicked.updatedAt); }, [recordPicked?.id, recordPicked?.updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
   const localRec = useLocalResult(recordPicked?.id ?? null, recordPicked?.updatedAt ?? null);
   useInsetOnOpen(recordPicked, localRec, currentUser?.id);
@@ -421,7 +415,7 @@ export default function BaeGyeongView() {
   const bench = filePic ? fileBench(filePic, { rate, usual, rows }) : showActive && active
     ? activeBench({ rate, usual, seconds: sec, rows, toolBusy: tools.busy[active.id], upBusy: upParent === active.id, fix: fix?.id === active.id ? fix.by : null, review: activeRec ? reviewOf(activeRec) : null })
     : benchRecord ? recordBench(benchRecord, rate, localBench, { mine, usual, rows, away: awayBench, toolBusy: tools.busy[benchRecord.id], upBusy: upParent === benchRecord.id,
-      edit: recEditable ? { match: recMatch?.id === benchRecord.id ? recMatch.v : null, onStarted: () => setSelId(null), usual } : undefined }) : null;
+      edit: recEditable ? { onStarted: () => setSelId(null), usual } : undefined }) : null;
   const activeTarget: BaeToolTarget | null = showActive && active?.result ? { jobId: active.id, variant: active.result.variant, hasLock: active.result.hasLock } : null;
   const reviewed = showActive ? activeRec : mine ? benchRecord : null;
   const now: BaeNowView | null = active && (!showActive || folded) && (working || active.phase === 'ordered' || seen !== nowKey)

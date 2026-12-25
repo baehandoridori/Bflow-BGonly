@@ -19,6 +19,8 @@ export interface MaterialWindowProps {
   onRequest(text: string): void;
   dirNotes: string[];          // { } 지문 (HTML dirNotes)
   dirUnclosed: boolean;        // { } 짝이 안 맞음
+  placeName: string;           // 어디인가 (편의점 앞, 거실). 기록에서 모아 볼 때만 쓴다
+  onPlaceName(v: string): void;
   place: BaePlace;
   onPlace(v: BaePlace): void;
   time: string;

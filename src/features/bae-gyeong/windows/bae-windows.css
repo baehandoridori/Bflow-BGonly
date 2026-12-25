@@ -137,7 +137,7 @@
 .bw-select:focus-visible { outline-color: rgb(var(--color-accent-sub)); }
 .bae-mgroup { display: flex; flex-direction: column; gap: 4px; }
 .bae-mhead { display: flex; align-items: center; gap: 8px; min-height: 32px; }
-.bae-mhead-name { margin: 0; font-size: 0.75rem; font-weight: 500; color: rgb(var(--color-text-secondary)); }
+.bae-mhead-name { margin: 0; white-space: nowrap; font-size: 0.75rem; font-weight: 500; color: rgb(var(--color-text-secondary)); }
 .bae-mcount { font-size: 0.75rem; color: rgb(var(--color-text-secondary)); font-variant-numeric: tabular-nums; }
 .bae-mats { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .bae-mrow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; }

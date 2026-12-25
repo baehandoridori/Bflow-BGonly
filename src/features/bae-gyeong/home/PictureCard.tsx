@@ -87,6 +87,7 @@ export function PictureCard({ p, looks, stage, box, boxRef, book, fixed, openId,
             aspect={p.aspect} sheets={p.sheets} show={now.id} lamp={lamp && below} liftable={p.waiting} still={still} hint={hint} label={p.alt}
             onLifted={() => benchPrefs.set('lifted', true)}
           >
+            {p.tint && at === 'fix' && now.id === top?.id ? <div className={`bae-tint is-${p.tint}`} aria-hidden="true" /> : null}
             {at === 'compare' ? <CompareView was={looks.before!} /> : at === 'rough' ? <RoughView v={looks.under!} pen={pen} /> : at === 'diff' ? <DiffView d={diff} />
               : fixed ? <MarkLayer aspect={p.aspect} marks={fixed} onChange={() => undefined} drag="lift" readOnly openId={null} onOpen={() => undefined} hotId={hotId} dock={null} />
               : p.canMark && a.onBook ? (

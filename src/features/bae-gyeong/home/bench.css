@@ -21,7 +21,7 @@
 :is(.bae-pane, .bae-jv) .bae-mats { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
 :is(.bae-pane, .bae-jv) .bae-mgroup { display: flex; flex-direction: column; gap: 4px; }
 :is(.bae-pane, .bae-jv) .bae-mhead { display: flex; align-items: center; gap: 8px; min-height: 24px; }
-:is(.bae-pane, .bae-jv) .bae-mhead-name { margin: 0; font-size: 0.75rem; font-weight: 500; color: rgb(var(--color-text-secondary)); }
+:is(.bae-pane, .bae-jv) .bae-mhead-name { margin: 0; white-space: nowrap; font-size: 0.75rem; font-weight: 500; color: rgb(var(--color-text-secondary)); }
 :is(.bae-pane, .bae-jv) .bae-mcount { font-size: 0.75rem; color: rgb(var(--color-text-secondary)); }
 :is(.bae-pane, .bae-jv) .bae-mrow { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 12px; }
 .bae-mthumb { position: relative; display: block; overflow: hidden; width: 72px; height: 46px; padding: 0; border: 1px solid rgb(var(--color-bg-border)); border-radius: 6px; background: rgb(var(--color-bg-primary)); }
@@ -40,7 +40,7 @@
 .bae-mat-big .bae-mgroup .bae-mthumb { width: 100%; height: auto; aspect-ratio: 16 / 10; }
 .bae-mname { margin: 0; font-size: 0.8125rem; font-weight: 500; }
 .bae-msub { margin: 0; font-size: 0.75rem; color: rgb(var(--color-text-secondary)); }
-.bae-mnote { display: -webkit-box; overflow: hidden; margin: 0; font-size: 0.8125rem; line-height: 1.45; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.bae-mnote { display: -webkit-box; overflow: hidden; margin: 0; font-size: 0.8125rem; line-height: 1.45; overflow-wrap: anywhere; word-break: keep-all; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 :is(.bae-pane, .bae-jv) .bae-style { display: flex; align-items: center; gap: 12px; }
 :is(.bae-pane, .bae-jv) .bae-style-thumb { overflow: hidden; flex: none; width: 56px; height: 32px; border: 1px solid rgb(var(--color-bg-border)); border-radius: 6px; background: rgb(var(--bae-paper, 255 255 255)); }
 :is(.bae-pane, .bae-jv) .bae-style-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }

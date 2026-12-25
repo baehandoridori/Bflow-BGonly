@@ -3,12 +3,12 @@
  * 그림의 오른쪽 끝과 위쪽 끝은 늘 같은 자리다. 그림의 크기는 창과 재료 칸만 보고 정하고(benchStage.boardLayout), 칸에 든 글은 보지 않는다.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ChevronsLeft, Minimize2, Pencil, Square } from 'lucide-react';
+import { ChevronsLeft, Minimize2, Square } from 'lucide-react';
 import { useMotionPref } from '@/hooks/useMotionPref';
 import { MOTION_MS, animateEl } from '@/utils/motion';
 import { sheetBox } from '../make/sheet/sheetMath';
 import { benchPrefs } from '../state/benchPrefs';
-import { MaterialsBlock } from './BenchParts';
+import { MatPane } from './MatPane';
 import { MendChain } from './MendChain';
 import { PictureCard } from './PictureCard';
 import { TaskPane } from './TaskPane';
@@ -83,8 +83,7 @@ export function WorkBoard({ b, a, book }: { b: BaeBenchView; a: BaeBenchActions;
             <h4 className="bae-sec-h">재료</h4>
             <button type="button" className="bae-btn bae-btn-ghost bae-btn-s bae-push" aria-expanded onClick={turn}><ChevronsLeft size={14} aria-hidden="true" />접기</button>
           </div>
-          {b.matAct && a.onEditMat ? <button type="button" className="bae-btn bae-btn-s bae-btn-block bae-btn-center" onClick={a.onEditMat}><Pencil size={14} aria-hidden="true" />{b.matAct}</button> : null}
-          <MaterialsBlock mat={b.mat} onOpenStyle={a.onOpenStyle} big />
+          <MatPane b={b} a={a} />
         </>
       ) : <button type="button" className="bae-mat-fold" aria-expanded={false} title="재료 펼치기" onClick={turn}>재료</button>}
     </aside>

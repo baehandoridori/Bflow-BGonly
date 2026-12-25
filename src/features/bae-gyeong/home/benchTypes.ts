@@ -30,6 +30,28 @@ export interface BaeMaterialsView {
   facts: BaeFactView[];          // 비율 · 장소 · 시간대 · 투시
 }
 
+/** 재료 칸에서 바로 고치는 값과 동작 (재료 창과 같은 상태) */
+export interface BaeMatEditView {
+  rough: { src: string | null; sub: string; onOpen(): void };   // sub '빨간 메모 2개', 누르면 그림판
+  refs: (BaeMatPicView & { fresh: boolean })[]; refMax: number;  // fresh = 그린 뒤에 새로 넣었다 ('이번에 보내요')
+  onAddRefs(files: File[]): void; onRefNote(id: string, note: string): void; onRemoveRef(id: string): void; onEditRef(id: string): void;
+  placeName: string; onPlaceName(t: string): void; onPlaceNameDone(): void;   // Done = 다 적었다 (그 그림의 기록에도 남긴다)
+  place: string; places: readonly BaeChoiceView[]; onPlace(id: string): void;
+  time: string; times: readonly (BaeChoiceView & { sky: string; flat: boolean })[]; onTime(id: string): void; timeSay: string;
+  request: string; onRequest(t: string): void;
+  bases: (BaeMatPicView & { parts: number })[]; baseMax: number; lost: boolean;   // lost = 되살리지 못해서 다시 고르거나 빼야 한다
+  onAddBases(files: File[]): void; onBaseNote(id: string, note: string): void; onRemoveBase(id: string): void; onDropLost(): void;
+  facts: BaeFactView[];          // 창에서 고치는 것: 비율 · 투시 · 그림체 기준
+  onAll(): void;                 // 재료 창 열기
+}
+/** 재료 칸: 바로 고치기(edit)이거나, 보기만 + 이어받기 */
+export interface BaeMatPaneView {
+  edit: BaeMatEditView | null;
+  say: string;                   // 보기만 하는 까닭 ('' = 없음)
+  resume: { ask: string; busy: boolean; onGo(): void } | null;   // 이 재료로 이어서. ask = 먼저 물을 말 ('' = 묻지 않는다)
+  onUndo: (() => void) | null;   // 이어받기 전으로
+}
+
 /** 한 건 보기의 PD 글 */
 export interface BaeOrderTextView {
   summary: string;               // PD 요약 (한국어)
@@ -77,6 +99,7 @@ export interface BaePictureView {
   waiting: boolean;              // 기다리는 중: 끌면 종이를 들추고, 누르면 번호만 찍힌다
   still: boolean;                // 종이가 내려올 일이 없는 그림 (기록): 평평하게 놓는다
   canMark: boolean;              // 고칠 곳을 찍을 수 있나. 못 찍는 그림은 누르면 크게 보기
+  tint: 'sunset' | 'night' | null;   // 바꾼 시간대의 색만 얹어 보기 (0원)
   words: string[];               // 오려 붙인 글자로 말하는 것 ([] = 없음)
   clock: string;                 // '그림 18초째 · 보통 29~42초'
   facts: BaeFactView[];          // 크기 · 걸린 시간 · 비용
@@ -103,7 +126,8 @@ export interface BaeBenchView {
   when: string;                  // '11월 5일 21:03'
   stage: BenchStage;             // 지금 할 일 칸에 무엇을 보일지 (benchStage.ts)
   by: 'button' | 'picture' | 'auto';  // 고치기로 들어온 길
-  mat: BaeMaterialsView;
+  mat: BaeMaterialsView;         // 보기만 할 때의 재료
+  matPane: BaeMatPaneView;
   matAct: string;                // '재료 바꿔 다시 그리기' ('' = 버튼 없음)
   pic: BaePictureView;
   looks: BaeLooksView;

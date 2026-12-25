@@ -68,8 +68,9 @@ export function createPreviewMake(ctx: PreviewMakeContext): PreviewMakeMethods {
   async function materialImages(q: BaeDrawCall): Promise<BaeJobImages> {
     const out: BaeJobImages = {};
     const rough = q.previews.rough; if (rough) out.rough = rough;
-    const bases = (await Promise.all((q.previews.bases ?? []).slice(0, 3).map(smallOf))).filter((x): x is string => !!x);
-    if (bases.length) out.bases = bases;
+    const list = async (a: readonly string[]) => (await Promise.all(a.map(smallOf))).filter((x): x is string => !!x);
+    const refs = await list(q.previews.refs.slice(0, 4)); if (refs.length) out.refs = refs;
+    const bases = await list((q.previews.bases ?? []).slice(0, 3)); if (bases.length) out.bases = bases;
     const sheet = await smallOf(q.previews.sheet); if (sheet) out.sheet = sheet;
     return out;
   }

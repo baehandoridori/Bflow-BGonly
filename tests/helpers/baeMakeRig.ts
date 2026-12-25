@@ -27,11 +27,13 @@ export interface MakeWorld {
   draft: any; running: { id: string; off?: boolean } | null; prepared: number;
   /** 화면에 있는 그림판에 무엇이 그려져 있나 */
   drawn: boolean;
+  /** 그 작업 폴더에 남긴 재료 한 벌 · 기록에 고쳐 적은 것 */
+  kitBoxes: Record<string, any>; patches: any[];
 }
 const fresh = (): MakeWorld => ({
   toasts: [], calls: [], wait: { prepare: 0, thumbs: 0, marked: 0, order: 0, draw: 0, edit: 0, up: 0, mend: 0, draftSave: 0 }, fail: {}, listeners: new Set(), aborts: [], tools: [], saved: [], drafts: [], sets: [], kits: [],
   rows: [], noLocal: [], read: [], raw: false, lastOrder: null, lastDraw: null, lastEdit: null,
-  draft: null, running: null, prepared: 0, drawn: true,
+  draft: null, running: null, prepared: 0, drawn: true, kitBoxes: {}, patches: [],
 });
 const g = globalThis as any;
 export const world: MakeWorld = (g.__bae = fresh());
@@ -44,6 +46,7 @@ Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
 export const revoked: string[] = []; let urls = 0;
 URL.createObjectURL = () => `blob:${++urls}`; URL.revokeObjectURL = (u: string) => { revoked.push(u); };
 g.createImageBitmap = async () => ({ width: 2048, height: 1152, close() {} });
+g.Image = class { src = ''; naturalWidth = 1024; naturalHeight = 576; async decode() { /* 다 읽었다 */ } };
 
 const W = 'const W=globalThis.__bae;const nap=(ms)=>new Promise((r)=>setTimeout(r,ms));';
 const STUB: Record<string, string> = {
@@ -51,8 +54,9 @@ const STUB: Record<string, string> = {
   engines: `${W}export const baeAutoSwatches=async()=>[];export const baePlaceColors=async()=>[];export const baeFinishPicture=async(b)=>({blob:b,alt:null,info:null,note:''});export const baeDenoise=async(b)=>({blob:b,info:{sec:1}});
     export const baeMend=async()=>{await nap(W.wait.mend);if(W.fail.mend)throw new Error(W.fail.mend);return {blob:new Blob(['mended'],{type:'image/png'}),inside:8.2,outside:0,areas:[]};};export const baeDiffPicture=async()=>({blob:new Blob(['diff']),inside:8,outside:0});`,
   image: `export const normalizeSrc=async(src)=>({src,img:{naturalWidth:2048,naturalHeight:1152}});`,
-  board: `const W=globalThis.__bae;export const createBoard=(o)=>{let r='16:9';let rev=1;const b={rev:()=>rev,guide:()=>({}),tilt:()=>0,ratio:()=>r,setRatio:(v)=>{r=v;},hasContent:()=>W.drawn,ui:()=>({photoLike:false}),setPlaceColors(){},setGuideType(){},setGuideParam(){},
-    serialize:async()=>({paint:null}),restore:async()=>{},stroke:()=>{rev++;o?.onChange?.();}};W.board=b;return b;};`,
+  board: `const W=globalThis.__bae;export const createBoard=(o)=>{let r='16:9';let rev=1;const turn=()=>{rev++;o?.onChange?.();};
+    const b={lines:[],bg:null,rev:()=>rev,guide:()=>({}),tilt:()=>0,ratio:()=>r,setRatio:(v)=>{r=v;},hasContent:()=>W.drawn,noteCount:()=>0,previewDataUrl:()=>'data:image/jpeg;base64,RR',ui:()=>({photoLike:false}),setPlaceColors(){},setGuideType(){},setGuideParam(){},
+      serialize:async()=>({ratio:r,mode:'rough',bg:b.bg,paint:null,notes:[...b.lines],guide:{},tilt:0}),restore:async(d)=>{b.lines=[...(d?.notes??[])];b.bg=d?.bg??null;if(d?.ratio)r=d.ratio;turn();},stroke:()=>{b.lines.push(rev);turn();}};W.board=b;return b;};`,
   inputs: `${W}export const createInputsCache=()=>({});
     export const prepareInputs=async()=>{W.prepared++;await nap(W.wait.prepare);return {rough:{small:'data:rough',annotated:null,orig:null,notesText:'',noteCount:0,key:'k',tilt:0},refs:[],refIds:[],base:{small:'b'},place:null};};
     export const orderInputsOf=(i)=>i;export const libThumbs=async()=>{await nap(W.wait.thumbs);return {};};
@@ -69,9 +73,9 @@ const STUB: Record<string, string> = {
       draw:(q)=>{W.lastDraw=q;return paid('draw',q.jobId,q.kind,W.wait.draw,W.fail.draw,()=>({ok:true,jobId:q.jobId,png:new Uint8Array([1]),w:2048,h:1152,sec:30,costUsd:0.1,model:'img',finish:false}));},
       editDraw:(q)=>{W.lastEdit=q;return paid('edit',q.jobId,q.edit.scope,W.wait.edit,W.fail.edit,()=>({ok:true,jobId:q.jobId,png:new Uint8Array([1]),w:2048,h:1152,sec:25,costUsd:0.07,model:'img',heard:'그렇게 알아들었어요.',raw:!!W.raw}));},
       editAbort:stop,abort:stop,onProgress:(cb)=>{W.listeners.add(cb);return()=>W.listeners.delete(cb);},
-      kitSave:async(id)=>{W.kits.push(id);return true;},kitLoad:async(id)=>W.kitBoxes?.[id]??null,draftSave:async(d)=>{await nap(W.wait.draftSave);W.draft=JSON.parse(JSON.stringify(d));W.drafts.push(W.draft);return true;},draftLoad:async()=>W.draft,localFile:async(id,name)=>{W.read.push(name);return W.noLocal.includes(name)?null:new Uint8Array([1]);},
+      kitSave:async(id,_at,kit)=>{W.kits.push(id);W.kitBoxes[id]=structuredClone(kit);return true;},kitLoad:async(id)=>W.kitBoxes[id]??null,draftSave:async(d)=>{await nap(W.wait.draftSave);W.draft=JSON.parse(JSON.stringify(d));W.drafts.push(W.draft);return true;},draftLoad:async()=>W.draft,localFile:async(id,name)=>{W.read.push(name);return W.noLocal.includes(name)?null:new Uint8Array([1]);},
       toolJob:async(q)=>{W.tools.push(q.label);return{ok:true,jobId:q.jobId,w:3840,h:2160};},resultSet:async(q)=>{W.sets.push(q);return W.fail.set?{ok:false,aborted:false,message:W.fail.set,code:null}:{ok:true,result:q.inset?{finish:{inset:q.inset}}:{},images:{}};},saveFolder:async()=>'그림',
-      saveAuto:async(id,name)=>{if(W.fail.save)throw new Error(W.fail.save);W.saved.push(name);return name;},jobPatch:async()=>({ok:true}),
+      saveAuto:async(id,name)=>{if(W.fail.save)throw new Error(W.fail.save);W.saved.push(name);return name;},jobPatch:async(id,status,p)=>{W.patches.push({id,status,...p});return true;},
     };
     export const baeGw=()=>gw;const st={row:()=>undefined,keyStatus:{hasKey:true},access:{canUse:true}};export const useBaeStore=Object.assign((f)=>f?f(st):st,{getState:()=>st});`,
   jobs: `const W=globalThis.__bae;const s={get rows(){return W.rows;},details:{},load:async()=>{},putLocal(j){W.rows=W.rows.map((r)=>r.id===j.id?j:r);}};export const useBaeJobs=Object.assign((f)=>f?f(s):s,{getState:()=>s,setState(){}});export const visibleBaeJobs=()=>W.rows;`,
@@ -87,7 +91,7 @@ const FAKE: Record<string, string> = {
 const SRC = path.resolve('src'); const req = createRequire(path.resolve('package.json'));
 const fileOf = (base: string) => ['', '.ts', '.tsx', '/index.ts'].map((x) => base + x).find((p) => existsSync(p) && statSync(p).isFile());
 const S = './src/features/bae-gyeong/state/';
-const ENTRY = ['useBaeMake', 'useBaeAfter', 'useBaeUpscale', 'useBaeTools', 'useBaeMarks', 'baeViewModel', 'useBaeFix', 'fixPlan'].filter((n) => existsSync(`${S}${n}.ts`));
+const ENTRY = ['useBaeMake', 'useBaeAfter', 'useBaeUpscale', 'useBaeTools', 'useBaeMarks', 'baeViewModel', 'useBaeFix', 'fixPlan', 'placeName'].filter((n) => existsSync(`${S}${n}.ts`));
 
 let bundle: Promise<string> | null = null;
 /** 새로 켠 앱 한 벌 (묶는 것은 한 번, 읽을 때마다 새 상태). */
