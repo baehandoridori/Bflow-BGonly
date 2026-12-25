@@ -1,0 +1,41 @@
+/**
+ * 보통 걸리는 시간과 돈 (설계 5.2): 내 지난 기록 가운데 크기 · 품질 · 모델이 같은 것의 가운데 절반.
+ * 셋이 모이기 전에는 재 본 값(설계 3장)을 쓴다. 얼마나 남았는지는 아무도 모르므로 퍼센트는 없다.
+ */
+import type { BaeJob } from '../../../shared/bae/jobs';
+
+export type Span = [number, number];
+export interface BaeCost { sec: Span; won: Span }
+export type BaeUsual = Record<'order' | 'draw' | 'mend' | 'angle', BaeCost>;
+export const BAE_MEASURED: BaeUsual = {
+  order: { sec: [12, 22], won: [40, 40] },
+  draw: { sec: [29, 42], won: [100, 135] },
+  mend: { sec: [40, 60], won: [150, 150] },
+  angle: { sec: [25, 31], won: [80, 115] },
+};
+
+/** 가운데 절반의 양 끝. 셋 미만이면 null. */
+export function middleHalf(v: readonly number[]): Span | null {
+  if (v.length < 3) return null;
+  const s = [...v].sort((a, b) => a - b); const last = s.length - 1;
+  return [s[Math.floor(last * 0.25)], s[Math.ceil(last * 0.75)]];
+}
+
+export function baeUsual(rows: readonly BaeJob[], like: { tier: string; quality: string; model: string }, krwPerUsd: number): BaeUsual {
+  const same = rows.filter((r) => r.status === 'done' && r.summary?.tier === like.tier && r.result?.quality === like.quality && r.result?.model === like.model);
+  const mend = same.filter((r) => r.kind === 'edit' && r.summary.edit?.by === 'picture');
+  const draw = same.filter((r) => r.kind === 'new' || r.kind === 'same' || (r.kind === 'edit' && r.summary.edit?.by !== 'picture'));
+  const angle = same.filter((r) => r.kind === 'angle');
+  const span = (list: readonly BaeJob[], pick: (r: BaeJob) => number | undefined, times = 1) =>
+    middleHalf(list.map(pick).filter((v): v is number => typeof v === 'number' && v > 0).map((v) => v * times));
+  const cost = (list: readonly BaeJob[], m: BaeCost): BaeCost => ({ sec: span(list, (r) => r.result.sec) ?? m.sec, won: span(list, (r) => r.result.usdImage, krwPerUsd) ?? m.won });
+  return {
+    order: { sec: span(draw, (r) => r.summary.orderSec) ?? BAE_MEASURED.order.sec, won: span(draw, (r) => r.result.usdOrder, krwPerUsd) ?? BAE_MEASURED.order.won },
+    draw: cost(draw, BAE_MEASURED.draw), mend: cost(mend, BAE_MEASURED.mend), angle: cost(angle, BAE_MEASURED.angle),
+  };
+}
+
+const between = ([a, b]: Span, unit: string) => (a === b ? `${a}${unit}` : `${a}~${b}${unit}`);
+export const secText = (s: Span): string => between([Math.round(s[0]), Math.round(s[1])], '초');
+/** 5원 단위 */
+export const wonText = (w: Span): string => '약 ' + between([Math.round(w[0] / 5) * 5, Math.round(w[1] / 5) * 5], '원');

@@ -18,6 +18,7 @@ import { BAE_UPSCALE_MODES, baeUpscaleButton, baeUpscaleEngineLabel, baeUpscaleP
 import { BAE_IMAGE_QUALITIES, baeModelChoices, baeQualityLabel } from '@/shared/bae/imageChoice';
 import type { TierId } from '@/shared/bae/order';
 import { useBaeStore } from '../useBaeStore';
+import { waitNow, waitWords, type WaitNow } from '../make/waitWords';
 
 export const KIND_LABEL: Record<string, string> = { new: '새 배경', same: '같은 장소', edit: '고친 그림', angle: '다른 각도', layers: '레이어', import: '불러온 그림', upscale: '4K', denoise: '노이즈 제거' };
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -206,18 +207,9 @@ function recordRevise(j: BaeJob, edit: BaeRecordEdit): NonNullable<BaeOrderPaneV
   };
 }
 
-/** 만드는 화면에서 돌아가며 보일 짧은 말 (HTML orderPhrases · PHR_DRAW 그대로). */
-export function makingPhrases(j: BaeActiveJob): string[] {
-  if (j.angle) return j.angle.memo === 'reading' ? ['PD가 메모 읽는 중', '그림 모델에게 할 말 쓰는 중'] : ['입체 판 따라 구도 잡는 중', '원래 그림 색 맞추는 중', '새로 보이는 곳 칠하는 중'];
-  if (j.phase !== 'ordering') return ['러프 따라 구도 잡는 중', '그림체 기준 맞추는 중', '단색 면으로 칠하는 중', '손맛 넣는 중'];
-  const inp = j.inputs; const s = useBaeMake.getState();
-  const p = ['PD가 러프를 읽는 중'];
-  if (inp?.rough.noteCount) p.push('빨간 메모 읽는 중');
-  if (inp?.place) p.push(inp.place.mode === 'sheet' ? '부품 시트 보는 중' : '기준 배경 보는 중');
-  if (inp?.refs.length) p.push('레퍼런스 보는 중');
-  if (!inp?.place && s.styleMode === 'auto' && baeActiveLibrary().length) p.push('비슷한 팀 배경 찾는 중');
-  p.push('영어 주문서 쓰는 중');
-  return p;
+/** 기다리는 동안의 걸음 (문구 · 시계). */
+export function activeWait(j: BaeActiveJob, seconds: number, rate: number): WaitNow {
+  return waitNow(j, seconds, useBaeMake.getState().styleMode === 'auto' && baeActiveLibrary().length > 0, rate);
 }
 
 /** 만드는 화면 (크게) */
@@ -245,7 +237,7 @@ export function makingProps(seconds: number, onFinaleEnd?: () => void): MakingSt
     return {
       phase: 'draw', title: '다른 각도 ' + a.label, kindLabel: KIND_LABEL.angle, label: reading ? `PD가 메모 읽는 중, ${seconds}초째` : `그리는 중, ${seconds}초째`,
       src: j.partials.at(-1) ?? a.rough, partial: j.partials.length > 0, aspect: a.size[0] / Math.max(1, a.size[1]), steps, onFold: s.fold, onStop: () => { void s.stop(); },
-      phrases: makingPhrases(j), partialCount: j.partials.length,
+      phrases: waitWords(activeWait(j, seconds, 0)), partialCount: j.partials.length,
     };
   }
   const ordering = j.phase === 'ordering';
@@ -260,7 +252,7 @@ export function makingProps(seconds: number, onFinaleEnd?: () => void): MakingSt
     label: ordering ? `주문서 쓰는 중, ${seconds}초째` : j.finishing ? `${j.finishing}, ${seconds}초째` : `그리는 중, ${seconds}초째`,
     src: ordering ? (j.inputs?.rough.annotated ?? j.inputs?.rough.small ?? null) : (j.partials.at(-1) ?? j.inputs?.rough.small ?? null), partial: !ordering && j.partials.length > 0,
     aspect: w / h, steps, onFold: s.fold, onStop: () => { void s.stop(); },
-    phrases: makingPhrases(j), partialCount: j.partials.length,
+    phrases: waitWords(activeWait(j, seconds, 0)), partialCount: j.partials.length,
   };
 }
 function materialsLine(j: BaeActiveJob): string {
