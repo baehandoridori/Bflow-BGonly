@@ -117,6 +117,8 @@ export function createPreviewMake(ctx: PreviewMakeContext): PreviewMakeMethods {
   }
   const listeners = new Set<(p: BaeProgress) => void>();
   let draft: BaeDraftData | null = null;
+  /** 그림마다의 재료 한 벌 · 저절로 저장할 폴더 (이 탭에서만) */
+  const kits = new Map<string, BaeDraftData>(); let folder: string | null = null;
   const models = BAE_SETTING_DEFAULTS.models; const prices = BAE_SETTING_DEFAULTS.prices;
   const begin = (jobId: string, phase: 'order' | 'draw') => {
     if (running.has(jobId)) throw new Error('이 작업은 이미 진행 중이에요.');
@@ -306,6 +308,10 @@ export function createPreviewMake(ctx: PreviewMakeContext): PreviewMakeMethods {
     active: async () => [...running.entries()].map(([jobId, e]) => ({ jobId, phase: e.phase, startedAt: e.startedAt })),
     localFile: async (jobId, name) => files.get(jobId)?.[name] ?? null,
     saveAs: async () => null,
+    saveFolder: async (action) => (action === 'pick' ? (folder = '시험용 폴더') : folder),
+    saveAuto: async (jobId, name) => { if (!folder || !files.get(jobId)?.['result.png']) throw new Error('이 PC 에 원본이 없어요. 만든 PC 에서 저장해 주세요.'); return name; },
+    kitSave: async (jobId, _createdAt, kit) => { kits.set(jobId, kit); return true; },
+    kitLoad: async (jobId) => kits.get(jobId) ?? null,
     draftSave: async (d) => { draft = d; return true; },
     draftLoad: async () => draft,
     draftClear: async () => { draft = null; return true; },

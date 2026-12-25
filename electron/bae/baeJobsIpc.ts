@@ -6,6 +6,7 @@ import { isBaeJobId } from '../../src/shared/bae/jobs';
 import { maskSecrets } from '../../src/shared/bae/secrets';
 import type { BaeDrawCall, BaeDrawFinishCall, BaeJobs, BaeOrderCall, BaeResultSetCall, BaeToolJobCall } from './baeJobs';
 import type { BaeLocalStore } from './localStore';
+import type { BaeSaveFolders } from './saveFolder';
 
 export interface BaeJobsIpcDeps {
   ipc: { handle(channel: string, handler: (_event: unknown, ...args: unknown[]) => Promise<unknown>): void };
@@ -13,6 +14,8 @@ export interface BaeJobsIpcDeps {
   canUse(actorId: string): Promise<boolean>;
   jobs: BaeJobs;
   local: BaeLocalStore;
+  /** 그림이 끝나면 저절로 저장할 폴더 (계정마다 하나) */
+  folders: BaeSaveFolders;
   flushOutbox(): void;
   /** 결과 저장: 저장 창을 띄우고 고른 자리에 쓴다. 고르지 않으면 null. */
   saveAs(defaultName: string, bytes: Uint8Array): Promise<string | null>;
@@ -26,6 +29,20 @@ const LOCAL_READ_NAMES = new Set([
   'rough.jpg', 'rough_notes.jpg', 'ref_1.jpg', 'ref_2.jpg', 'ref_3.jpg', 'ref_4.jpg', 'base_1.jpg', 'base_2.jpg', 'base_3.jpg', 'sheet.jpg',
 ]);
 const picture = (b: unknown, nullable = false) => (nullable && b == null) || (b instanceof Uint8Array && b.byteLength > 0 && b.byteLength <= MAX_PICTURE_BYTES);
+/** 저장할 파일 이름. 경로가 될 수 있는 글자가 있으면 쓰지 않는다. */
+const pngName = (v: unknown) => (typeof v === 'string' && /^[^\\/:*?"<>|]{1,120}\.png$/.test(v) ? v : 'BAE경.png');
+/** 화면이 보낸 초안 · 재료 한 벌에 주인을 적는다. 다른 계정에는 돌려주지 않는다. */
+function ownedDraft(owner: string, draft: unknown) {
+  const d = draft as { data?: unknown; images?: Record<string, unknown> } | null;
+  if (!d || typeof d !== 'object') throw new Error('초안 모양이 올바르지 않아요.');
+  const images: Record<string, Uint8Array> = {};
+  for (const [k, v] of Object.entries(d.images ?? {})) if (v instanceof Uint8Array) images[k] = v;
+  return { data: { owner, data: d.data ?? null }, images };
+}
+function myDraft<T extends { data: unknown }>(owner: string, d: T | null): T | null {
+  const box = d?.data as { owner?: unknown; data?: unknown } | null | undefined;
+  return d && box && box.owner === owner ? { ...d, data: box.data ?? null } : null;
+}
 
 export function registerBaeJobsIpc(deps: BaeJobsIpcDeps): void {
   function originFor(requestEpoch: unknown) {
@@ -37,6 +54,13 @@ export function registerBaeJobsIpc(deps: BaeJobsIpcDeps): void {
     try { const n = deps.getSessionOriginOrThrow(); return n.userId === origin.userId && n.epoch === origin.epoch; } catch { return false; }
   };
   const gone = { ok: false as const, aborted: false, message: '로그인 세션이 바뀌어 BAE경 응답을 버렸어요.', code: 'SESSION' };
+  /** 그 작업의 지금 그림 (이 PC 원본). */
+  async function resultOf(jobId: unknown): Promise<Uint8Array> {
+    if (!isBaeJobId(jobId)) throw new Error('BAE경 작업 번호가 올바르지 않아요.');
+    const bytes = await deps.local.readJobFile(jobId, 'result.png');
+    if (!bytes) throw new Error('이 PC 에 원본이 없어요. 만든 PC 에서 저장해 주세요.');
+    return bytes;
+  }
   async function useOrThrow(userId: string) {
     if (!(await deps.canUse(userId))) throw new Error('BAE경을 쓸 권한이 없습니다. 관리자에게 BAE경 사용자로 지정해 달라고 요청해 주세요.');
   }
@@ -111,29 +135,44 @@ export function registerBaeJobsIpc(deps: BaeJobsIpcDeps): void {
   });
   deps.ipc.handle('bae:save-as', async (_e, jobId, defaultName, epoch) => {
     originFor(epoch);
-    if (!isBaeJobId(jobId)) throw new Error('BAE경 작업 번호가 올바르지 않아요.');
-    const bytes = await deps.local.readJobFile(jobId, 'result.png');
-    if (!bytes) throw new Error('이 PC 에 원본이 없어요. 만든 PC 에서 저장해 주세요.');
     // 파일 이름은 사용자가 고르는 저장 창의 처음 값일 뿐 — 경로는 창이 정한다.
-    const name = typeof defaultName === 'string' && /^[^\\/:*?"<>|]{1,120}\.png$/.test(defaultName) ? defaultName : 'BAE경.png';
-    return deps.saveAs(name, bytes);
+    return deps.saveAs(pngName(defaultName), await resultOf(jobId));
+  });
+  /** 저절로 저장할 폴더: 지금 것의 이름 · 고르기 (그만두면 null). */
+  deps.ipc.handle('bae:save-folder', async (_e, action, epoch) => {
+    const origin = originFor(epoch);
+    if (action !== 'get' && action !== 'pick') throw new Error('저장할 폴더 요청이 올바르지 않아요.');
+    const name = await deps.folders[action](origin.userId);
+    return same(origin) ? name : null;
+  });
+  /** 그 작업의 지금 그림을 고른 폴더에. 적은 파일 이름을 돌려준다. */
+  deps.ipc.handle('bae:save-auto', async (_e, jobId, defaultName, epoch) => {
+    const origin = originFor(epoch);
+    return deps.folders.save(origin.userId, pngName(defaultName), await resultOf(jobId));
+  });
+  /** 그릴 때의 재료 한 벌 (그림마다 이 PC 에). */
+  deps.ipc.handle('bae:kit-save', async (_e, jobId, createdAt, kit, epoch) => {
+    const origin = originFor(epoch);
+    if (!isBaeJobId(jobId)) throw new Error('BAE경 작업 번호가 올바르지 않아요.');
+    if (typeof createdAt !== 'string' || !Number.isFinite(Date.parse(createdAt))) throw new Error('작업 시각이 올바르지 않아요.');
+    try { await deps.local.saveKit(jobId, createdAt, ownedDraft(origin.userId, kit)); return true; }
+    catch (e) { throw new Error(maskSecrets(e instanceof Error ? e.message : String(e))); }
+  });
+  deps.ipc.handle('bae:kit-load', async (_e, jobId, epoch) => {
+    const origin = originFor(epoch);
+    if (!isBaeJobId(jobId)) throw new Error('BAE경 작업 번호가 올바르지 않아요.');
+    const kit = myDraft(origin.userId, await deps.local.loadKit(jobId));
+    return same(origin) ? kit : null;
   });
   deps.ipc.handle('bae:draft-save', async (_e, draft, epoch) => {
     const origin = originFor(epoch);
-    const d = draft as { data?: unknown; images?: Record<string, unknown> } | null;
-    if (!d || typeof d !== 'object') throw new Error('초안 모양이 올바르지 않아요.');
-    const images: Record<string, Uint8Array> = {};
-    for (const [k, v] of Object.entries(d.images ?? {})) if (v instanceof Uint8Array) images[k] = v;
     // 초안은 이 PC 에 하나: 주인(로그인한 계정)을 적어 두고, 다른 계정에는 돌려주지 않는다.
-    try { await deps.local.saveDraft({ data: { owner: origin.userId, data: d.data ?? null }, images }); return true; }
+    try { await deps.local.saveDraft(ownedDraft(origin.userId, draft)); return true; }
     catch (e) { throw new Error(maskSecrets(e instanceof Error ? e.message : String(e))); }
   });
   deps.ipc.handle('bae:draft-load', async (_e, epoch) => {
     const origin = originFor(epoch);
-    const d = await deps.local.loadDraft();
-    const box = d?.data as { owner?: unknown; data?: unknown } | null | undefined;
-    if (!d || !box || box.owner !== origin.userId) return null;
-    return { ...d, data: box.data ?? null };
+    return myDraft(origin.userId, await deps.local.loadDraft());
   });
   deps.ipc.handle('bae:draft-clear', async (_e, epoch) => { originFor(epoch); await deps.local.clearDraft(); return true; });
   /** 화면이 다시 연결됐다고 알릴 때 (window 'online') · BAE경을 열 때: 못 보낸 줄을 바로 보낸다. */

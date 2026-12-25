@@ -76,6 +76,13 @@ export interface BaeGateway {
   active(): Promise<Array<{ jobId: string; phase: 'order' | 'draw'; startedAt: number }>>;
   localFile(jobId: string, name: string): Promise<Uint8Array | null>;
   saveAs(jobId: string, defaultName: string): Promise<string | null>;
+  /** 끝나면 저절로 저장할 폴더의 이름. pick 은 폴더 고르는 창을 띄운다 (그만두면 null). */
+  saveFolder(action: 'get' | 'pick'): Promise<string | null>;
+  /** 그 작업의 지금 그림을 고른 폴더에. 적은 파일 이름을 돌려준다. */
+  saveAuto(jobId: string, defaultName: string): Promise<string>;
+  /** 그릴 때의 재료 한 벌을 그 작업 폴더에 남기기 · 읽기 (이 PC 에서 내가 만든 그림만, 없으면 null). */
+  kitSave(jobId: string, createdAt: string, kit: BaeDraftData): Promise<boolean>;
+  kitLoad(jobId: string): Promise<BaeDraftData | null>;
   draftSave(draft: BaeDraftData): Promise<boolean>;
   draftLoad(): Promise<BaeDraftData | null>;
   draftClear(): Promise<boolean>;
