@@ -6,6 +6,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { build } from 'esbuild';
 import { deflateSync } from 'node:zlib';
+import { listenLocal } from './helpers/localServer.ts';
 
 // BAE경 메인 작업 흐름 (electron/bae/baeJobs.ts) 을 127.0.0.1 의 가짜 OpenAI 로: 주문서 → 장부 줄, 그림 → 중간 그림 → 원본 →
 // 장부 줄 → 기록 줄('그리는 중' → '완성'), 실패 · 그만두기 · 503 에도 멈추지 않고 기록이 남는다. 진짜 키 · 진짜 OpenAI 없음.
@@ -40,10 +41,7 @@ function server(mode: { image?: 'ok' | '503' | 'stall' }) {
       res.end(sse({ type: 'image_edit.completed', b64_json: PNG_1x1, usage: { input_tokens: 1600, output_tokens: 1631, input_tokens_details: { text_tokens: 300, image_tokens: 1300 } } }));
     });
   });
-  return new Promise<{ base: string; calls: string[]; bodies: string[]; close: () => void }>((resolve) => srv.listen(0, '127.0.0.1', () => {
-    const port = (srv.address() as { port: number }).port;
-    resolve({ base: `http://127.0.0.1:${port}/v1`, calls, bodies, close: () => { srv.closeAllConnections?.(); srv.close(); } });
-  }));
+  return listenLocal(srv).then((port) => ({ base: `http://127.0.0.1:${port}/v1`, calls, bodies, close: () => { srv.closeAllConnections?.(); srv.close(); } }));
 }
 
 async function harness(apiBase: string, idle?: number, finishWaitMs?: number) {

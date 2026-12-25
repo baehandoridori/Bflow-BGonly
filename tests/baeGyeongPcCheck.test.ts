@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { build } from 'esbuild';
+import { listenLocal } from './helpers/localServer.ts';
 
 // BAE경 '이 PC 점검' (electron/bae/model/pcCheck.ts + src/shared/bae/pcCheck.ts). 바깥은 모두 가짜:
 // OpenAI 는 127.0.0.1 의 가짜 서버, 모델 일꾼은 가짜 probe, 그래픽카드 정보는 손으로 만든 값.
@@ -90,9 +91,9 @@ test('reachUrl: a fake server answering 401 counts as reachable; a closed port d
   const { reachUrl } = await load('electron/bae/model/pcCheck.ts');
   const seen: string[] = [];
   const srv = http.createServer((req, res) => { seen.push(`${req.method} ${req.url} ${req.headers.authorization ?? 'no-key'}`); res.writeHead(401, { 'Content-Type': 'application/json' }); res.end('{"error":{"message":"no key"}}'); });
-  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
+  const port = await listenLocal(srv);
   try {
-    const base = `http://127.0.0.1:${(srv.address() as { port: number }).port}/v1`;
+    const base = `http://127.0.0.1:${port}/v1`;
     assert.deepEqual(await reachUrl(base + '/models'), { ok: true, status: 401 });
     assert.deepEqual(seen, ['GET /v1/models no-key'], 'no key is sent');
     assert.deepEqual(await reachUrl('http://127.0.0.1:9/v1/models', { timeoutMs: 2000 }), { ok: false });

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import http from 'node:http';
 import { randomBytes } from 'node:crypto';
-import type { AddressInfo } from 'node:net';
+import { listenLocal } from './helpers/localServer.ts';
 
 // BAE경 메인 → OpenAI 통신 (electron/bae/openaiClient.ts). 가짜 OpenAI 를 이 시험 안에서 127.0.0.1 에만 띄운다.
 let nonce = 0;
@@ -28,8 +28,7 @@ async function fakeOpenAi(handler: Handler) {
     calls.push(call);
     try { await handler(req, res, calls.length, call); } catch { res.destroy(); }
   });
-  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-  const port = (server.address() as AddressInfo).port;
+  const port = await listenLocal(server);
   return {
     base: `http://127.0.0.1:${port}/v1`, calls,
     close: () => new Promise<void>((r) => { server.closeAllConnections(); server.close(() => r()); }),
