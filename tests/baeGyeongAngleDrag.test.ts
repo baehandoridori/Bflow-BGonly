@@ -111,3 +111,14 @@ test('벽을 누르면 그 벽을 보고, 껐다 켜도 새 카메라는 밀리�
   c.ex[1].pose.pos = [c.S.xmax + 0.9, 0, -2]; c.ex[1].pose.yaw = -90; c.exToggle(0); c.exToggle(0); c.set(ANG.fixCam(c.S, { pos: [99, 0, -2], target: [0, 0, -4] })); const at = c.cam; assert.ok(at.pos[0] > c.S.xmax - 0.5 + 1e-6, '더한 그림의 카메라 자리까지 간다');
   c.exToggle(1); assert.deepEqual(c.cam.pos, at.pos); c.close();
 });
+for (const [name, S] of scenes) test(`${name}: 도면에서 멀리 놓은 카메라(뒤쪽 벽을 보는 컷)도 잡은 자리에서 이어진다. 손잡이의 범위는 이미 놓은 카메라를 옮기지 않는다`, () => {
+  const { orig } = ANG.presets(S), info = (c: any) => ANG.info(S, c), near = (a: any, b: any) => a.pos.concat(a.target).every((v: number, i: number) => Math.abs(v - [...b.pos, ...b.target][i]) < 0.02);
+  const back = ANG.fixCam(S, { pos: [0.4, 0, -0.75 * S.Zback], target: [0, 0, -0.1 * S.Zback] }), i = info(back), at = { cam: back, info: i, want: i.dist }; assert.ok(Math.abs(i.orbit) > 150, `${i.orbit}`);
+  assert.ok(near(dragCam(S, at, 'orbit', 0, 0), back)); assert.ok(Math.abs(Math.abs(info(dragCam(S, at, 'orbit', 0.02 * Math.sign(i.orbit), 0)).orbit) - (Math.abs(i.orbit) - 2.4)) < 0.6, '끈 만큼 돈다');
+  assert.ok(Math.abs(info(keyCam(S, back, 'orbit', i.orbit > 0 ? 'ArrowLeft' : 'ArrowRight', false, i.dist)).orbit) < Math.abs(i.orbit) - 1);
+  for (const far of [6, 0.1]) { const c = { ...orig, preset: null, pos: [0, 0, 0], target: [0, orig.target[1], -1 / far * 0.5] }, d = info(c).dist; if (d <= 2.5 && d >= 0.25) continue; const w = wheelCam(S, c, 1); assert.ok(Math.abs(info(w).dist / d - 1) < 0.02, `${d} → ${info(w).dist}`); }
+});
+test('도면에서 방향키로 돌고 다가가도 멀리 놓은 카메라가 튀지 않는다', () => {
+  const c = open(), S = c.S, back = ANG.fixCam(S, { pos: [0.4, 0, -0.75 * S.Zback], target: [0, 0, -0.1 * S.Zback] }); c.set(back); const was = ANG.info(S, back); const key = (k: string) => { c.mapKey({ key: k, preventDefault() {} }); return ANG.info(S, c.cam); };
+  assert.ok(Math.abs(Math.abs(key(was.orbit > 0 ? 'ArrowLeft' : 'ArrowRight').orbit) - (Math.abs(was.orbit) - 2)) < 0.5); c.set(back); const d = key('ArrowUp').dist; assert.ok(Math.abs(d - (was.dist - 0.03)) < 0.02, `${was.dist} → ${d}`); c.close();
+});

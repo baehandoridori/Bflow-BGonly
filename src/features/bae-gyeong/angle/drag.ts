@@ -10,7 +10,7 @@ export type AngleDragMode = 'orbit' | 'look' | 'move' | 'vp';
 export const ANGLE_DRAG = {
   /** 그림 너비만큼 끌면 도는 각도, 높이만큼 끌면 오르내리는 미터 */
   DEG_PER_W: 120, M_PER_H: 3.4,
-  /** 돌기 ±110°, 거리 25~250%, 고개 −60~40° */
+  /** 돌기 ±110°, 거리 25~250%, 고개 −60~40°. 손으로 갈 수 있는 끝이지, 도면에서 더 멀리 놓은 카메라를 옮기는 규칙이 아니다 (그때의 끝은 지금 자리). */
   ORBIT: 110, DIST: [0.25, 2.5], PITCH: [-60, 40],
   WHEEL: 0.0011, FLY_MS: 700, PICK_PX: 9,
 } as const;
@@ -24,8 +24,8 @@ const plus = (a: ArrayLike<number>, b: ArrayLike<number>): Vec3 => [a[0] + b[0],
 
 /** 보는 곳을 가운데 두고 돈다. 늘 want 거리에서 시작하므로 벽에 막히는 동안에만 가까워지고, 돌아오면 다시 멀어진다. */
 export function turnCam(S: AngleSet, cam: AngleCam, deg: number, want: number): AngleCam {
-  const t = cam.target, a = Math.max(1e-6, Math.hypot(t[0], t[2]));
-  return ANG.setOrbit(S, { pos: [t[0], cam.pos[1], t[2] + a * want], target: t.slice() as Vec3, preset: null }, clamp(deg, [-ANGLE_DRAG.ORBIT, ANGLE_DRAG.ORBIT]));
+  const t = cam.target, a = Math.max(1e-6, Math.hypot(t[0], t[2])), end = Math.max(ANGLE_DRAG.ORBIT, Math.abs(ANG.info(S, cam).orbit));
+  return ANG.setOrbit(S, { pos: [t[0], cam.pos[1], t[2] + a * want], target: t.slice() as Vec3, preset: null }, clamp(deg, [-end, end]));
 }
 /** 선 자리에서 고개만 돌린다. 보는 점이 방 밖이라 눌리면 방향이 틀어지므로, 같은 방향으로 눌리지 않는 데까지만 멀리 둔다. */
 function lookCam(S: AngleSet, cam: AngleCam, dYaw: number, dPitch: number): AngleCam {
@@ -44,7 +44,10 @@ function slideCam(S: AngleSet, cam: AngleCam, dx: number, dy: number): AngleCam 
   return by([less(0), less(1), less(2)]);
 }
 const vpBy = (S: AngleSet, cam: AngleCam, dx: number, dy: number) => ANG.vpCam(S, [(cam.shift?.[0] ?? 0) + dx, (cam.shift?.[1] ?? 0) + dy]);
-const distTo = (S: AngleSet, cam: AngleCam, k: number) => ANG.setDist(S, cam, clamp(k, ANGLE_DRAG.DIST));
+/** 보는 곳까지의 거리를 k 배로 (원래 카메라 = 1) */
+export function distCam(S: AngleSet, cam: AngleCam, k: number): AngleCam {
+  const now = ANG.info(S, cam).dist, [near, far] = ANGLE_DRAG.DIST; return ANG.setDist(S, cam, clamp(k, [Math.min(near, now), Math.max(far, now)]));
+}
 
 /** 잡은 자리에서 (dx, dy) 만큼 끌었을 때의 카메라. dx · dy 는 그림 너비 · 높이의 몫. */
 export function dragCam(S: AngleSet, g: AngleGrab, mode: AngleDragMode, dx: number, dy: number): AngleCam {
@@ -53,17 +56,17 @@ export function dragCam(S: AngleSet, g: AngleGrab, mode: AngleDragMode, dx: numb
   if (mode === 'move') return slideCam(S, g.cam, dx, dy);
   return ANG.setHeight(S, turnCam(S, g.cam, g.info.orbit - dx * ANGLE_DRAG.DEG_PER_W, g.want), g.info.floorH + dy * ANGLE_DRAG.M_PER_H);
 }
-export const wheelCam = (S: AngleSet, cam: AngleCam, deltaY: number): AngleCam => distTo(S, cam, ANG.info(S, cam).dist * Math.exp(deltaY * ANGLE_DRAG.WHEEL));
+export const wheelCam = (S: AngleSet, cam: AngleCam, deltaY: number): AngleCam => distCam(S, cam, ANG.info(S, cam).dist * Math.exp(deltaY * ANGLE_DRAG.WHEEL));
 /** 두 손가락: ratio = 지금 벌어진 거리 ÷ 잡을 때의 거리 */
-export const pinchCam = (S: AngleSet, g: AngleGrab, ratio: number): AngleCam => distTo(S, g.cam, g.info.dist / Math.max(0.05, ratio));
+export const pinchCam = (S: AngleSet, g: AngleGrab, ratio: number): AngleCam => distCam(S, g.cam, g.info.dist / Math.max(0.05, ratio));
 
 const ARROW: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
 /** 방향키 · + · −. 듣지 않는 키면 null. */
 export function keyCam(S: AngleSet, cam: AngleCam, mode: AngleDragMode, key: string, shift: boolean, want = ANG.info(S, cam).dist): AngleCam | null {
   const a = ARROW[key], i = ANG.info(S, cam);
   if (mode === 'vp') return a ? vpBy(S, cam, a[0] * 0.03, a[1] * 0.03) : null;
-  if (key === '+' || key === '=') return distTo(S, cam, i.dist * 0.95);
-  if (key === '-' || key === '_') return distTo(S, cam, i.dist * 1.05);
+  if (key === '+' || key === '=') return distCam(S, cam, i.dist * 0.95);
+  if (key === '-' || key === '_') return distCam(S, cam, i.dist * 1.05);
   if (!a) return null;
   if (shift || mode === 'look') return lookCam(S, cam, a[0] * 2, a[1] * 2);
   if (mode === 'move') return slideCam(S, cam, -a[0] * 0.03, a[1] * 0.03);

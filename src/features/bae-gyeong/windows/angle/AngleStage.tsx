@@ -30,8 +30,9 @@ export function AngleStage({ c, u, onMode }: { c: AngleController; u: AngleUi; o
   useLayoutEffect(() => { c.layout(); }, [c, u.planBig]);   // 두 칸의 크기가 바뀌었다
   const on = u.ready && !u.drawing; const small = u.planBig ? '그림을 크게 보기' : '도면을 크게 보기';
   const hint = !u.ready ? '' : u.tool ? PAINT : u.planBig ? PLAN : u.armed && u.mode !== 'vp' ? HELD : MODES.find(([k]) => k === u.mode)![2];
+  const ar = u.base.w && u.base.h ? u.base.w / u.base.h : 16 / 9;
   return (
-    <div className="bae-ag-frame" style={{ ['--ar' as string]: String(u.base.w && u.base.h ? u.base.w / u.base.h : 16 / 9) }}>
+    <div className="bae-ag-frame" style={{ ['--ar' as string]: String(ar), ['--car' as string]: String(u.planBig ? ar : 1.6) }}>
       <div className="bae-ag-over">
         <div className="bae-seg" role="group" aria-label="그림을 끌면">
           {MODES.map(([k, name]) => <button key={k} type="button" className="bae-btn bae-btn-s" aria-pressed={!u.tool && u.mode === k} disabled={!on} onClick={() => onMode(k)}>{name}</button>)}

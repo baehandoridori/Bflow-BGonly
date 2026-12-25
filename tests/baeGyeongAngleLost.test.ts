@@ -13,7 +13,7 @@ function opened(o: { dead?: boolean } = {}) {
   c.els = { plan: cv(), planUi: cv(), view: cv(), paint: cv(), note: cv(), noteText: { hidden: true, style: {} }, planWrap: cv(), viewWrap: cv(), vpDot: null }; c.img = {}; for (const e of c.ex) e.img = {};
   const need = (what: string) => { if (!n) throw new Error('빈 판을 그렸다'); did.push(what); };
   c.gl = {
-    ready: () => !o.dead, count: () => n, canMerge: true, dispose() {}, setScene: () => { if (o.dead) throw new Error('nowebgl'); did.push('scene'); n = 1; }, setExtras: (l: unknown[]) => { if (!n) return; did.push(`extras ${l.length}`); n = 1 + l.length; },
+    key: c.sceneKey(), ready: () => !o.dead, count: () => n, canMerge: true, dispose() {}, setScene: () => { if (o.dead) throw new Error('nowebgl'); did.push('scene'); n = 1; }, setExtras: (l: unknown[]) => { if (!n) return; did.push(`extras ${l.length}`); n = 1 + l.length; },
     copy: () => { need('copy'); return cv(); }, unseen: () => { need('unseen'); return { grey: 0.2, smear: 0, under: 0, all: 0.2 }; }, shares: () => { need('shares'); return { by: [0.2, 0.5, 0.2, 0.1] }; },
   };
   return { c, did, lose: () => { n = 0; did.length = 0; } };

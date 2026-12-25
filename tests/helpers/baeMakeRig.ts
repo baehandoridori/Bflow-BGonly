@@ -98,14 +98,15 @@ const S = './src/features/bae-gyeong/state/';
 const ENTRY = ['useBaeMake', 'useBaeAfter', 'useBaeUpscale', 'useBaeTools', 'useBaeMarks', 'baeViewModel', 'useBaeFix', 'fixPlan', 'placeName', 'matView', 'pickFor', '../pick/usePick', 'useBaeAngle', 'useBaeTeam', 'lookViews'].filter((n) => existsSync(`${S}${n}.ts`));
 
 let bundle: Promise<string> | null = null;
-/** 새로 켠 앱 한 벌 (묶는 것은 한 번, 읽을 때마다 새 상태). */
+/** 새로 켠 앱 한 벌 (묶는 것은 한 번, 읽을 때마다 새 상태). 앞에 켠 앱은 꺼진 것이라 걸어 둔 시계가 울리지 않는다: 늦은 초안 저장이 다음 시험의 초안을 덮지 않게. */
 export async function startApp(): Promise<any> {
-  return import(`data:text/javascript;base64,${await (bundle ??= pack())}#${++urls}`);
+  const code = await (bundle ??= pack()); g.__baeApp = ++urls; return import(`data:text/javascript;base64,${code}#${urls}`);
 }
+const WINDOW = 'const __me=globalThis.__baeApp;const window=Object.create(globalThis,{setTimeout:{value:(f,ms)=>globalThis.setTimeout(()=>{if(globalThis.__baeApp===__me)f();},ms)}});';
 async function pack(): Promise<string> {
   const r = await build({
     stdin: { contents: ENTRY.map((n) => `export * from '${S}${n}.ts';`).join('\n'), resolveDir: process.cwd(), loader: 'ts', sourcefile: 'rig.ts' },
-    bundle: true, format: 'esm', platform: 'node', write: false, logLevel: 'error', loader: { '.css': 'empty', '.jpg': 'empty', '.png': 'empty' },
+    bundle: true, format: 'esm', platform: 'node', write: false, logLevel: 'error', loader: { '.css': 'empty', '.jpg': 'empty', '.png': 'empty' }, banner: { js: WINDOW },
     plugins: [{
       name: 'bae-rig', setup(b) {
         b.onResolve({ filter: /.*/ }, (a) => {

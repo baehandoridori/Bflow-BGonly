@@ -9,7 +9,7 @@ import { ANG, type AngleCam, type AngleInfo, type AnglePart, type AnglePose, typ
 import { createAngleGL, type AngleGL, type AngleUnseen } from './gl';
 import { anglePaintDraw, anglePaintOn, angleNotesDraw, angleCrop, ANGLE_NOTE_SIZE, type AngleStroke, type AngleNoteDraw } from './paint';
 import { createWorkerDepth, angleDepthReady, type AngleDepth, type AngleDepthFn } from './depth';
-import { ANGLE_DRAG, dragCam, flyAt, keyCam, pickCam, pinchCam, turnCam, wallOfYaw, wallPose, wheelCam, type AngleDragMode, type AngleGrab, type AngleWall } from './drag';
+import { ANGLE_DRAG, distCam, dragCam, flyAt, keyCam, pickCam, pinchCam, turnCam, wallOfYaw, wallPose, wheelCam, type AngleDragMode, type AngleGrab, type AngleWall } from './drag';
 import {
   ANGLE_EX_COLORS, ANGLE_EX_LETTERS, ANGLE_EX_MAX, ANGLE_PRESET_LABEL, ANGLE_SEND_MIN, ANGLE_UNDER_MIN, ANGLE_VP_MUCH,
   angleEst, angleMemoEst, angleNotesRaw, angleNotesSummary, angleOutSize, angleSummaryLine, angleResultName,
@@ -105,8 +105,10 @@ export interface AngleHost {
 export type AnglePlainMode = Exclude<AngleDragMode, 'vp'>;
 /** 새로 그릴 곳이 어떤 곳인지: '회색 18%, 늘어난 곳 4%' (없는 것은 안 적는다) */
 const gapParts = (u: AngleUnseen) => ([['회색', u.grey], ['늘어난 곳', u.smear], ['밑면', u.under]] as const).filter(([, v]) => v >= 0.005).map(([k, v]) => k + ' ' + Math.round(v * 100) + '%').join(', ');
-/** 손이 이만큼(그림 너비 · 높이의 몫) 움직이기 전에는 누른 것이지 끈 것이 아니다 */
-const SLIP = 0.004;
+/** 손이 이만큼(px) 움직이기 전에는 누른 것이지 끈 것이 아니다. 구석의 작은 칸에서도 같다. */
+const SLIP = 4;
+/** 구석을 눌러 큰 자리와 바꾼 뒤 이만큼(ms) 안에 다시 누른 것은 두 번 누르기의 둘째다 */
+const TWICE = 500;
 export interface AngleEls {
   plan: HTMLCanvasElement; planUi: HTMLCanvasElement; view: HTMLCanvasElement; paint: HTMLCanvasElement; note: HTMLCanvasElement;
   noteText: HTMLTextAreaElement; planWrap: HTMLElement; viewWrap: HTMLElement; vpDot: HTMLElement | null;
@@ -122,12 +124,16 @@ export async function angleFileTarget(file: File): Promise<AngleTarget> {
 
 export class AngleController {
   t: AngleTarget | null = null; key = ''; img: HTMLImageElement | null = null; S: AngleSet | null = null; P: AnglePresets | null = null; cam: AngleCam | null = null;
-  kind: AngleKind = 'interior'; hfov = 55; drawing = false; pending: Pending | null = null;
+  kind: AngleKind = 'interior'; hfov = 55; drawing = false;
   B: AngleView | null = null; B0: AngleView | null = null; drag: string | null = null; raf = 0; err = ''; unseen: AngleUnseen | null = null; unseenT: ReturnType<typeof setTimeout> | 0 = 0;
   ex: Extra[] = []; exSel = -1; exMoved = false; uid = 0; sh: { n: number; by: number[] } | null = null; same = true; part: AnglePart | null = null; tight = false;
   paint = { strokes: [] as AngleStroke[], tool: '' as AngleTool, col: '#a9d6f5', size: 28, cur: null as AngleStroke | null, cam: '', notes: [] as AngleNoteDraw[], curNote: null as AngleNoteDraw | null, edit: null as null | { note?: AngleNoteDraw; at?: [number, number] }, seq: 0 };
   private mapAt: [number, number, number] = [0, 0, 1]; private mapGo = false;
-  vpDrag = false; heightMax = 3; showOrig = false; back: AngleTarget | null = null; thumbA = { key: '', url: '' };
+  vpDrag = false; heightMax = 3; showOrig = false; back: AngleTarget | null = null; private thumb = '';
+  /** 앞에 넣어 둔 같은 방 그림 가운데 아직 다시 놓지 못한 것. 다 놓기 전에 닫거나 기준을 바꿔도 함께 기억한다. */
+  private rest: KeptExtra[] = [];
+  /** 마지막으로 시작한 열기. 기다린 뒤에는 늘 '아직 이 창의 이 그림인가'부터 본다. */
+  private turn = 0;
   private waitS = { on: false, title: '', hint: '', frac: null as number | null, retry: false };
   private infoS = { text: '', kind: '' as AngleUi['infoKind'] };
   private estS = '';
@@ -142,7 +148,7 @@ export class AngleController {
   /** 사람이 정한 거리 (원래 카메라 = 1): 돌다가 벽에 막혀 가까워져도 잊지 않는다 */
   want = 1; gap: number | null = null; private gapMore = '';
   /** 도면이 큰 자리에 있는지 (구석의 작은 쪽을 누르면 둘이 바뀐다) */
-  planBig = false;
+  planBig = false; private tapAt = -Infinity;
   private plain: AnglePlainMode;
   private hands = new Map<number, [number, number]>();
   private grip: (AngleGrab & { mode: AngleDragMode | 'pinch'; x: number; y: number; span: number; go: boolean }) | null = null;
@@ -169,13 +175,13 @@ export class AngleController {
       const p = this.pt(e); if (!this.drag) { els.planUi.style.cursor = this.hit(p) ? 'grab' : this.planBig ? 'crosshair' : 'zoom-in'; return; }
       if (!this.mapGo && Math.hypot(p[0] - this.mapAt[0], p[1] - this.mapAt[1]) < 3 * p[2]) return; this.mapGo = true; if (this.drag !== 'tap') this.moveTo(p);
     });
-    for (const ev of ['pointerup', 'pointercancel'] as const) on(els.planUi, ev, () => this.mapUp());
+    for (const ev of ['pointerup', 'pointercancel'] as const) on(els.planUi, ev, (e) => this.mapUp(e));
     on(els.planUi, 'keydown', (e) => this.mapKey(e));
     // 그림 위의 누름은 붓 층이 받는다: 고른 붓이 있으면 그리고, 없으면 카메라를 잡는다
-    on(els.paint, 'pointerdown', (e) => { if (this.paint.tool) this.paintDown(e); else if (!e.button) { this.grab(e.pointerId, ...this.viewXY(e), { shift: e.shiftKey }); try { els.paint.setPointerCapture(e.pointerId); } catch { /* 붙잡기가 안 되는 입력 */ } } });
+    on(els.paint, 'pointerdown', (e) => { if (this.paint.tool) this.paintDown(e); else if (!e.button && !this.twice(e)) { this.grab(e.pointerId, ...this.viewXY(e), { shift: e.shiftKey }); try { els.paint.setPointerCapture(e.pointerId); } catch { /* 붙잡기가 안 되는 입력 */ } } });
     on(els.paint, 'pointermove', (e) => { if (this.hands.size) this.pull(e.pointerId, ...this.viewXY(e)); else this.paintMove(e); });
-    for (const ev of ['pointerup', 'pointercancel'] as const) on(els.paint, ev, (e) => { if (!this.hands.size) this.paintUp(); else if (this.letGo(e.pointerId) && this.planBig) this.swap(); });
-    on(els.paint, 'dblclick', (e) => { if (!this.paint.tool && !this.planBig) this.look(...this.viewXY(e)); });
+    for (const ev of ['pointerup', 'pointercancel'] as const) on(els.paint, ev, (e) => { if (!this.hands.size) this.paintUp(); else if (this.letGo(e.pointerId) && this.planBig) this.tap(e); });
+    on(els.paint, 'dblclick', (e) => { if (!this.paint.tool && !this.planBig && !this.twice(e)) this.look(...this.viewXY(e)); });
     on(els.viewWrap, 'wheel', (e) => { if (!this.paint.tool && this.wheel(e.ctrlKey ? e.deltaY * 8 : e.deltaY)) e.preventDefault(); });   // (터치패드로 벌리면 ctrlKey 와 작은 deltaY 로 온다)
     on(els.viewWrap, 'keydown', (e) => { if (e.target === els.viewWrap && !this.paint.tool && !e.ctrlKey && !e.metaKey && !e.altKey && this.press(e)) e.preventDefault(); });
     const outside = (e: PointerEvent) => { if (!els.viewWrap.contains(e.target as Node)) this.disarm(); };
@@ -216,14 +222,14 @@ export class AngleController {
   }
 
   /* ---------- 열기 (HTML agOpen · agSwitch · agHead · agLoad) ---------- */
-  async open(t: AngleTarget) {
+  async open(t: AngleTarget, pend: Pending | null = null) {
     if (this.drawing) { this.toast('그리는 중이에요. 끝난 뒤에 해 주세요.'); return; }
-    this.switchTo(t); await this.head(); await this.load();
+    this.switchTo(t); await this.head(); if (this.t === t) await this.load(pend);
   }
   private switchTo(t: AngleTarget) {     // another picture: the old set must not answer the controls while the new one is made
     const o = this.t, same = !!o && o.kind === t.kind && (t.kind === 'file' ? o.key === t.key : o.id === t.id);
     if (this.S && this.cam) angleMemory.keep.set(this.key, this.keepOf());   // the picture we leave keeps its camera, added pictures and strokes
-    this.t = t; if (same) return;
+    this.t = t; if (same) return; this.turn++; this.img = null; this.thumb = ''; this.back = null;
     this.stay(); this.hands.clear(); this.grip = null; this.gap = null; this.gapMore = '';
     this.exDropAll(); this.noteCommit(true); this.paint.strokes = []; this.paint.cur = null; this.paint.notes = []; this.paint.curNote = null;
     this.S = null; this.P = null; this.cam = null; this.B = null; this.key = ''; this.clear(); this.sync(); this.wait(true, '입체 판 만드는 중', '');
@@ -231,24 +237,25 @@ export class AngleController {
   private async head() {
     const t = this.t as AngleTarget; let src: AngleTarget | null = null;
     if (t.kind === 'result' && t.angle && t.angle.fromId != null && this.host.resolveResult) { try { src = await this.host.resolveResult(t.angle.fromId); } catch { src = null; } }
-    this.back = src; this.emit();
+    if (this.t !== t) return; this.back = src; this.emit();
   }
-  async load() {
-    const t = this.t as AngleTarget; const key = t.key;
-    if (t !== this.t) return;   // another picture was chosen meanwhile
-    const pend = this.pending; this.pending = null;
-    if (this.key === key && this.S) { if (pend) { this.applyCam(pend); this.settle(); if (pend.ex && pend.ex.length) { this.exDropAll(); await this.exRestore(pend.ex); } } this.layout(); this.sync(); return; }
-    this.key = key; this.S = null; this.P = null; this.cam = null; this.B = null; this.clear();
-    let img: HTMLImageElement; try { img = await loadImg(t.src); } catch (e) { this.wait(true, '그림을 열지 못했어요', ''); return; }
-    if (t !== this.t || this.key !== key) return;
-    this.img = img;
+  private async load(pend: Pending | null = null) {
+    const t = this.t as AngleTarget, key = t.key, my = ++this.turn, gone = () => this.closed || this.turn !== my;   // another picture was chosen, or the window was closed meanwhile
+    if (this.key === key && this.S) {
+      if (pend) { this.applyCam(pend); this.settle(); if (pend.ex && pend.ex.length) { this.exDropAll(); this.rest = pend.ex.slice(); } }
+      this.layout(); this.sync(); await this.exRestore(gone); return;
+    }
+    this.key = key; this.S = null; this.P = null; this.cam = null; this.B = null; this.img = null; this.thumb = ''; this.clear();
+    let img: HTMLImageElement; try { img = await loadImg(t.src); } catch (e) { if (!gone()) this.wait(true, '그림을 열지 못했어요', ''); return; }
+    if (gone()) return;
+    this.img = img; this.thumb = scaled(img, 160).toDataURL('image/jpeg', .8);
     const kept = angleMemory.keep.get(key);
     this.kind = pend && pend.kind ? pend.kind : kept ? kept.kind : guessKind(t); this.hfov = pend && pend.hfov ? pend.hfov : kept ? kept.hfov : 55;
     this.layout();
     if (!this.gl.ready()) { this.wait(true, '이 PC에서는 입체 판을 그릴 수 없어요', '그래픽 기능(WebGL2)을 쓸 수 없어요. 그래픽카드 드라이버를 확인하거나 앱을 다시 실행해 주세요.'); return; }
     let dp = angleMemory.depth.get(key);
     if (!dp) {
-      const cached = this.host.depthReady ? await this.host.depthReady().catch(() => false) : await angleDepthReady();
+      const cached = this.host.depthReady ? await this.host.depthReady().catch(() => false) : await angleDepthReady(); if (gone()) return;
       this.wait(true, cached ? '깊이 재는 중' : '깊이 모델 받는 중 (처음 한 번, 약 99MB)', cached ? '이 PC가 그림의 깊이를 재요 (0원)' : '받은 모델은 이 PC에 저장해 두고 다음부터 바로 써요. 깊이 계산과 입체 판은 0원이에요.', cached ? null : 0);
       try {
         let job = angleMemory.jobs.get(key);
@@ -261,19 +268,20 @@ export class AngleController {
         }
         dp = await job; angleMemory.depth.set(key, dp);
       } catch (e) {
-        if (this.key === key) { this.wait(true, '깊이를 재지 못했어요', String((e && (e as Error).message) || e).slice(0, 300)); this.waitS.retry = true; this.emit(); }
+        if (!gone()) { this.wait(true, '깊이를 재지 못했어요', String((e && (e as Error).message) || e).slice(0, 300)); this.waitS.retry = true; this.emit(); }
         return;
       }
-      if (this.key !== key) return;
+      if (gone()) return;
     }
     this.wait(false); this.build(pend || (kept ? kept.cam : null));
     if (this.S) {
-      await this.exRestore((pend && pend.ex) || (kept && kept.ex) || []);
-      if (!pend && kept && (kept.strokes || kept.notes)) {
+      this.rest = ((pend && pend.ex) || (kept && kept.ex) || []).slice();
+      if (!pend && kept && (kept.strokes || kept.notes)) {   // (그린 것부터: 그림을 다시 놓는 동안 더 그린 것을 덮지 않게)
         this.paint.strokes = (kept.strokes || []).slice(); this.paint.notes = (kept.notes || []).map((n) => Object.assign({}, n));
         this.paint.seq = Math.max(0, ...this.paint.strokes.map((x) => x.seq || 0), ...this.paint.notes.map((x) => x.seq || 0)); this.paint.cam = kept.paintCam || '';
-        this.paintRedraw(); this.noteRedraw(); this.estLine(); this.infoLine(); this.emit();
+        this.paintRedraw(); this.noteRedraw(); this.infoLine();
       }
+      await this.exRestore(gone);
     }
   }
   retry() {
@@ -283,10 +291,13 @@ export class AngleController {
   }
   private sceneKey() { return this.key + '|' + this.kind + '|' + this.hfov; }
   private exList() { return this.exReady().map((e) => ({ key: e.key + '#' + e.gen, S: e.S as AngleSet, img: e.img as HTMLImageElement, pose: e.pose })); }
-  /** 그래픽 문맥을 잃으면 판이 빈다 (그대로 그리면 온통 회색이고, 그것을 보내면 돈만 든다). 그리기 전에 지금 장면을 다시 올린다. 다시 얻지 못하면 알리고 false. */
+  /**
+   * 그래픽 문맥을 잃으면 판이 빈다 (그대로 그리면 온통 회색이고, 그것을 보내면 돈만 든다). 그리기 전에 지금 장면을 다시 올린다. 다시 얻지 못하면 알리고 false.
+   * 그림판은 창끼리 하나를 같이 쓰므로, 올라가 있는 것이 이 창의 장면인지도 본다.
+   */
   private wake(): boolean {
     if (!this.S) return false;
-    if (this.gl.ready() && this.gl.count()) return true;
+    if (this.gl.ready() && this.gl.count() && this.gl.key === this.sceneKey()) return true;
     try { this.gl.setScene(this.sceneKey(), this.S, this.img as HTMLImageElement); this.gl.setExtras(this.exList()); return true; }
     catch (e) { this.wait(true, '입체 판이 멈췄어요', '그래픽 기능이 꺼졌다가 다시 켜지지 않았어요. 다시 해 보거나, 창을 닫았다가 열어 주세요.'); this.waitS.retry = true; this.emit(); return false; }
   }
@@ -412,6 +423,7 @@ export class AngleController {
   /** 금액 줄과 안내 줄은 창에만 보이는 글이다 (모델과 PD 에 가는 글은 shared/bae/angle/order.ts). */
   private estLine() {
     if (!this.S || !this.cam || this.same) { this.estS = ''; return; }
+    const wait = this.exWaiting(); if (wait) { this.estS = `같은 방 그림 ${wait}장의 깊이를 재는 중이에요 (0원). 끝나면 그릴 수 있어요.`; return; }
     const all = this.exReady(), sent = this.exSend(), off = all.filter((e) => !sent.includes(e)).map((e) => this.ex.indexOf(e) + 1 + '번'), nm = this.paint.notes.length;
     const rate = this.host.krwPerUsd || 1400;
     this.estS = '그림 1장 ' + angleEst(sent.length, rate) + (all.length ? ', 그림 ' + (sent.length + 2) + '장을 보내요' + (off.length ? ' (새 카메라에 안 보이는 ' + off.join(' · ') + ' 그림은 빼고)' : '') : '') +
@@ -486,7 +498,7 @@ export class AngleController {
   pull(id: number, x: number, y: number) {
     const g = this.grip, S = this.S; if (!g || !S || this.drawing || !this.hands.has(id)) return; this.hands.set(id, [x, y]);
     if (g.mode === 'pinch') { if (this.mode !== 'vp' && g.span) this.set(pinchCam(S, g, this.span() / g.span)); return; }
-    const dx = x - g.x, dy = y - g.y; if (!g.go && Math.hypot(dx, dy) < SLIP) return; g.go = true;
+    const dx = x - g.x, dy = y - g.y, v = this.els?.viewWrap; if (!g.go && Math.hypot(dx * (v?.clientWidth || 960), dy * (v?.clientHeight || 540)) < SLIP) return; g.go = true;
     this.set(dragCam(S, g, g.mode, dx, dy), g.mode === 'orbit');
   }
   /** 놓는다. 두 손가락 가운데 하나만 놓으면 남은 손가락으로 거기서부터 이어 끈다. 끌지 않고 뗀 것이면 true. */
@@ -514,6 +526,10 @@ export class AngleController {
     if (to) this.flyTo(to);
   }
   private disarm() { if (this.armed) { this.armed = false; this.emit(); } }
+  /** 구석의 작은 칸을 눌렀다 (빼앗긴 누름은 치지 않는다) */
+  private tap(e: PointerEvent) { if (e.type !== 'pointerup') return; this.tapAt = e.timeStamp; this.swap(); }
+  /** 구석을 두 번 누른 것의 둘째인가. 그사이 두 칸이 바뀌어 어느 쪽에 떨어질지 모르므로 듣지 않는다. */
+  private twice(e: MouseEvent) { return e.timeStamp - this.tapAt < TWICE; }
   /** 큰 자리와 구석을 바꾼다. 칸의 크기가 달라지므로 화면이 바뀐 뒤 layout() 을 부른다. */
   swap() { this.planBig = !this.planBig; this.hands.clear(); this.grip = null; this.emit(); }
 
@@ -543,18 +559,18 @@ export class AngleController {
     else { const h = ANG.hitY(B, p[0], p[1], cam.pos[1]); if (h) this.set(ANG.fixCam(S, { pos: [h[0], cam.pos[1], h[2]], target: cam.target.slice() })); }
   }
   private mapDown(e: PointerEvent) {
-    if (!this.S || this.drawing || e.button) return; const p = this.pt(e), hit = this.hit(p); this.exMoved = false; this.mapAt = p; this.mapGo = false;
+    if (!this.S || this.drawing || e.button || this.twice(e)) return; const p = this.pt(e), hit = this.hit(p); this.exMoved = false; this.mapAt = p; this.mapGo = false;
     this.drag = hit || (this.planBig ? 'cam' : 'tap');   // 구석의 작은 도면에서는 점을 잡았을 때만 끌고, 그냥 누르면 크게 본다
     if (hit && hit[0] === 'x') { this.exSel = +hit.slice(2); this.emit(); this.draw(); }
     (this.els as AngleEls).planUi.setPointerCapture(e.pointerId); if (this.drag === 'cam' && !hit) this.moveTo(p); e.preventDefault();
   }
-  private mapUp() {
-    const d = this.drag; this.drag = null; if (d && !this.mapGo && !this.planBig) { this.swap(); return; } if (d) this.draw();
+  private mapUp(e: PointerEvent) {
+    const d = this.drag; this.drag = null; if (d && !this.mapGo && !this.planBig) { this.tap(e); return; } if (d) this.draw();
     if (d && d[0] === 'x' && this.exMoved) { const e = this.ex[+d.slice(2)]; this.exMoved = false; if (e && e.dp) { this.exBuild(e); this.exSync(); this.sync(); } }   // let go: its size follows the wall it now faces
   }
   private mapKey(e: KeyboardEvent) {
     if (!this.S || !this.cam || this.drawing) return; const it = ANG.info(this.S, this.cam), m = ({ ArrowLeft: ['o', -2], ArrowRight: ['o', 2], ArrowUp: ['d', -3], ArrowDown: ['d', 3] } as Record<string, [string, number]>)[e.key]; if (!m) return;
-    e.preventDefault(); if (m[0] === 'o') this.orbit(it.orbit + m[1]); else this.dist(Math.min(250, Math.max(25, it.dist * 100 + m[1])));
+    e.preventDefault(); if (m[0] === 'o') this.orbit(it.orbit + m[1]); else this.set(distCam(this.S, this.cam, it.dist + m[1] / 100));
   }
   orbit(v: number) { if (this.S && this.cam) this.set(turnCam(this.S, this.cam, v, this.want), true); }
   dist(pct: number) { if (this.S && this.cam) this.set(ANG.setDist(this.S, this.cam, pct / 100)); }
@@ -573,8 +589,8 @@ export class AngleController {
       else if (x.kind === 'file' && x.key) t = this.keptFile(x.key);
       if (t) ex.push({ t, pose: { pos: x.pos.slice() as Vec3, yaw: x.yaw, s: 1 }, size: x.size || 1, eye: x.eye || null });
     }
-    this.pending = { pos: a.pos, target: a.target, preset: a.preset, shift: a.shift || null, kind: a.kind, hfov: a.hfov, ex };
-    this.switchTo(src); await this.head(); await this.load();
+    if (this.closed || this.t !== cur) return;   // 찾는 사이에 다른 그림을 골랐다
+    await this.open(src, { pos: a.pos, target: a.target, preset: a.preset, shift: a.shift || null, kind: a.kind, hfov: a.hfov, ex });
   }
   // a picture added from a file is not kept with the results: while the app is open the memory still has it
   private keptFile(key: string): AngleTarget | null { for (const k of angleMemory.keep.values()) for (const x of k.ex || []) if (x.t && x.t.kind === 'file' && x.t.key === key) return x.t; for (const e of this.ex) if (e.t.kind === 'file' && e.t.key === key) return e.t; return null; }
@@ -584,7 +600,7 @@ export class AngleController {
   exReady(): Extra[] { return this.ex.filter((e) => e.status === 'ready' && !!e.S && !e.off); }
   private keepOf(): Kept {
     return { kind: this.kind, hfov: this.hfov, cam: (this.goal ?? this.cam) as AngleCam, strokes: this.paint.strokes.slice(), notes: this.paint.notes.map((n) => { const o = Object.assign({}, n); delete o._editing; return o; }), paintCam: this.paint.cam,
-      ex: this.ex.filter((e) => e.status !== 'err').map((e) => ({ t: e.t, pose: { pos: e.pose.pos.slice() as Vec3, yaw: e.pose.yaw, s: 1 }, size: e.size, eye: e.eye, off: e.off })) };
+      ex: [...this.ex.filter((e) => e.status !== 'err').map((e) => ({ t: e.t, pose: { pos: e.pose.pos.slice() as Vec3, yaw: e.pose.yaw, s: 1 }, size: e.size, eye: e.eye, off: e.off })), ...this.rest] };
   }
   // where an added picture's camera looks, for its + on the map
   private exTarget(e: Extra): Vec3 { const L = Math.max(0.8, Math.min(3, 0.6 * (e.dist || 3))), t = e.pose.yaw * Math.PI / 180; return [e.pose.pos[0] + Math.sin(t) * L, e.pose.pos[1], e.pose.pos[2] - Math.cos(t) * L]; }
@@ -595,10 +611,10 @@ export class AngleController {
     return S.kind === 'interior' && free ? { ...wallPose(S, free), s: 1 } as Extra['pose'] : this.exDefaultPose(i);
   }
   private exDefaultPose(i: number): Extra['pose'] { const S = this.S as AngleSet, r = Math.floor(i / 3); return { pos: [(S.xmin + S.xmax) / 2 + (r % 2 ? 0.6 : 0), 0, -S.Zback / 2 + 1.2 * r], yaw: [90, -90, 180][i % 3], s: 1 }; }   // (the next three a little apart)
-  private exDropAll() { this.ex = []; this.exSel = -1; try { this.gl.setExtras([]); } catch (err) { /* no renderer yet */ } this.emit(); }
+  private exDropAll() { this.ex = []; this.rest = []; this.exSel = -1; try { this.gl.setExtras([]); } catch (err) { /* no renderer yet */ } this.emit(); }
   async exAdd(t: AngleTarget, opt: { pose?: KeptExtra['pose']; size?: number; eye?: number | null; off?: boolean; quiet?: boolean } = {}) {     // a kept or restored picture
-    if (!this.S || this.drawing) return;
-    if (this.ex.length >= ANGLE_EX_MAX) { this.toast('같은 방 그림은 ' + ANGLE_EX_MAX + '장까지 넣을 수 있어요'); return; }
+    if (!this.S || this.drawing || this.closed) return;
+    if (this.exRoom() <= 0) { this.toast('같은 방 그림은 ' + ANGLE_EX_MAX + '장까지 넣을 수 있어요'); return; }
     if (!this.gl.canMerge) { this.toast('이 PC에서는 그림을 합칠 수 없어요 (그래픽 기능이 모자라요). 이 PC 점검을 확인해 주세요.'); return; }
     const key = t.key;
     if (key === this.key || this.ex.some((e) => e.key === key)) { if (!opt.quiet) this.toast(key === this.key ? '지금 기준 그림이에요. 다른 그림을 골라 주세요' : '이미 들어 있는 그림이에요'); return; }
@@ -606,26 +622,33 @@ export class AngleController {
     const e: Extra = { uid: ++this.uid, t, key, name: t.name || '', img: null, thumb: t.thumb || '', dp: null, ref: null, S: null, gen: 0,
       pose: opt.pose ? { pos: opt.pose.pos.slice() as Vec3, yaw: opt.pose.yaw, s: 1 } : this.exFirstPose(i), size: opt.size || 1, eye: opt.eye || null,
       wall: null, dist: 0, anch: false, status: 'load', msg: '그림 여는 중', off: !!opt.off };
-    this.ex.push(e); this.exSel = this.ex.length - 1; this.emit(); this.draw();
+    const said = () => { this.estLine(); this.emit(); };   // 기다리는 장수가 바뀌었다
+    this.ex.push(e); this.exSel = this.ex.length - 1; said(); this.draw();
     try { e.img = await loadImg(t.src); if (!e.thumb) e.thumb = scaled(e.img, 160).toDataURL('image/jpeg', .8); }
-    catch (err) { e.status = 'err'; e.msg = '그림을 열지 못했어요'; this.emit(); return; }
-    if (!this.ex.includes(e) || this.key !== host) return;
+    catch (err) { e.status = 'err'; e.msg = '그림을 열지 못했어요'; said(); return; }
+    const gone = () => this.closed || !this.ex.includes(e) || this.key !== host; if (gone()) return;
     let dp = angleMemory.depth.get(key);
     if (!dp) {
       e.status = 'depth'; e.msg = '깊이 재는 중 (0원)'; this.emit();
       try { let job = angleMemory.jobs.get(key); if (!job) { job = this.depthFn(e.img).finally(() => angleMemory.jobs.delete(key)); angleMemory.jobs.set(key, job); } dp = await job; angleMemory.depth.set(key, dp); }
-      catch (err) { if (this.ex.includes(e)) { e.status = 'err'; e.msg = '깊이를 재지 못했어요'; this.emit(); } return; }
+      catch (err) { if (this.ex.includes(e)) { e.status = 'err'; e.msg = '깊이를 재지 못했어요'; said(); } return; }
     }
-    if (!this.ex.includes(e) || this.key !== host || !this.S) return;
+    if (gone() || !this.S) return;
     e.dp = dp; e.status = 'ready'; e.msg = ''; this.exBuild(e); this.exSync(); this.sync();
   }
-  private async exRestore(list: KeptExtra[]) {
-    for (const k of list || []) {
-      let t = k.t; if (!t) continue;
-      if (t.kind === 'result' && t.id && this.host.resolveResult) { const r = await this.host.resolveResult(t.id).catch(() => null); if (!r) continue; t = r; }
-      await this.exAdd(t, { pose: k.pose, size: k.size, eye: k.eye, off: k.off, quiet: true });
+  /** 앞에 넣어 둔 것(rest)을 하나씩 다시 놓는다. 기록에서 다시 찾지 못하면 그때 보던 그림으로, 그것도 안 열리면 못 열었다고 보인다 (말없이 빠지지 않는다). */
+  private async exRestore(gone: () => boolean) {
+    this.estLine(); this.emit();
+    while (this.rest.length) {
+      const k = this.rest[0]; let t = k.t;
+      if (t.kind === 'result' && t.id && this.host.resolveResult) { t = (await this.host.resolveResult(t.id).catch(() => null)) ?? t; if (gone()) return; }
+      this.rest.shift(); await this.exAdd(t, { pose: k.pose, size: k.size, eye: k.eye, off: k.off, quiet: true }); if (gone()) return;
     }
+    this.estLine(); this.emit();
   }
+  /** 더 넣을 수 있는 장수 · 아직 준비가 안 된 장수(다시 놓을 것과 깊이를 재는 것. 꺼 둔 것은 기다리지 않는다) */
+  private exRoom() { return ANGLE_EX_MAX - this.ex.length - this.rest.length; }
+  private exWaiting() { return this.rest.filter((k) => !k.off).length + this.ex.filter((e) => !e.off && (e.status === 'load' || e.status === 'depth')).length; }
   // an added picture's set: its floor rows sit on camera A's floor (its eye height), its back on the wall it faces on the map
   private exBuild(e: Extra) {
     const S = this.S; if (!S || !e.dp) return;
@@ -760,13 +783,13 @@ export class AngleController {
   private compute(): AngleUi {
     const S = this.S, cam = this.cam, on = !!(S && cam), t = this.t;
     const it: AngleInfo | null = on ? ANG.info(S as AngleSet, cam as AngleCam) : null;
-    if (t && this.img && this.thumbA.key !== this.key) this.thumbA = { key: this.key, url: scaled(this.img, 160).toDataURL('image/jpeg', .8) };
+
     const e = this.ex[this.exSel], exOn = !!(e && e.status === 'ready' && S);
     const eyeA = e ? (e.eye || (S ? S.camH : 1.2)) : 1.2;
     const vpOn = !!(S && cam && cam.preset === 'vp' && cam.shift);
     return {
       ready: on, drawing: this.drawing,
-      base: { name: t ? t.name || (t.kind === 'file' ? '불러온 그림' : '지금 그림') : '', thumb: this.thumbA.url, w: t?.w ?? 0, h: t?.h ?? 0 }, back: this.back ? this.back.name || '원래 그림' : null,
+      base: { name: t ? t.name || (t.kind === 'file' ? '불러온 그림' : '지금 그림') : '', thumb: this.thumb, w: t?.w ?? 0, h: t?.h ?? 0 }, back: this.back ? this.back.name || '원래 그림' : null,
       wait: { ...this.waitS },
       preset: on ? (this.goal ?? cam as AngleCam).preset : null, mode: this.mode, armed: this.armed, gap: this.gap, gapMore: this.gapMore, planBig: this.planBig,
       orbit: it ? Math.round(it.orbit) : 0, orbitText: it ? (Math.abs(it.orbit) < 0.5 ? '0' : (it.orbit > 0 ? '오른쪽 ' : '왼쪽 ') + Math.round(Math.abs(it.orbit))) + '°' : '',
@@ -775,12 +798,12 @@ export class AngleController {
       pitch: it ? Math.round(it.pitch) : 0, pitchText: it ? (Math.abs(it.pitch) < 0.5 ? '수평' : (it.pitch < 0 ? '아래 ' : '위 ') + Math.round(Math.abs(it.pitch)) + '°') : '',
       kind: this.kind, fov: this.hfov, fovText: this.hfov + '°',
       info: this.infoS.text, infoKind: this.infoS.kind,
-      est: this.estS, go: on && !this.same && !this.drawing,
+      est: this.estS, go: on && !this.same && !this.drawing && !this.exWaiting(),
       vp: { on: vpOn, x: vpOn ? ((cam as AngleCam).shift![0] + 1) / 2 * 100 : 50, y: vpOn ? (1 - (cam as AngleCam).shift![1]) / 2 * 100 : 50, text: vpOn ? ANG.ko(S as AngleSet, cam as AngleCam) : '' },
       chips: this.ex.map((x, i) => ({ i, n: i + 1, color: ANGLE_EX_COLORS[i % ANGLE_EX_COLORS.length], name: x.name || '같은 방 그림',
         sub: x.status === 'ready' ? this.exSub(x) : x.msg || '', thumb: x.thumb, on: i === this.exSel, err: x.status === 'err', ready: x.status === 'ready', off: x.off,
         wall: x.status === 'ready' && S?.kind === 'interior' ? this.faces(x) : null })),
-      canAdd: !!S && !this.drawing && this.ex.length < ANGLE_EX_MAX, exLeft: ANGLE_EX_MAX - this.ex.length,
+      canAdd: !!S && !this.drawing && this.exRoom() > 0, exLeft: this.exRoom(),
       exSel: exOn && S ? { n: this.exSel + 1, color: ANGLE_EX_COLORS[this.exSel % ANGLE_EX_COLORS.length], size: Math.round(e.size * 100), sizeText: Math.round(e.size * 100) + '%',
         eye: +eyeA.toFixed(2), eyeMax: Math.floor(Math.max(2, ANG.yHigh(S) + S.camH) * 20) / 20, eyeText: eyeA.toFixed(2) + 'm' + (e.eye ? '' : ' (원래 그림과 같게)'), enabled: !this.drawing && e.anch } : null,
       tool: this.paint.tool, color: this.paint.col, brush: this.paint.size,
@@ -795,7 +818,7 @@ export class AngleController {
    * 실패하면 창에 글을 남기고 null. 성공하면 이 그림의 카메라 · 붓 · 메모를 기억해 둔다 (닫았다 열어도).
    */
   async prepare(): Promise<BaeAngleDrawCall | null> {
-    if (!this.S || !this.cam || this.drawing || !this.t || !this.img) return null;
+    if (!this.S || !this.cam || this.drawing || !this.t || !this.img || this.exWaiting()) return null;   // (같은 방 그림이 덜 준비됐으면 그것 없이 돈을 쓰지 않는다)
     if (this.goal) this.set(this.goal);   // 날아가는 중에 누르면 가려던 자리를 그린다
     if (ANG.isSame(this.S, this.cam)) { this.info('카메라가 원래 자리예요. 그림을 잡고 끌거나 빠른 각도를 골라 주세요', 'err'); this.emit(); return null; }
     if (!this.wake()) return null;

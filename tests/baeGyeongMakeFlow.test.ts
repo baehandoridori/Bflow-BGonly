@@ -116,6 +116,9 @@ test('저장하지 못한 까닭은 메인이 쓴 말만 보이고, 폴더를 �
   assert.equal(at.failed, null); assert.deepEqual(at.done, ['save']); assert.deepEqual(world.saved, [at.file]);
 });
 
+test('시험 틀: 새로 켠 앱이 있으면 앞에 켠 앱은 멈춘다 (늦은 초안 저장이 다음 시험을 덮지 않는다)', async () => {
+  const before = await startApp(); await before.readBaeDraft(); before.useBaeMarks.getState().put('앞', { whole: '앞 시험의 것' }); await nap(1); before.scheduleDraftSave(20); await startApp(); await nap(60); assert.equal(world.draft, null);
+});
 test('초안을 저장하는 사이 바뀐 것도 이어서 저장된다', async () => {
   const app = await startApp(); await app.readBaeDraft(); world.wait.draftSave = 40; const { put } = app.useBaeMarks.getState();
   put('p', { whole: '하나' }); await nap(1); app.scheduleDraftSave(0); await nap(15); put('p', { whole: '둘' }); await nap(1); app.scheduleDraftSave(0); await nap(140);
