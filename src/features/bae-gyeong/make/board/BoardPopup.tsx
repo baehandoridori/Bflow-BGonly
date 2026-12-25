@@ -24,8 +24,7 @@ export function BoardWindow({ board, persp, onRough, onUnder, closeLabel, onClos
   const floor = u.under ? 'over' : u.hasBg ? 'rough' : 'blank';
   const pick = (to: typeof floor) => {
     if (to === floor) return;
-    if (to === 'over') { onUnder(); return; }
-    void board.setUnder(null); if (to === 'rough') { if (!u.hasBg) onRough(); } else if (u.hasBg) board.clearBg();
+    if (to === 'blank') { void board.setUnder(null); board.clearBg(); } else if (to === 'over') onUnder(); else onRough();   // 새로 고르기 전에는 지금 바닥을 그대로 둔다
   };
   return (
     <BaeWindow

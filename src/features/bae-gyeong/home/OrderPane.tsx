@@ -126,7 +126,7 @@ function ReviseLine({ r }: { r: NonNullable<BaeOrderPaneView['revise']> }) {
         </p>
       ) : (
         <form className="bae-op-revise-row" onSubmit={(e) => { e.preventDefault(); if (!r.blocked) r.onRevise(); }}>
-          <input id={id} className="bae-input" value={r.text} placeholder="예) 소파를 조금 더 크게, 커튼은 빼줘 · {지문}" onChange={(e) => r.onText(e.target.value)} />
+          <input id={id} className="bae-input" value={r.text} placeholder="예) 소파를 조금 더 크게, 커튼은 빼줘 · {꼭 지킬 말}" onChange={(e) => r.onText(e.target.value)} />
           <button type="submit" className="bae-btn bae-btn-s" disabled={!r.text.trim() || !!r.blocked}><Wand2 size={14} aria-hidden="true" />주문서 고치기</button>
         </form>
       )}
@@ -176,7 +176,7 @@ function Directions({ d }: { d: BaeOrderPaneView['director'] }) {
     <section className="bae-op-dir" aria-label="꼭 지킬 말">
       <p className="bae-op-h">꼭 지킬 말<span className="bae-op-h-sub">매뉴얼과 고정 문장보다 먼저 따라요</span></p>
       <ol className="bae-op-dir-list">{d.ko.map((t, i) => <li key={i}><span>{t}</span>{pair ? <span className="bae-op-dir-en">{d.en[i]}</span> : null}</li>)}</ol>
-      {d.replacedKo.length ? <p className="bae-hint">지문 때문에 뺀 고정 문장: {d.replacedKo.join(' · ')}</p> : null}
+      {d.replacedKo.length ? <p className="bae-hint">꼭 지킬 말 때문에 뺀 고정 문장: {d.replacedKo.join(' · ')}</p> : null}
     </section>
   );
 }

@@ -149,7 +149,7 @@ const COLORED: readonly BoardTool[] = ['pen', 'line', 'rect', 'ellipse', 'fill']
 
 export function createBoard(opts: BoardOptions = {}): Board {
   const cb: BoardCallbacks = { ...opts };
-  const memory = opts.memory || localBoardMemory;
+  const memory = opts.memory || localBoardMemory; const fixed = !!opts.size;   // 지금 그림 위에 그려서 알려 주는 판: 바닥은 늘 그 그림이다
   const st = {
     ratio: '16:9' as RatioId, W: opts.size?.[0] ?? 1536, H: opts.size?.[1] ?? 864, bg: null as BoardBg | null, mode: 'rough' as BoardMode, notes: [] as BoardNote[], painted: false, rev: 0, tilt: 0,
     guide: { ...GUIDE_INITIAL } as GuideState,
@@ -191,7 +191,7 @@ export function createBoard(opts: BoardOptions = {}): Board {
   /* --- 그리기 --- */
   function renderBg() {
     const x = bx(); x.setTransform(1, 0, 0, 1, 0, 0); x.filter = 'none'; x.fillStyle = '#fff'; x.fillRect(0, 0, st.W, st.H);
-    if (!st.bg) return;
+    if (!st.bg) return; liftUnder();
     const [iw, ih] = dims(st.bg.img); const k = st.bg.fit === 'cover' ? Math.max(st.W / iw, st.H / ih) : Math.min(st.W / iw, st.H / ih);
     const dw = iw * k, dh = ih * k, dx = (st.W - dw) / 2, dy = (st.H - dh) / 2;
     x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
@@ -205,6 +205,8 @@ export function createBoard(opts: BoardOptions = {}): Board {
     const x = ctx2d(underC); x.clearRect(0, 0, st.W, st.H); if (!under) return;
     const [iw, ih] = dims(under.img); const k = Math.min(st.W / iw, st.H / ih); x.imageSmoothingQuality = 'high'; x.drawImage(under.img, (st.W - iw * k) / 2, (st.H - ih * k) / 2, iw * k, ih * k);
   }
+  /** 깔아 둔 그림은 보내지 않는다. 진짜 러프를 덮거나 그리는 창 밖까지 따라가지 않게, 러프가 오거나 · 다 지우거나 · 재료가 바뀌거나 · 창이 닫히면 걷는다. */
+  function liftUnder() { if (fixed) return; underAsk++; if (!under) return; under = null; renderUnder(); emit(); }
   async function setUnder(src: string | null, alpha = 0.62) {
     const ask = ++underAsk; const img = src ? await loadImg(src) : null; if (ask !== underAsk) return;
     under = src && img ? { src, img } : null; underC.style.opacity = String(alpha); renderUnder(); emit();
@@ -442,7 +444,7 @@ export function createBoard(opts: BoardOptions = {}): Board {
   }
   const onDbl = (e: MouseEvent) => { if (tool !== 'select') return; const n = noteAt(st.notes, toBoard(e), measure); if (n && n.type === 'text') startText(null, n); };
   const onDragOver = (e: DragEvent) => e.preventDefault();
-  const onDrop = (e: DragEvent) => { e.preventDefault(); const f = [...(e.dataTransfer ? e.dataTransfer.files : [])].find((x) => x.type.startsWith('image/')); if (f) void loadFile(f); };
+  const onDrop = (e: DragEvent) => { e.preventDefault(); const f = [...(e.dataTransfer ? e.dataTransfer.files : [])].find((x) => x.type.startsWith('image/')); if (!f) return; if (fixed) toast('여기에는 고칠 모양만 그려요. 참고할 그림은 재료 칸의 참고 그림에 넣어 주세요'); else void loadFile(f); };
   const onTextKey = (e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); commitText(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancelText(); } };
   const onTextBlur = () => setTimeout(commitText, 0);
 
@@ -478,7 +480,7 @@ export function createBoard(opts: BoardOptions = {}): Board {
     el.text.removeEventListener('keydown', onTextKey); el.text.removeEventListener('input', positionText); el.text.removeEventListener('blur', onTextBlur);
     el.root.removeEventListener('keydown', onKey);
     cancelAnimationFrame(raf); if (ro) { ro.disconnect(); ro = null; }
-    layers.forEach((c) => c.remove());
+    liftUnder(); layers.forEach((c) => c.remove());
     el = null; handles = [];
     cb.onPreview?.(); emit();
   }
@@ -502,7 +504,7 @@ export function createBoard(opts: BoardOptions = {}): Board {
     renderBg(); renderUnder(); renderNotes(); clearPrev(); syncHead(); if (isOpen) layout(); void resetHistory(); changed(); cb.onRatio?.(r);
   }
   function clearAll() {
-    st.bg = null; st.notes = []; px().clearRect(0, 0, st.W, st.H); st.painted = false; selected = null; hideSelBar(); const hadTilt = !!st.tilt; st.tilt = 0;
+    liftUnder(); st.bg = null; st.notes = []; px().clearRect(0, 0, st.W, st.H); st.painted = false; selected = null; hideSelBar(); const hadTilt = !!st.tilt; st.tilt = 0;
     if (isOpen) renderGuide(); renderBg(); renderNotes(); syncHead(); void snapshot(true); changed(); if (hadTilt) cb.onTilt?.(0);
   }
   function clearPaint() { if (!st.painted) return; px().clearRect(0, 0, st.W, st.H); st.painted = false; void snapshot(true); changed(); }
@@ -519,7 +521,7 @@ export function createBoard(opts: BoardOptions = {}): Board {
     };
   }
   async function restore(o: Partial<BoardDraft> | null | undefined) {
-    if (!o) return;
+    if (!o) return; liftUnder();
     if (o.ratio && o.ratio !== st.ratio) { const [W, H] = dimsFor(o.ratio); st.ratio = o.ratio; st.W = W; st.H = H; resize(); renderUnder(); }
     st.mode = o.mode || 'rough';
     st.bg = null; if (o.bg && o.bg.src) { try { st.bg = { img: await loadImg(o.bg.src), src: o.bg.src, fit: o.bg.fit || 'contain' }; } catch { st.bg = null; } }

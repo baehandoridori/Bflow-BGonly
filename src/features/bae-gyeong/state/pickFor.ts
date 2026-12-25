@@ -8,7 +8,7 @@ import { BAE_BASE_MAX } from '@/shared/bae/place';
 import { nearRatio } from '../make/board/guideMath';
 import { openPick, type PickedPicture } from '../pick/usePick';
 import { useBaeJobs, visibleBaeJobs } from './useBaeJobs';
-import { baeBoard, baeResumeAsk, useBaeMake } from './useBaeMake';
+import { baeBoard, baeResumeAsk, readBaeDraft, useBaeMake } from './useBaeMake';
 
 const placeOf = (id: string | null | undefined) => (id ? baePlaceNameOf(id, new Map(visibleBaeJobs(useBaeJobs.getState()).map((j) => [j.id, j]))) : null);
 /** 지금 재료의 장소: 적어 둔 이름, 없으면 기준 배경의 장소 */
@@ -29,7 +29,7 @@ export async function pickRefs(): Promise<void> {
  * 앞의 재료가 이미 그림이 됐으면 새로 고른 것이 앞의 기준 배경을 대신한다 (두 장소가 섞이지 않게). 아직 그리지 않은 기준 배경이 있으면 재료 창에서 이어 한다.
  */
 export async function pickSame(onOpen: () => void, seen?: string | null): Promise<void> {
-  const s = useBaeMake.getState();
+  await readBaeDraft(); const s = useBaeMake.getState();   // 켜자마자 눌러도, 지난번에 고르던 것이 있는지부터 안다
   if (s.bases.length && baeResumeAsk()) { onOpen(); s.openMaterial(); toast('고르던 기준 배경이 있어요. 다른 장소를 그리려면 빼고 다시 골라 주세요'); return; }
   const got = await openPick({ ...BASE, max: BAE_BASE_MAX, here: placeOf(seen) ?? hereNow() }); if (!got.length) return;
   onOpen(); s.openMaterial('same'); const was = useBaeMake.getState().bases; const same = (b: { jobId?: string | null }, p: PickedPicture) => !!p.jobId && b.jobId === p.jobId;

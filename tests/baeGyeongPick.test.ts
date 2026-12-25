@@ -5,7 +5,7 @@ import { eulReul, hangulKeys } from '../src/shared/bae/hangulKeys.ts';
 import { baePlaceNameOf, baeTimeOf, type BaeLineJob } from '../src/shared/bae/lineage.ts';
 import { materialSentence, pickGroups, pickMatch, pickToggle, type PickRow } from '../src/features/bae-gyeong/pick/pickModel.ts';
 
-const row = (o: Partial<PickRow> = {}): PickRow => ({ id: 'a', name: '', place: null, kind: '새 배경', by: '', said: '', at: 0, thumb: '', aspect: 16 / 9, ...o });
+const row = (o: Partial<PickRow> = {}): PickRow => ({ id: 'a', name: '', place: null, kind: '새 배경', by: '', said: '', at: 0, thumb: '', ...o });
 
 test('친 낱글자 차례: 겹모음과 겹받침은 치는 차례대로', () => {
   assert.equal(hangulKeys('편의점'), 'ㅍㅕㄴㅇㅡㅣㅈㅓㅁ'); assert.equal(hangulKeys('넋 과'), 'ㄴㅓㄱㅅㄱㅗㅏ'); assert.equal(hangulKeys('ㅘ 4K'), 'ㅗㅏ4k');

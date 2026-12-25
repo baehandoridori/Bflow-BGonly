@@ -69,6 +69,7 @@ test('고치는 동안 첫 중간 그림이 올 때까지는, 고치기 전 그�
 });
 test('빨간 것만 그렸으면 그림 모델은 지금 그림을 그대로 받는다', async () => {
   const { put: draw, go } = await drawn(); draw({ marks: [ink()], ink: { paint: null, notes: PNG, items: [] } }); await go(); assert.notEqual(world.lastEdit.images[0][0], 7); assert.equal(world.lastEdit.images[0], world.lastEdit.source); assert.equal(world.lastEdit.note.marked, 'data:image/jpeg;base64,BB+1');
+  assert.deepEqual(world.lastEdit.note.lines, [{ n: 1, say: '그린 대로' }], '칠한 것이 없는데 칠한 것을 그리라고 하지 않는다');
 });
 test('주문서부터 다시 쓸 때도 PD는 그린 것을 본다', async () => {
   const { app, put: draw, go } = await drawn(); app.useBaeMake.getState().setRequest('넓은 거실'); draw({ marks: [ink()], ink: DRAWN }); await go(); assert.deepEqual(world.calls.map((c) => c[0]), ['order', 'draw']); assert.equal(world.lastOrder.revise.reviewImage, 'data:image/jpeg;base64,MK+1');

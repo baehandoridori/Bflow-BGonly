@@ -120,7 +120,7 @@ async function pictureCall(t: BaeFixTarget, p: BaeFixAsk): Promise<{ call: BaeEd
   const whole = [p.whole.trim(), ...alsoAsk(t, p)].filter(Boolean).join('. ').slice(0, 1000);
   return { cur, call: {
     jobId: crypto.randomUUID(), parentJobId: t.jobId, createdAt: new Date().toISOString(), label: t.label, source, images: [seen, ...await Promise.all(items.map(async (i) => new Uint8Array(await i.blob.arrayBuffer())))], size, edit,
-    note: { clean, marked, whole, lines: edit.marks.map((m) => ({ n: m.n, say: m.say, ...(m.keep ? { keep: true as const } : {}), ...(m.kind === 'ink' ? { ink: true as const } : {}) })) },
+    note: { clean, marked, whole, lines: edit.marks.map((m) => ({ n: m.n, say: m.say, ...(m.keep ? { keep: true as const } : {}), ...(m.kind === 'ink' && paint ? { ink: true as const } : {}) })) },
     summary: fixSummary(t.summary, { label: t.label, size: [w, h], tier, ...(time ? { time: { id: s.time, label: time.to! } } : {}), refs }),
     previews: { rough: clean, roughNotes: marked, refs: items.map((i) => i.small) }, quality: s.quality, ...(s.imageModel ? { imageModel: s.imageModel } : {}),
   } };

@@ -49,7 +49,7 @@ export function createPreviewEdit(ctx: PreviewMakeContext, io: { emit(p: BaeProg
       const images: BaeJobImages = { result: thumb, thumb, ...(rough ? { rough } : {}), ...(roughNotes ? { roughNotes } : {}), refs };
       const result: BaeJobResult = { w, h, model, quality: baePickQuality(q.quality, models.imageQuality), sec, usdImage: 0, usdOrder: 0 };
       io.keep(q.jobId, { 'source.png': q.source, 'gpt.png': png, 'result.png': png }, { result, images });
-      ctx.writeJob({ ...base, status: 'done', summary: { ...summary, edit: { ...q.edit, heard } }, pd: { prompt: editPrompt(editRaw(q.note, q.edit.marks), { refs: q.images.length - 1, ink: q.edit.marks.some((m) => m.kind === 'ink') }), notesKo: [heard], model: models.pdModel },
+      ctx.writeJob({ ...base, status: 'done', summary: { ...summary, edit: { ...q.edit, heard } }, pd: { prompt: editPrompt(editRaw(q.note, q.edit.marks), { refs: q.images.length - 1, ink: q.note.lines.some((l) => l.ink) }), notesKo: [heard], model: models.pdModel },
         result, images, costUsd: 0, finishedAt: at });
       return { ok: true, jobId: q.jobId, png, w, h, sec, costUsd: 0, model, heard, raw: false };
     } catch (e) {

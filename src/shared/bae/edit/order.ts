@@ -7,11 +7,11 @@
 import { BAE_KEEP_SAY, BAE_MARK, type BaeEditMark } from './marks.ts';
 
 export interface BaeEditNote {
-  /** 그림 모델이 받을 지금 그림 (작은 JPEG 데이터 주소, 칠한 것이 있으면 칠한 채) */
+  /** 지금 그림 (작은 JPEG 데이터 주소). 그려서 알려 준 것은 얹지 않는다 */
   clean: string;
-  /** 거기에 빨간 번호와 동그라미를 그린 것. 표시가 없으면 null */
+  /** 거기에 빨간 번호와 동그라미, 그려서 알려 준 것까지 얹은 것. 표시가 없으면 null */
   marked: string | null;
-  /** ink: 그 자리에 사람이 대충 칠해 둔 것이 있다 */
+  /** ink: 그 자리에 사람이 대충 칠해 둔 것이 있다 (빨간 것만 그렸으면 없다: 그림 모델은 못 보는 것을 그리라는 말을 듣지 않는다) */
   lines: { n: number; say: string; keep?: true; ink?: true }[];
   /** 그림 전체에 할 말 (바꾼 재료까지) */
   whole: string;

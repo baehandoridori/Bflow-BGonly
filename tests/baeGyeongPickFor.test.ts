@@ -1,7 +1,7 @@
 /** BAE경 그림을 넣는 자리 (설계 5.5): 어디서든 같은 창으로 고르고, 어느 기록의 그림인지가 만든 그림의 기록에 남는다. */
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { clearWorld, doneRecord, startApp, world } from './helpers/baeMakeRig.ts';
+import { clearWorld, doneRecord, startApp, until, world } from './helpers/baeMakeRig.ts';
 
 beforeEach(() => { clearWorld(); localStorage.clear(); localStorage.setItem('bae-gyeong.after', JSON.stringify({ noise: false, upscale: false, save: false })); });
 const PNG = (name?: string) => (name ? new File([new Uint8Array([1])], name, { type: 'image/png' }) : new Blob([new Uint8Array([1])], { type: 'image/png' }));
@@ -10,7 +10,7 @@ async function open() {
   const app = await startApp(); app.setPickDeps({ read: async () => ({ blob: PNG(), preview: false }), measure: async () => ({ w: 2048, h: 1152 }) });
   const g = () => app.useBaeMake.getState(); const o = () => app.usePick.getState().open;
   /** 창에서 이 기록들을 고르고 넣는다 */
-  const take = async (run: () => Promise<unknown>, ...ids: string[]) => { const p = run(); for (const id of ids) app.choosePick({ id, name: id, src: '' }); if (ids.length) await app.goPick(); else app.closePick(); await p; };
+  const take = async (run: () => Promise<unknown>, ...ids: string[]) => { const p = run(); await until(() => !!o(), '고르는 창'); for (const id of ids) app.choosePick({ id, name: id, src: '' }); if (ids.length) await app.goPick(); else app.closePick(); await p; };
   return { app, g, o, take };
 }
 
@@ -35,11 +35,19 @@ test('아직 그리지 않은 기준 배경이 있으면 또 고르게 하지 �
 });
 test('이미 그림이 된 재료면, 새로 고른 배경이 앞의 기준 배경을 대신한다. 같은 배경을 또 고르면 적어 둔 것이 남는다', async () => {
   const { app, g, o, take } = await open(); await take(app.pickBases, 'a'); g().setBaseNote(g().bases[0].id, '정면'); await g().submitOrder(); await g().draw();
-  const same = () => app.pickSame(() => undefined); void same(); assert.deepEqual([o().max, o().exclude ?? []], [3, []], '앞의 것도 다시 고를 수 있다'); app.closePick(); assert.equal(g().bases.length, 1, '그만두면 그대로');
+  const same = () => app.pickSame(() => undefined); void same(); await until(() => !!o(), '고르는 창'); assert.deepEqual([o().max, o().exclude ?? []], [3, []], '앞의 것도 다시 고를 수 있다'); app.closePick(); assert.equal(g().bases.length, 1, '그만두면 그대로');
   await take(same, 'a', 'r'); assert.deepEqual(g().bases.map((b: any) => [b.jobId, b.note]), [['a', '정면'], ['r', '']]);
   await g().submitOrder(); await g().draw(); await take(same, 'r'); assert.deepEqual(g().bases.map((b: any) => b.jobId), ['r']);
 });
-test('보고 있는 그림의 장소가 고르는 창 맨 위로 온다', async () => { const { app, o } = await open(); void app.pickSame(() => undefined, 'a'); assert.equal(o().here, '편의점 앞'); app.closePick(); void app.pickSame(() => undefined, 'r'); assert.equal(o().here, null); app.closePick(); });
+test('앱을 켜자마자 눌러도, 지난번에 고르던 기준 배경과 적어 둔 말이 그대로 있다', async () => {
+  const one = await open(); one.app.baeBoard(); await one.g().addBases([PNG('옥상.png')]); one.g().setBaseNote(one.g().bases[0].id, '난간 쪽'); one.g().openMaterial(); one.g().closeWin(); await until(() => !!world.draft, '초안');
+  const saved = world.draft; world.drawn = false; world.toasts = []; let arrive!: () => void; (world as any).draft = new Promise((r) => { arrive = () => { world.draft = saved; r(saved); }; });
+  const { app, g, o } = await open(); const p = app.pickSame(() => undefined); await new Promise((r) => setTimeout(r, 20)); assert.equal(o(), null, '초안을 읽는 동안에는 아직 고르지 않는다'); arrive(); await p;
+  assert.deepEqual([o(), g().win, g().bases.map((b: any) => [b.name, b.note])], [null, 'material', [['옥상', '난간 쪽']]]); assert.match(world.toasts[0][1], /고르던 기준 배경/);
+});
+test('보고 있는 그림의 장소가 고르는 창 맨 위로 온다', async () => {
+  const { app, o } = await open(); const here = async (id: string) => { void app.pickSame(() => undefined, id); await until(() => !!o(), '고르는 창'); const v = o().here; app.closePick(); return v; }; assert.equal(await here('a'), '편의점 앞'); assert.equal(await here('r'), null);
+});
 test('손볼 그림은 내 그림이나 파일만. 다른 사람의 그림은 기준이나 참고로만 쓴다', async () => {
   const { app, o } = await open(); void app.pickImport(); assert.equal(o().own, true); app.closePick(); void app.pickRefs(); assert.equal(o().own, undefined); app.closePick();
 });

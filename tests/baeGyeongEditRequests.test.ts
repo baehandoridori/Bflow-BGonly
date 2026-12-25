@@ -90,6 +90,11 @@ test('PD 가 부탁보다 적은 줄로 답하면 적은 말도 자리와 함께
   const r = rig(), o = await r.edit.draw(ORIGIN, two); const { prompt } = r.imageCalls[0]; assert.deepEqual([o.ok, o.raw, o.heard], [true, false, MEMO.heard_ko]);
   assert.ok(prompt.includes(MEMO.lines_en[0])); assert.match(prompt, /At \(x 20%, y 80%\)[^\n]*의자를 빼 줘/); assert.match(prompt, /간판을 지워 줘/);
 });
+test('빨간 것만 그려서 알려 줬으면 그림 모델에게 칠한 것이 있다고 말하지 않는다', async () => {
+  const strokes = /rough strokes painted over Image 1/; const drawn = (ink?: true) => ({ ...CALL, edit: { ...CALL.edit, marks: [{ n: 1, kind: 'ink', x: 0.5, y: 0.5, pts: [[0.4, 0.4], [0.6, 0.4], [0.5, 0.6]], say: '그린 대로' }] }, note: { ...CALL.note, lines: [{ n: 1, say: '그린 대로', ...(ink ? { ink } : {}) }] } });
+  const red = rig(); await red.edit.draw(ORIGIN, drawn() as never); assert.doesNotMatch(red.imageCalls[0].prompt, strokes); assert.doesNotMatch(red.pdBodies[0].input[0].content[0].text, /PAINTED/);
+  const painted = rig(); await painted.edit.draw(ORIGIN, drawn(true) as never); assert.match(painted.imageCalls[0].prompt, strokes); assert.match(painted.pdBodies[0].input[0].content[0].text, /1\. PAINTED: 그린 대로/);
+});
 test('그림이 실패하면 다시 부르지 않고 줄에 까닭이 남는다', async () => {
   const r = rig({ image: 500 }), o = await r.edit.draw(ORIGIN, CALL);
   assert.equal(o.ok, false); assert.equal(r.imageCalls.length, 1); const last = r.rows.at(-1); assert.equal(last.status, 'failed'); assert.match(last.result.error, /boom/); assert.ok(Math.abs(last.costUsd - PD_USD) < 1e-12, 'PD 를 부른 값은 남는다'); assert.equal(last.summary.edit.scope, 'marks');
