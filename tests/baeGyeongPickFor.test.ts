@@ -68,3 +68,6 @@ test('기록 번호와 이름이 없는 앞 버전의 초안도 그대로 열리
   world.drawn = false; const again = await startApp(); await again.readBaeDraft(); const now = () => again.useBaeMake.getState(); assert.deepEqual([now().bases[0].jobId, now().bases[0].name, now().refs[0].jobId, now().refs[0].name], ['a', 'a', 'r', 'r']);
   for (const x of [...world.draft.data.refs, ...world.draft.data.bases]) { delete x.jobId; delete x.name; } const old = await startApp(); await old.readBaeDraft(); const was = old.useBaeMake.getState(); assert.deepEqual([was.bases.length, was.refs.length, was.bases[0].jobId, was.refs[0].jobId], [1, 1, undefined, undefined]);
 });
+test('팀 그림을 기준으로 넣었어도 그 장소의 그림이 먼저 보인다', async () => {
+  const { app, take, o } = await open(); app.useBaeTeam.setState({ rows: [doneRecord('t', { userId: 'u9', summary: { placeName: '옥상' } })] }); await take(app.pickBases, 't'); void app.pickRefs(); assert.equal(o().here, '옥상'); app.closePick();
+});

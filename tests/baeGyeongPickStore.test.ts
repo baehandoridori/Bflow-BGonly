@@ -35,3 +35,7 @@ test('두 번 누르거나 Enter 면 바로 들어간다. 여러 장을 골라 �
 test('자리가 차면 더 고르지 않고 그렇다고 적는다', async () => { const p = openPick({ ...OPT, max: 2 }, D); for (const id of ['a', 'b', 'c']) choosePick(it(id)); assert.deepEqual([usePick.getState().sel, usePick.getState().error], [['a', 'b'], '여기에는 2장까지 넣을 수 있어요']); closePick(); await p; });
 test('이미 열려 있으면 앞의 것은 빈 목록으로 끝난다', async () => { const one = openPick(OPT, D); const two = openPick({ ...OPT, title: '둘째' }, D); assert.deepEqual(await one, []); assert.equal(usePick.getState().open?.title, '둘째'); closePick(); await two; });
 test('팀 탭은 볼 수 있는 사람에게만, 내 그림만 받는 자리에서는 아무에게도', () => { assert.deepEqual(pickTabs({ canReview: true }, { own: true }), ['mine', 'file']); assert.deepEqual(pickTabs({ canReview: false }), ['mine', 'file']); assert.deepEqual(pickTabs({ canReview: true }), ['mine', 'team', 'file']); });
+test('자리보다 많은 파일을 넣으면 몇 장까지인지 말한다. 넘친 파일도 목록에는 있어 바꿔 고를 수 있다', async () => {
+  const p = openPick({ ...OPT, max: 2 }, D); const f = (n: string) => new File([PNG], n, { type: 'image/png' }); addPickFiles([f('1.png')]); assert.equal(usePick.getState().error, ''); addPickFiles([f('2.png'), f('3.png')]);
+  const s = usePick.getState(); assert.deepEqual([s.sel.length, s.files.length, s.error], [2, 3, '여기에는 2장까지 넣을 수 있어요']); closePick(); await p;
+});

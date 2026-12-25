@@ -7,10 +7,10 @@ import { baePlaceNameOf } from '@/shared/bae/lineage';
 import { BAE_BASE_MAX } from '@/shared/bae/place';
 import { nearRatio } from '../make/board/guideMath';
 import { openPick, type PickedPicture } from '../pick/usePick';
-import { useBaeJobs, visibleBaeJobs } from './useBaeJobs';
+import { shownJobs } from './placeName';
 import { baeBoard, baeResumeAsk, readBaeDraft, useBaeMake } from './useBaeMake';
 
-const placeOf = (id: string | null | undefined) => (id ? baePlaceNameOf(id, new Map(visibleBaeJobs(useBaeJobs.getState()).map((j) => [j.id, j]))) : null);
+const placeOf = (id: string | null | undefined) => (id ? baePlaceNameOf(id, shownJobs()) : null);
 /** 지금 재료의 장소: 적어 둔 이름, 없으면 기준 배경의 장소 */
 const hereNow = (): string | null => { const { placeName, bases } = useBaeMake.getState(); return placeName.trim() || placeOf(bases.find((b) => b.jobId)?.jobId); };
 const idsOf = (list: readonly { jobId?: string | null }[]) => list.flatMap((x) => (x.jobId ? [x.jobId] : []));

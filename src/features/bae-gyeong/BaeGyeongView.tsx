@@ -17,6 +17,7 @@ import { Workbench, type BaeStartKind } from './home/Workbench';
 import type { BaeDropView, BaeDropZone, BaeJobViewProps, BaeNowView, BaeRecordListProps, BaeReviewActions } from './home/benchTypes';
 import { recordSaves } from './make/exportPictures';
 import { savePng, saveShape } from './state/savePicture';
+import { bookMarks } from './state/bookMarks';
 import { recGraph } from './records/model';
 import { RecordList } from './records/RecordList';
 import type { RecordSideProps } from './records/RecordSide';
@@ -554,7 +555,7 @@ export default function BaeGyeongView() {
             onBook: (next, added) => {
               if (!bench) return;
               if (reviewing) { if (next.marks) reviews.put(bench.id, { marks: next.marks }); return; }
-              useBaeMarks.getState().put(bench.id, next);
+              bookMarks(bench.id, next);
               if (added && bench.stage === 'done') setFix({ id: bench.id, by: 'picture' });
             },
             onMend: mend,
