@@ -37,6 +37,7 @@ test('앞 그림을 부르는 말: 다른 각도로 그린 그림의 앞은 고�
   const none = lookWords(null), was = lookWords({}), under = lookWords({ name: '밑그림' });
   assert.deepEqual([none.canDiff, none.compare, none.diff], [false, '한 번 고친 뒤에 볼 수 있어요', '한 번 고친 뒤에 볼 수 있어요']);
   assert.deepEqual([was.was, was.now, was.canDiff, was.compare], ['앞', '뒤', true, '왼쪽이 앞 그림이에요. 좌우로 끌어요']);
+  const base = lookWords({ name: '기준' }); assert.deepEqual([base.was, base.now, base.canDiff, base.compare], ['기준', '이 그림', false, '왼쪽이 기준이 된 그림이에요. 좌우로 끌어요'], '기록의 오른쪽 칸');
   assert.deepEqual([under.was, under.now, under.canDiff, under.compare], ['밑그림', '그린 그림', false, '왼쪽이 보낸 밑그림이에요. 좌우로 끌어요'], '온통 새로 그린 그림이라 달라진 곳은 셈하지 않는다');
 });
 test('겹쳐 볼 러프는 주문서로 그린 그림의 것이다', () => {

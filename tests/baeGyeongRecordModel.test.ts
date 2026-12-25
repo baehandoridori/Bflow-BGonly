@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { baeAncestors, baeCanSetBase } from '../src/shared/bae/lineage.ts';
 import { recChain, recGraph, recGroups, recSentence, slotText, type RecBy, type RecSort } from '../src/features/bae-gyeong/records/model.ts';
+import { recActions, recSide } from '../src/features/bae-gyeong/records/side.ts';
 
 type More = { parent?: string; at?: number; refs?: string[]; name?: string; place?: string; time?: string; kind?: string; marks?: number; rough?: string; scope?: string; by?: string; angle?: object };
 const T0 = +new Date(2026, 10, 5, 9);
@@ -78,4 +79,21 @@ test('한 문장', () => {
   assert.equal(say('g', { kind: 'angle', parent: 'a' }), '“거실 낮”을 다른 각도에서 그렸어요.'); assert.equal(say('g', { kind: 'angle', parent: 'a', angle: { fromId: 'a', sources: [{ id: 'r' }] } }), '“거실 낮”을 기준으로, “소파”를 참고해서 다른 각도에서 그렸어요.');
   assert.equal(say('n', {}), '새로 그린 배경이에요.'); assert.equal(say('n', { refs: ['r', 's', 't'] }), '“소파”, “창가” 외 1장을 참고해서 새로 그렸어요.'); assert.equal(say('i', { kind: 'import' }), '파일에서 불러온 그림이에요.');
   assert.equal(say('b', { kind: 'same', parent: 'gone' }), '목록 밖의 그림을 기준으로 그렸어요.'); assert.equal(say('u', { kind: 'upscale' }), '파일에서 불러온 그림을 4K로 키웠어요.', '기준이 적히지 않은 도구 작업은 불러온 그림이다'); assert.equal(say('e', { kind: 'edit', marks: 1 }), '파일에서 불러온 그림에서 1곳을 고쳤어요.');
+});
+
+const ME = { mine: true, busy: false, local: true };
+test('고른 그림의 둘레', () => {
+  assert.deepEqual(recSide(G(), 'd'), { base: 'a', far: null, refs: ['r'], kids: [], users: [] }); assert.deepEqual(recSide(G(), 'r').users, ['d']); assert.deepEqual(recSide(G(), 'a').kids, ['b', 'd']);
+  assert.deepEqual(recSide(recGraph([rec('b', { parent: 'gone' })], name), 'b'), { base: null, far: 'gone', refs: [], kids: [], users: [] }); assert.deepEqual(recSide(G(), 'nope').kids, []);
+});
+test('할 수 있는 일', () => {
+  const ids = (j: any, s = ME) => recActions(j, s).map((x) => x.id);
+  assert.deepEqual(recActions(rec('b', { parent: 'a' }), ME).map((x) => x.label), ['고치기', '다른 각도로', '같은 장소 새 컷', '기준과 견주기', '이어진 것 모아 보기', '기준 정하기', '자세히 보기']);
+  assert.deepEqual(ids(rec('t', {}), { ...ME, mine: false }), ['same', 'kin', 'open']); assert.ok(!ids(rec('n', {})).includes('compare')); assert.ok(!ids(rec('l', { kind: 'layers', parent: 'a' })).includes('fix'));
+  assert.match(recActions(rec('n', {}), { ...ME, busy: true }).find((x) => x.id === 'fix')!.off!, /그리는 중/); assert.ok(recActions(rec('n', {}), ME).every((x) => x.off === null));
+});
+test('다 그리지 못한 그림이나 그림이 어디에도 없는 기록에서는 그릴 수 없다', () => {
+  const failed = { ...rec('f', { parent: 'a' }), status: 'failed' }; assert.deepEqual(recActions(failed, ME).map((x) => x.id), ['kin', 'open']);
+  const lost = recActions(rec('n', {}), { ...ME, local: false }); assert.match(lost.find((x) => x.id === 'angle')!.off!, /원본도 미리보기도/); assert.equal(lost.find((x) => x.id === 'open')!.off, null);
+  assert.equal(recActions({ ...rec('n', {}), images: { result: 'https://x/a.jpg' } }, { ...ME, local: false }).find((x) => x.id === 'angle')!.off, null, '미리보기가 있으면 된다');
 });

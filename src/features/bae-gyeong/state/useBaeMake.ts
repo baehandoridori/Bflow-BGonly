@@ -193,7 +193,6 @@ interface MakeState {
   removeRef(id: number): void;
   addBases(list: readonly (File | Blob | PickedPicture)[]): Promise<void>;
   /** 결과 그림 · 불러온 그림을 기준 배경으로 (HTML btnUseBase). jobId = 만든 그림이면 그 기록. 넣었으면 참. */
-  addBaseFrom(src: string | Blob, jobId?: string | null): Promise<boolean>;
   setBaseNote(id: number, note: string): void;
   removeBase(id: number): void;
   /** 되살리지 못한 기준 배경 없이 하기 */
@@ -215,7 +214,8 @@ interface MakeState {
   backFromImgEdit(): void;
   applyImgEdit(blob: Blob, shapeChanged: boolean): Promise<boolean>;
   /** '같은 장소 다른 컷' 재료 창 (src 가 있으면 그 그림을 기준 배경으로 넣어서, 만든 그림이면 그 기록 번호도) */
-  openSame(src?: string | Blob, jobId?: string | null): Promise<void>;
+  /** 같은 장소: 재료 창을 열고 이 그림들을 기준 배경으로. 앞의 기준 배경이 이미 그림이 됐으면 새것이 대신하고(두 장소가 섞이지 않게), 아직 그리지 않았으면 더한다. */
+  openSame(list: readonly (Blob | PickedPicture)[]): Promise<void>;
   submitOrder(fix?: FixFresh): Promise<boolean>;
   revise(text?: string, fix?: FixWith): Promise<boolean>;
   /**
@@ -673,17 +673,6 @@ export const useBaeMake = create<MakeState>((set, get) => ({
     }
     baseChanged();
   },
-  addBaseFrom: async (src, jobId = null) => {
-    await loadDraftOnce();
-    if (get().bases.length >= BAE_BASE_MAX) { toast(`기준 배경은 ${BAE_BASE_MAX}장까지예요. 하나를 빼고 다시 눌러주세요`); return false; }
-    try {
-      const blob = typeof src === 'string' ? await (await fetch(src)).blob() : src;
-      const { src: url, img } = await normalizeSrc(asFile(blob, 'result.png'));
-      pushBase(url, img, { ...(jobId ? { jobId } : {}), ...(typeof src === 'string' ? {} : { name: pictureName(src) }) }); baseChanged();
-      toast('기준 배경에 넣었어요. 어느 쪽인지 적어 주세요');
-      return true;
-    } catch (e) { toast(msg(e) || '넣지 못했어요'); return false; }
-  },
   setBaseNote: (id, note) => { patchBase(id, (b) => ({ ...b, note })); markStale(); },
   removeBase: (id) => { swKeys.delete(id); set((s) => ({ bases: s.bases.filter((b) => b.id !== id), partsAt: 0 })); baseChanged(); },
   dropLostBases: () => { set({ basesLost: false }); scheduleDraftSave(); },
@@ -755,9 +744,11 @@ export const useBaeMake = create<MakeState>((set, get) => ({
       return true;
     } catch (e) { toast(msg(e) || '고친 그림을 넣지 못했어요'); return false; }
   },
-  openSame: async (src, jobId) => {
-    get().openMaterial('same');
-    if (src) await get().addBaseFrom(src, jobId);
+  openSame: async (list) => {
+    await loadDraftOnce(); const keep = baeResumeAsk();   // 창을 열면 지금 재료는 어느 그림의 것도 아니게 되므로 먼저 묻는다
+    get().openMaterial('same'); const was = get().bases; const at = (x: Blob | PickedPicture) => ('blob' in x ? x.jobId : null);
+    if (!keep) for (const b of was) if (!list.some((x) => at(x) && at(x) === b.jobId)) get().removeBase(b.id);
+    await get().addBases(list.filter((x) => !at(x) || !was.some((b) => b.jobId === at(x))));
   },
 
   submitOrder: async (fix) => {

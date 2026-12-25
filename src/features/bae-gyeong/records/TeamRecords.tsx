@@ -1,25 +1,32 @@
 // 팀 기록 (검수자, 계획 14 6-1): 날짜순 목록에 작은 그림 · 만든 사람 · 이름이나 설명 · 종류 · 비용 · 도장.
-// 거르기: 사람 · 기간 · 종류 · 도장 없음, 찾기: 설명 · 주문서 글 (서버가 거른다). 여러 건을 골라 '확인함' 한꺼번에.
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+// 거르기: 사람 · 기간 · 종류 · 도장 없음, 찾기: 설명 · 주문서 글 (서버가 거른다). 여러 건을 골라 '확인함' 한꺼번에. 보는 모양은 내 기록과 같다 (액자 · 이어진 그림 · 목록).
+import { useCallback, useEffect, useMemo, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { BAE_JOB_KINDS, type BaeJobKind } from '@/shared/bae/jobs';
 import { BAE_TEAM_PERIOD_LABEL, type BaeTeamPeriod } from '@/shared/bae/review';
 import { useBaeTeam } from '../state/useBaeTeam';
-import { KIND_LABEL, teamRow } from '../state/baeViewModel';
+import { KIND_LABEL, baeRecordTitle, teamRow } from '../state/baeViewModel';
+import { recGraph } from './model';
 import { RecordList } from './RecordList';
+import { RecordAside } from './RecordSideParts';
+import type { RecordSideProps } from './RecordSide';
 import { Seal } from './Seal';
 
 const PERIODS: BaeTeamPeriod[] = ['today', 'week', 'month', 'all'];
 const errText = (e: unknown) => (e instanceof Error && e.message ? e.message : String(e));
 
-export function TeamRecords({ scope, rate, actorId, selectedId, onPick }: { scope: ReactNode; rate: number; actorId: string; selectedId: string | null; onPick(id: string): void }) {
+export interface TeamRecordsProps {
+  scope: ReactNode; rate: number; actorId: string; busy: boolean;
+  picked: string | null; onPick(id: string | null): void; onOpen(id: string): void; onZoom(src: string, title: string): void; onAct: RecordSideProps['onAct'];
+}
+export function TeamRecords({ scope, rate, actorId, busy, picked: at, onPick, onOpen, onZoom, onAct }: TeamRecordsProps) {
   const t = useBaeTeam();
   const users = useAuthStore((s) => s.users);
-  const [view, setView] = useState<'grid' | 'list'>('list');
   useEffect(() => { if (!useBaeTeam.getState().loaded && !useBaeTeam.getState().loading) void useBaeTeam.getState().load(); }, []);
   const f = t.filter;
-  const rows = useMemo(() => t.rows.map((j) => teamRow(j, rate)), [t.rows, rate]);
+  const rows = useMemo(() => t.rows.map((j) => teamRow(j, rate)), [t.rows, rate]); const graph = useMemo(() => recGraph(t.rows, baeRecordTitle), [t.rows]);
+  const jobOf = useCallback((id: string) => t.rows.find((j) => j.id === id), [t.rows]); const rowOf = (id: string) => rows.find((r) => r.id === id); const here = (at && jobOf(at)) || null;
   const pickable = rows.filter((r) => r.pickable).map((r) => r.id);
   const picked = useMemo(() => new Set(t.picked), [t.picked]);
   const allOn = pickable.length > 0 && pickable.every((id) => picked.has(id));
@@ -76,8 +83,9 @@ export function TeamRecords({ scope, rate, actorId, selectedId, onPick }: { scop
   return (
     <RecordList
       title="팀 기록" scope={scope} toolbar={toolbar} maker
-      rows={rows} total={rows.length} selectedId={selectedId} pickLabel="자세히 보기" onPick={onPick}
-      view={view} onView={setView} query={f.q} onQuery={(q) => t.setFilter({ q })} searchLabel="설명, 주문서 글에서 찾기"
+      rows={rows} graph={graph} picked={here?.id ?? null} pickLabel="고르기" onPick={onPick} onOpen={onOpen} onClear={() => onPick(null)} onRough={(src) => onZoom(src, '러프')}
+      side={<RecordAside graph={graph} job={here} jobOf={jobOf} rowOf={rowOf} mine={here?.userId === actorId} busy={busy} onPick={onPick} onClear={() => onPick(null)} onZoom={onZoom} onAct={onAct} />}
+      query={f.q} onQuery={(q) => t.setFilter({ q })} searchLabel="설명, 주문서 글에서 찾기"
       select={{ picked, onToggle: t.toggle }}
       loading={t.loading && !t.loaded} error={t.error} onRetry={() => { void t.load(); }}
       emptyTitle={filtered ? '조건에 맞는 팀 기록이 없어요' : '아직 팀 기록이 없어요'}

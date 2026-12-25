@@ -83,14 +83,7 @@
 
 /* 불러오는 중 자리 (시안 .sk) */
 .bae-sk { display: block; height: 12px; border-radius: 6px; background: color-mix(in srgb, rgb(var(--color-bg-border)) 70%, rgb(var(--color-bg-card))); animation: bae-pulse 1600ms var(--ease-std) infinite; }
-.bae-sk-img { height: auto; aspect-ratio: 3 / 2; border-radius: 8px; }
 .bae-sk-stage { height: auto; aspect-ratio: 16 / 9; border-radius: 8px; }
-.bae-sk-thumb { width: 80px; height: 46px; }
-.bae-sk-w30 { width: 30%; }
-.bae-sk-w50 { width: 50%; }
-.bae-sk-w70 { width: 70%; }
-.bae-sk-w90 { width: 90%; }
-.bae-sk-lines { display: flex; flex-direction: column; gap: 10px; }
 
 /* ── 크게 보기 틀: 작업판과 기록 자리를 차지하고, Bflow 틀은 그대로 ── */
 .bae-view { display: flex; flex-direction: column; overflow: hidden; border: 1px solid rgb(var(--color-bg-border)); border-radius: 12px; background: rgb(var(--color-bg-card)); animation: bae-in var(--motion-base) var(--ease-out); }
@@ -134,50 +127,14 @@
 .bae-jv-prompt > summary:focus-visible { outline: 2px solid rgb(var(--color-accent-sub)); outline-offset: 2px; border-radius: 4px; }
 .bae-jv-prompt-text { max-height: 320px; margin: 8px 0 0; padding: 10px 12px; overflow: auto; border: 1px solid rgb(var(--color-bg-border)); border-radius: 8px; background: rgb(var(--color-bg-primary)); font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 0.75rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 
-/* ── 기록: 액자 보기 (결과 그림이 곧 줄, 이름과 숫자는 아래) ── */
-.bae-shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(245px, 100%), 1fr)); gap: 20px 16px; margin: 0; padding: 0; list-style: none; }
-.bae-shotcell { display: flex; flex-direction: column; gap: 8px; min-width: 0; container: shot / inline-size; }
-.bae-shotbtn { position: relative; display: block; overflow: hidden; width: 100%; aspect-ratio: 16 / 9; padding: 0; border: 1px solid rgb(var(--color-bg-border)); border-radius: 8px; background: rgb(var(--color-bg-card)); cursor: pointer; }
-.bae-shotbtn:focus-visible { outline: 2px solid rgb(var(--color-accent-sub)); outline-offset: 2px; }
-.bae-shotimg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.bae-thumb-alt { opacity: 0; background: rgb(var(--bae-paper, 255 255 255)); transition: opacity var(--motion-fast) var(--ease-std); }
-.bae-shotcell.is-on .bae-shotbtn { border-color: rgb(var(--color-accent)); box-shadow: 0 0 0 1px rgb(var(--color-accent)); }
+/* ── 그림 위의 이름표 (기록의 카드 · 목록은 records/records.css) ── */
 .bae-tag { position: absolute; top: 8px; padding: 2px 8px; border: 1px solid rgb(var(--color-bg-border)); border-radius: 6px; background: rgb(var(--color-bg-card)); font-size: 0.75rem; font-weight: 500; line-height: 1.55; color: rgb(var(--color-text-secondary)); pointer-events: none; }
 .bae-tag-l { left: 8px; }
 .bae-tag-r { right: 8px; }
 .bae-tag.is-error { color: rgb(var(--bae-error)); }
 .bae-tag.is-live { color: rgb(var(--bae-accent-text)); }
-.bae-shotstamp { position: absolute; right: 8px; bottom: 8px; padding: 2px 8px 2px 2px; border-radius: 6px; background: rgb(var(--color-bg-card)); }
-.bae-shotcap { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.bae-shotname { margin: 0; overflow: hidden; font-size: 0.8125rem; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-.bae-shotdesc { margin: 0; overflow: hidden; font-size: 0.8125rem; text-overflow: ellipsis; white-space: nowrap; }
-.bae-shotdesc.is-sub { font-size: 0.75rem; color: rgb(var(--color-text-secondary)); }
-.bae-shotmeta { display: flex; align-items: center; gap: 12px; min-height: 32px; margin-top: auto; font-size: 0.75rem; color: rgb(var(--color-text-secondary)); white-space: nowrap; }
-.bae-shotmeta .is-live, .bae-rtable .is-live { color: rgb(var(--bae-accent-text)); }
-.bae-name-input.bae-minput { height: 28px; }
-@container shot (max-width: 299px) { .bae-shot-took { display: none; } }
-@container shot (max-width: 219px) { .bae-shotdesc, .bae-shot-acttext { display: none; } .bae-shotmeta { gap: 8px; } }
 
-/* ── 기록: 목록 보기 (설정 표 .bae-table 과 다른 이름) ── */
-.bae-rtable { display: flex; flex-direction: column; font-size: 0.8125rem; }
-.bae-rtr { display: grid; grid-template-columns: 80px minmax(0, 1fr) 120px 132px 76px 68px 96px 40px; align-items: center; column-gap: 16px; padding: 0 12px; }
-.bae-rthead { height: 36px; font-size: 0.75rem; font-weight: 500; color: rgb(var(--color-text-secondary)); white-space: nowrap; }
-.bae-rrow { position: relative; min-height: 56px; border-top: 1px solid rgb(var(--color-bg-border)); transition: background-color var(--motion-fast) var(--ease-std); }
-.bae-rrow.is-on { background: color-mix(in srgb, rgb(var(--color-accent)) 20%, rgb(var(--color-bg-primary))); }
 .c-num { text-align: right; }
-.bae-thumb { position: relative; display: block; overflow: hidden; width: 80px; height: 46px; border-radius: 6px; background: rgb(var(--color-bg-card)); }
-.bae-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.bae-cell-desc { min-width: 0; }
-.bae-row-btn { display: flex; flex-direction: column; align-items: flex-start; width: 100%; min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; white-space: nowrap; cursor: pointer; }
-.bae-row-btn::after { content: ""; position: absolute; inset: 0; }
-.bae-row-btn:focus-visible { outline: none; }
-.bae-row-btn:focus-visible::after { outline: 2px solid rgb(var(--color-accent-sub)); outline-offset: -2px; }
-.bae-row-title { overflow: hidden; max-width: 100%; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
-.bae-row-sub { overflow: hidden; max-width: 100%; font-size: 0.75rem; color: rgb(var(--color-text-secondary)); text-overflow: ellipsis; white-space: nowrap; }
-.bae-row-sub.is-error, .bae-state.is-error { color: rgb(var(--bae-error)); }
-.bae-row-sub.is-live, .bae-state.is-live { color: rgb(var(--bae-accent-text)); }
-.bae-cell-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bae-state { font-size: 0.75rem; font-weight: 500; white-space: nowrap; }
 .bae-stamp { display: inline-flex; align-items: center; gap: 6px; font-size: 0.75rem; font-weight: 500; white-space: nowrap; }
 .bae-stamp.is-seen { color: rgb(var(--color-text-secondary)); }
 .bae-stamp.is-good { color: rgb(var(--bae-accent-text)); }
@@ -185,30 +142,17 @@
 .bae-seal { width: 24px; height: 24px; }
 .bae-seal-fill { fill: currentColor; }
 .bae-seal-cut { fill: none; stroke: rgb(var(--color-bg-primary)); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.bae-row-acts { position: relative; z-index: 1; display: flex; justify-content: flex-end; gap: 12px; }
-.bae-rtable .bae-ib { position: relative; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: rgb(var(--color-text-secondary)); cursor: pointer; transition: color var(--motion-base) var(--ease-std), background-color var(--motion-base) var(--ease-std); }
-.bae-rtable .bae-ib:hover { background: rgb(var(--color-bg-primary)); color: rgb(var(--color-text-primary)); }
-.bae-rtable .bae-ib:focus-visible { outline: 2px solid rgb(var(--color-accent-sub)); outline-offset: 2px; }
 @media (hover: hover) {
-  .bae-shotbtn:hover .bae-thumb-alt, .bae-rrow:hover .bae-thumb-alt { opacity: 1; }
-  .bae-rrow:hover { background: color-mix(in srgb, rgb(var(--color-bg-border)) 35%, rgb(var(--color-bg-primary))); }
-  .bae-rrow.is-on:hover { background: color-mix(in srgb, rgb(var(--color-accent)) 20%, rgb(var(--color-bg-primary))); }
   .bae-btn.is-on:hover { background: color-mix(in srgb, rgb(var(--color-accent)) 20%, transparent); }
 }
 
 @media (max-width: 1100px) {
-  .bae-rtr { grid-template-columns: 80px minmax(0, 1fr) 132px 68px 40px; }
-  .c-kind, .c-took, .c-state { display: none; }
   .bae-view-main { grid-template-columns: minmax(0, 1fr); }
   .bae-view-side { border-top: 1px solid rgb(var(--color-bg-border)); border-left: 0; }
   .bae-jv-cols { grid-template-columns: minmax(0, 1fr); }
 }
-@media (max-width: 640px) {
-  .bae-rtr { grid-template-columns: 80px minmax(0, 1fr) 68px; }
-  .c-when, .bae-row-acts { display: none; }
-}
 @media (prefers-reduced-motion: reduce) {
   .bae-spin, .bae-sk, .bae-view { animation: none; }
-  .bae-thumb-alt, .bae-rrow, .bae-rtable .bae-ib, .bae-jv-prompt > summary::before { transition: none; }
+  .bae-jv-prompt > summary::before { transition: none; }
 }
 

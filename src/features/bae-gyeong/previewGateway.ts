@@ -29,6 +29,8 @@ export interface PreviewOptions {
   userName?: (id: string) => string | undefined;
   /** 8단계 시험 자료: 이 저장소에 아직 없으면 한 번 넣는다 (화면의 테스트 모드만 — node 시험에서는 비워 둔다). */
   seed?: () => PreviewSeedData;
+  /** 서로 이어진 기록 (기록의 이어진 그림 · 모으기). 이것도 한 번만 넣는다. */
+  lines?: () => BaeJob[];
   channel?: { postMessage(m: unknown): void; addEventListener(t: 'message', l: (e: { data: unknown }) => void): void; removeEventListener(t: 'message', l: (e: { data: unknown }) => void): void } | null;
   now?: () => string;
   /** 만들기 흐름(가짜 PD · 가짜 그림 모델). 화면 쪽(previewMake.ts)이 넣는다 — node 시험에서는 비워 둔다. */
@@ -54,7 +56,7 @@ const noMake: PreviewMakeMethods = {
 };
 
 const K = { settings: 'bflow:preview:bae-settings', history: 'bflow:preview:bae-settings-history', members: 'bflow:preview:bae-members', key: 'bflow:preview:bae-key',
-  jobs: 'bflow:preview:bae-jobs', usage: 'bflow:preview:bae-usage', stamps: 'bflow:preview:bae-stamps', stampSeen: 'bflow:preview:bae-stamp-seen', seeded: 'bflow:preview:bae-seed-stage8' };
+  jobs: 'bflow:preview:bae-jobs', usage: 'bflow:preview:bae-usage', stamps: 'bflow:preview:bae-stamps', stampSeen: 'bflow:preview:bae-stamp-seen', seeded: 'bflow:preview:bae-seed-stage8', lines: 'bflow:preview:bae-seed-lines1' };
 /** 한국 시각의 날짜 'YYYY-MM-DD' 와 그 칸의 시작 (서버 usage_team 과 같은 규칙: 주는 월요일, 달은 1일). */
 const KST = 9 * 3600_000;
 function bucketKey(ms: number, bucket: BaeCostBucket): string {
@@ -148,6 +150,9 @@ export function createBaePreviewGateway(opts: PreviewOptions): BaeGateway {
       write(K.stamps, [...s.stamps, ...read<PreviewStampLine[]>(K.stamps, []).map((x, i) => ({ ...x, id: s.stamps.length + i + 1 }))]);
       opts.storage.setItem(K.seeded, now());
     } catch { /* 시험 자료가 없어도 테스트 모드는 돈다 */ }
+  }
+  if (opts.lines && opts.storage.getItem(K.lines) === null) {
+    try { write(K.jobs, [...opts.lines(), ...jobs()].slice(0, 300)); opts.storage.setItem(K.lines, now()); } catch { /* 없어도 된다 */ }
   }
   const nameOf = (id: string) => opts.userName?.(id) ?? id;
   const requireReview = (what: string) => { const u = me(); if (!accessOf(u).canReview) throw new Error(`${what}은(는) 관리자와 BAE경 검수자만 할 수 있습니다.`); return u; };

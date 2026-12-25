@@ -5,6 +5,7 @@ import type { BaeEditRecord, BaeMark } from '@/shared/bae/edit/marks';
 import type { BaeLookFile } from './looks/looks';
 import type { SheetItem } from '../make/sheet/sheetPlayer';
 import type { BaeInk } from '../state/useBaeMarks';
+import type { RecGraph } from '../records/model';
 import type { StripCell } from '../make/strip';
 import type { BenchStage } from './benchStage';
 
@@ -109,7 +110,7 @@ export interface BaePictureView {
 
 /** 작업대에 올린 한 건 */
 /** 보는 법에 쓸 앞 그림: 이 PC 의 파일부터 읽고, 없으면 src (미리보기). name = 고치기 전 그림이 아닐 때의 이름 */
-export interface BaeLookPic { src: string | null; file: BaeLookFile | null; name?: '밑그림' }
+export interface BaeLookPic { src: string | null; file: BaeLookFile | null; name?: '밑그림' | '기준' }
 /** 다 그린 그림의 보는 법 넷 (설계 5.3) */
 export interface BaeLooksView {
   before: BaeLookPic | null;     // 앞뒤 비교 · 달라진 곳의 앞 그림 (null = 견줄 것이 없다)
@@ -275,6 +276,7 @@ export interface BaeWorkbenchProps {
 export interface BaeRecordRowView {
   id: string;
   thumb: string | null;          // 결과 작은 그림 (없으면 러프)
+  large: string | null;          // 큰 미리보기 (긴 변 1600). 카드를 크게 볼 때만 받는다
   thumbAlt: string | null;       // 마우스를 올리면 보이는 러프 (null = 없음)
   title: string;                 // 설명 (또는 요약)
   name: string;                  // 붙인 이름 ('' = 없음)
@@ -289,17 +291,21 @@ export interface BaeRecordRowView {
   maker?: string;                // 만든 사람 (팀 기록)
   fresh?: boolean;               // 내 기록: 이번에 새로 온 도장 (좋아요 · 다시)
   pickable?: boolean;            // 팀 기록: 여러 건 '확인함'으로 고를 수 있음 (끝났고 도장이 없음)
+  said?: string;                 // 찾을 때만 쓰는 글: 적은 설명과 고칠 때 적은 말
 }
 
 export interface BaeRecordListProps {
   title?: string;                // '내 기록' (기본)
-  rows: BaeRecordRowView[];      // 찾기를 거친 줄 (filterBaeRecordRows)
-  total?: number;                // 찾기 전 줄 수 (0 이면 '아직 만든 그림이 없어요')
-  selectedId?: string | null;
-  pickLabel?: string;            // 누르면 하는 일 (읽어 주는 이름 뒤에 붙음): '작업판에 올리기' · '자세히 보기'
+  rows: readonly BaeRecordRowView[];
+  graph: RecGraph;               // 같은 기록의 이어짐 (records/model.ts). 줄과 짝이 맞아야 한다
+  /** 고른 그림. 이 그림의 선이 진해진다 */
+  picked?: string | null;
+  quiet?: boolean;               // 고른 그림과 상관없는 그림을 흐리지 않는다 (작업대 아래)
+  pickLabel: string;             // 누르면 하는 일 (읽어 주는 이름 뒤에 붙음): '작업판에 올리기' · '고르기'
   onPick(id: string): void;
-  view: 'grid' | 'list';
-  onView(v: 'grid' | 'list'): void;
+  onOpen?(id: string): void;     // 두 번 누르기 · Shift+Enter: 한 건 보기
+  onClear?(): void;              // 빈 곳을 누르거나 Esc: 고른 것을 놓는다
+  onRough?(src: string): void;   // 러프 카드를 누르면 크게 보기
   query: string;
   onQuery(q: string): void;
   onRename?(id: string, name: string): void; // 없으면 이름 붙이기 버튼이 없다
@@ -309,13 +315,15 @@ export interface BaeRecordListProps {
   onRetry?(): void;
   emptyText?: string;            // '위의 새 배경 만들기로 시작하면 여기에 쌓여요.'
   emptyTitle?: string;           // '아직 만든 그림이 없어요'
+  side?: ReactNode;              // 고른 그림의 오른쪽 칸 (기록 탭)
   // ── 팀 기록 (8단계) ──
   scope?: ReactNode;             // 제목 자리의 '내 기록 | 팀 기록' (있으면 제목은 읽어 주기만)
   toolbar?: ReactNode;           // 머리 아래 거르기 줄
-  maker?: boolean;               // 만든 사람 칸
+  maker?: boolean;               // 만든 사람 칸. 찾기는 서버가 한다
   select?: { picked: ReadonlySet<string>; onToggle(id: string): void } | null; // 여러 건 고르기 (pickable 줄만)
-  searchLabel?: string;          // 찾기 칸 안내 ('이름, 설명에서 찾기')
-  more?: { onMore(): void; loading: boolean } | null; // 다음 쪽
+  searchLabel?: string;          // 찾기 칸 안내
+  more?: { onMore(): void; loading: boolean; label?: string } | null; // 다음 쪽
+  recent?: boolean;              // 서버에 더 오래된 것이 있다 ('최근 100장')
 }
 
 /** 도장 한 번 (지금 도장 · 차례 한 줄). tone 이 null 이면 도장을 뺀 줄. */
@@ -356,11 +364,4 @@ export interface BaeJobViewProps {
   stamp?: BaeStampPanelView | null; // 확인 도장 (8단계)
   /** 코멘트 (9단계): 이 기록의 스레드 — 만든 사람 · 검수자만(서버가 정한다). 서버에 아직 없는 작업이면 null(칸을 그리지 않는다). */
   comments?: { jobId: string; jobName: string | null; focusCommentId?: string | null } | null;
-}
-
-/** 기록 찾기 (시안과 같은 규칙: 이름 · 설명 · 둘째 줄 · 종류에 찾는 말이 들어 있으면). 상태 쪽이 쓴다. */
-export function filterBaeRecordRows(rows: BaeRecordRowView[], query: string): BaeRecordRowView[] {
-  const q = query.trim();
-  if (!q) return rows;
-  return rows.filter((r) => `${r.name} ${r.title} ${r.sub} ${r.kindLabel}`.includes(q));
 }

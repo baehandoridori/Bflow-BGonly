@@ -1,7 +1,7 @@
 /** 기록의 요약을 화면부터 고치기 (장소 이름, 뒤에는 기준 정하기). 저장하지 못하면 화면도 되돌아가고, 고친 뒤에는 되돌릴 수 있다. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { patchSummary, withPlace } from '../src/features/bae-gyeong/state/patchSummary.ts';
+import { patchSummary, withBase, withPlace } from '../src/features/bae-gyeong/state/patchSummary.ts';
 
 const rig = (o: { summary?: object; fail?: boolean } = {}): any => {
   let row: any = { id: 'x', status: 'done', summary: o.summary ?? {} };
@@ -20,6 +20,11 @@ test('나머지 칸은 그대로 실어 보내고, 되돌리기는 앞의 값을
 test('되돌리기를 저장하지 못하면 고친 값이 화면에 남는다', async () => {
   const d = rig({ summary: { placeName: '거실' } }); const undo = await patchSummary(d, 'x', (s) => withPlace(s, '골목')); d.fail = true;
   await assert.rejects(undo()); assert.equal(d.row().summary.placeName, '골목');
+});
+test('저장하지 못하면 이번에 바꾼 칸만 되돌린다: 그사이 고친 다른 칸은 남는다', async () => {
+  const d = rig({ summary: { request: '밤', placeName: '거실' } }); let no!: () => void; d.send = () => new Promise((_, bad) => { no = () => bad(new Error('저장하지 못했어요.')); });
+  const going = patchSummary(d, 'x', (s) => withPlace(s, '골목')); const now = d.row(); d.put({ ...now, summary: withBase(now.summary, 'a') }); no(); await assert.rejects(going);
+  assert.deepEqual(d.row().summary, { request: '밤', placeName: '거실', from: { bases: [], refs: [], set: 'a' } });
 });
 test('바뀐 것이 없으면 보내지 않는다', async () => { const d = rig({ summary: { placeName: '거실' } }); await patchSummary(d, 'x', (s) => withPlace(s, ' 거실 ')); assert.deepEqual([d.seen, d.sent], [[], []]); });
 test('장소 이름', () => {
