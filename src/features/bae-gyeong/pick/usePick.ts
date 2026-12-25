@@ -6,7 +6,9 @@ import { create } from 'zustand';
 import { pickToggle, pictureName } from './pickModel.ts';
 
 export type PickTab = 'mine' | 'team' | 'file';
-export interface PickOptions { title: string; go: string; max: number; here?: string | null; exclude?: string[]; tab?: PickTab; /** 내 그림과 파일만 (다른 사람의 그림에는 할 수 없는 일) */ own?: boolean }
+export interface PickOptions { title: string; go: string; max: number; here?: string | null; exclude?: string[]; tab?: PickTab; /** 내 그림과 파일만 (다른 사람의 그림에는 할 수 없는 일) */ own?: boolean;
+  /** 기록의 번호만 고른다: 파일은 없고, 그림을 읽지도 않는다 */ ids?: boolean;
+  /** 고르지 않고 하는 일 (아래의 단추 하나) */ none?: { label: string; act(): void } }
 /** jobId = 어느 기록의 그림인가 (파일이면 null), preview = 원본이 이 PC 에 없어 미리보기로 들어간다 */
 export interface PickedPicture { jobId: string | null; name: string; blob: Blob; w: number; h: number; preview: boolean }
 export interface PickDeps { read(id: string): Promise<{ blob: Blob; preview: boolean }>; measure(b: Blob): Promise<{ w: number; h: number }> }
@@ -34,7 +36,7 @@ function read(id: string): ReturnType<PickDeps['read']> {
 }
 /** 앱이 켜질 때 한 번: 원본을 읽고 크기를 재는 길 */
 export const setPickDeps = (d: PickDeps) => { deps = d; };
-export const pickTabs = (s: { canReview: boolean }, own = false): PickTab[] => (s.canReview && !own ? ['mine', 'team', 'file'] : ['mine', 'file']);
+export const pickTabs = (s: { canReview: boolean }, o: Pick<PickOptions, 'own' | 'ids'> = {}): PickTab[] => ['mine', ...(s.canReview && !o.own ? ['team' as const] : []), ...(o.ids ? [] : ['file' as const])];
 
 function end(v: PickedPicture[]): void {
   const done = answer; answer = null; turn++; reads.clear();
@@ -54,7 +56,7 @@ export function choosePick(it: PickItem): void {
   const s = usePick.getState(); if (!s.open || s.busy) return;
   const sel = pickToggle(s.sel, it.id, s.open.max); const full = sel.length === s.sel.length && !sel.includes(it.id);
   usePick.setState({ sel, ...know(s, it), error: full ? `여기에는 ${s.open.max}장까지 넣을 수 있어요` : '' });
-  if (sel.includes(it.id)) void read(it.id).catch(() => undefined);
+  if (sel.includes(it.id) && !s.open.ids) void read(it.id).catch(() => undefined);
 }
 /** 두 번 누르거나 Enter: 아직 고른 것이 없거나 한 장만 넣는 자리면 이 그림을 바로 넣고, 여러 장을 골라 두었으면 그것들을 넣는다. */
 export function takePick(it: PickItem): Promise<void> {
@@ -65,6 +67,7 @@ export function takePick(it: PickItem): Promise<void> {
 /** 끌어다 놓거나 붙여 넣거나 고른 파일: 목록에 더하고 자리가 있으면 바로 고른다. */
 export function addPickFiles(list: readonly Blob[]): void {
   const s = usePick.getState(); if (!s.open || s.busy) return;
+  if (s.open.ids) { usePick.setState({ error: '여기서는 기록에 있는 그림만 고를 수 있어요' }); return; }
   const files: PickFile[] = list.filter((f) => /^image\/(png|jpeg|webp|gif|bmp)$/.test(f.type)).map((file) => ({ id: `file:${++seq}`, name: pictureName(file), src: URL.createObjectURL(file), file }));
   if (!files.length) { usePick.setState({ error: '그림 파일만 넣을 수 있어요 (PNG · JPG · WEBP)' }); return; }
   let sel = s.sel; for (const f of files) sel = pickToggle(sel, f.id, s.open.max);
@@ -74,6 +77,7 @@ export function addPickFiles(list: readonly Blob[]): void {
 /** 고른 차례대로 읽어 돌려준다. 읽는 사이에 닫았으면 아무것도 들어가지 않는다. */
 export async function goPick(): Promise<void> {
   const s = usePick.getState(); if (!s.open || s.busy || !s.sel.length || !deps) return;
+  if (s.open.ids) { end(s.sel.map((id) => ({ jobId: id, name: s.known[id]?.name ?? '', blob: new Blob(), preview: false, w: 0, h: 0 }))); return; }
   const mine = turn; const d = deps; usePick.setState({ busy: true, error: '' });
   try {
     const out: PickedPicture[] = [];

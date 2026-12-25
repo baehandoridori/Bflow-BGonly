@@ -520,10 +520,23 @@ export function reviewOf(j: BaeJob): BaeReviewView {
   const r = (j.selfReview ?? {}) as { rate?: string; good?: string; bad?: string };
   return { rate: r.rate === '좋음' || r.rate === '보통' || r.rate === '다시' ? r.rate : '', good: typeof r.good === 'string' ? r.good : '', bad: typeof r.bad === 'string' ? r.bad : '' };
 }
+/** 이 그림에 적은 말 모두: 설명과, 고칠 때 적은 것 (찾을 때 쓴다) */
+export const baeSaidOf = ({ request, edit }: BaeJobSummary): string => [request, edit?.whole, ...(edit?.marks ?? []).map((m) => m.say)].filter(Boolean).join(' ');
+/** 지금 작업이 아직 기록 목록에 없을 때 목록에 함께 놓을 것: 이어짐을 읽을 만큼만 담은 기록과 그 줄 */
+export const activeRecord = (a: BaeActiveJob): BaeJob => ({
+  id: a.id, kind: a.kind, status: 'drawing', parentJobId: a.parentJobId, createdAt: a.createdAt, updatedAt: a.createdAt, name: null, userId: '', userName: '', images: {}, result: { w: a.size[0], h: a.size[1] }, summary: a.summary ?? {}, costUsd: 0,
+} as unknown as BaeJob);
+export function activeRow(a: BaeActiveJob, rate: number, seconds: number | null): BaeRecordRowView {
+  return {
+    id: a.id, thumb: a.angle?.rough ?? a.inputs?.rough.small ?? null, large: null, thumbAlt: null, title: a.angle ? `다른 각도 ${a.angle.label}` : a.order?.summary?.slice(0, 40) || '새 배경', name: '', sub: '',
+    kindLabel: KIND_LABEL[a.kind], when: '', took: seconds === null ? '' : `${seconds}초째`, cost: wonOf(a.orderCostUsd ?? 0, rate), state: 'live',
+    stateLabel: a.phase === 'drawing' ? '그리는 중' : a.phase === 'ordering' ? '주문서 쓰는 중' : seconds === null ? '주문서 확인 대기' : '주문서 고치는 중', stamp: null,
+  };
+}
 export function recordRow(j: BaeJob, rate: number, liveSeconds: number | null): BaeRecordRowView {
   const live = j.status === 'drawing' || j.status === 'ordering' || j.status === 'ordered';
   return {
-    id: j.id, thumb: j.images.thumb ?? j.images.result ?? j.images.rough ?? null, thumbAlt: j.images.rough ?? null,
+    id: j.id, thumb: j.images.thumb ?? j.images.result ?? j.images.rough ?? null, large: j.images.result ?? null, thumbAlt: j.images.rough ?? null, said: baeSaidOf(j.summary),
     title: recordDesc(j), name: j.name ?? '',
     sub: j.status === 'failed' ? `실패: ${j.result.error ?? ''}` : j.result.layers ? baeLayersLine(j.result.layers) : j.summary.roughNotes ? `메모 ${j.summary.roughNotes.split('\n').filter(Boolean).length}개` : '',
     kindLabel: KIND_LABEL[j.kind], when: whenText(j.createdAt),

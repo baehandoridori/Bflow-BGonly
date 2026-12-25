@@ -11,7 +11,8 @@ import { addPickFiles, choosePick, closePick, goPick, setPickTab, takePick, useP
 import './pick.css';
 
 /** note = 목록에 다 보이지 않는 까닭과 다 보는 단추 */
-export interface PickSource { rows: readonly PickRow[]; loading: boolean; onMore: (() => void) | null; note?: { text: string; act: string; onAct(): void } | null }
+/** onMore = 더 받기 (null = 다 받았다), error = 받지 못한 까닭과 다시 부르기 */
+export interface PickSource { rows: readonly PickRow[]; loading: boolean; onMore: (() => void) | null; error?: { text: string; onRetry(): void } | null; note?: { text: string; act: string; onAct(): void } | null }
 const TAB: Record<PickTab, { name: string; icon: JSX.Element }> = {
   mine: { name: '내 그림', icon: <ImageIcon size={14} aria-hidden="true" /> }, team: { name: '팀 그림', icon: <Users size={14} aria-hidden="true" /> }, file: { name: '파일', icon: <FolderOpen size={14} aria-hidden="true" /> },
 };
@@ -67,6 +68,7 @@ export function PickWindow({ tabs, mine, team }: { tabs: PickTab[]; mine: PickSo
       )}
       footActions={(
         <>
+          {o.none ? <button type="button" className="bae-btn bae-btn-ghost" onClick={() => { const { act } = o.none!; closePick(); act(); }}>{o.none.label}</button> : null}
           <button type="button" className="bae-btn" onClick={closePick}>그만두기</button>
           <button type="button" className="bae-btn bae-btn-primary" disabled={!n || s.busy} aria-busy={s.busy || undefined} onClick={() => { void goPick(); }}>{s.busy ? <Loader2 size={16} className="bae-spin" aria-hidden="true" /> : null}{n > 1 ? `${n}장 ` : ''}{o.go}</button>
         </>
@@ -119,11 +121,11 @@ export function PickWindow({ tabs, mine, team }: { tabs: PickTab[]; mine: PickSo
         ))}
         {!shown.length && s.tab !== 'file' ? (
           <div className="bae-pick-none">
-            <p>{src.loading ? '그림을 불러오는 중이에요' : q.trim() ? `“${q.trim()}”에 맞는 그림이 없어요` : '아직 그림이 없어요'}</p>
-            {q.trim() ? <button type="button" className="bae-btn bae-btn-s" onClick={() => { setQ(''); find.current?.focus(); }}>찾기 지우기</button> : null}
+            <p>{src.loading ? '그림을 불러오는 중이에요' : src.error ? `기록을 불러오지 못했어요. ${src.error.text}` : q.trim() ? `“${q.trim()}”에 맞는 그림이 없어요` : '아직 그림이 없어요'}</p>
+            {src.error && !src.loading ? <button type="button" className="bae-btn bae-btn-s" onClick={src.error.onRetry}>다시 불러오기</button> : q.trim() ? <button type="button" className="bae-btn bae-btn-s" onClick={() => { setQ(''); find.current?.focus(); }}>찾기 지우기</button> : null}
           </div>
         ) : null}
-        {src.onMore ? <button type="button" className="bae-btn bae-btn-s bae-pick-more" disabled={src.loading} onClick={src.onMore}>더 보기</button> : null}
+        {src.onMore ? <button type="button" className="bae-btn bae-btn-s bae-pick-more" disabled={src.loading} onClick={src.onMore}>{s.tab === 'mine' ? '더 오래된 그림 불러오기' : '더 보기'}</button> : null}
       </div>
     </BaeWindow>
   );

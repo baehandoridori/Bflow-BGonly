@@ -23,8 +23,9 @@ export function lookSources(j: Job): { before: BaeLookFile | null; under: 'rough
 }
 
 const LATER = '한 번 고친 뒤에 볼 수 있어요';
-/** 앞뒤를 부르는 말. 다른 각도로 그린 그림의 앞 그림은 고치기 전이 아니라 보낸 밑그림이고, 온통 새로 그린 그림이라 달라진 곳은 셈하지 않는다. */
-export function lookWords(before: { name?: '밑그림' } | null): { was: string; now: string; compare: string; canDiff: boolean; diff: string } {
+/** 앞뒤를 부르는 말. 다른 각도로 그린 그림의 앞 그림은 고치기 전이 아니라 보낸 밑그림이고, 온통 새로 그린 그림이라 달라진 곳은 셈하지 않는다. 기록에서는 기준이 된 그림과 견준다. */
+export function lookWords(before: { name?: '밑그림' | '기준' } | null): { was: string; now: string; compare: string; canDiff: boolean; diff: string } {
+  if (before?.name === '기준') return { was: '기준', now: '이 그림', compare: '왼쪽이 기준이 된 그림이에요. 좌우로 끌어요', canDiff: false, diff: LATER };
   const under = !!before?.name; const canDiff = !!before && !under;
   return {
     was: under ? '밑그림' : '앞', now: under ? '그린 그림' : '뒤', compare: before ? `왼쪽이 ${under ? '보낸 밑그림' : '앞 그림'}이에요. 좌우로 끌어요` : LATER,

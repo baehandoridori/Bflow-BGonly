@@ -26,15 +26,13 @@ export async function pickRefs(): Promise<void> {
 }
 /**
  * 같은 장소 다른 컷: 어느 배경인지부터 고르고, 고르면 재료 창이 그 기준 배경이 든 채로 열린다. seen = 작업판에서 보고 있는 그림.
- * 앞의 재료가 이미 그림이 됐으면 새로 고른 것이 앞의 기준 배경을 대신한다 (두 장소가 섞이지 않게). 아직 그리지 않은 기준 배경이 있으면 재료 창에서 이어 한다.
+ * 아직 그리지 않은 기준 배경이 있으면 또 고르게 하지 않고 재료 창에서 이어 한다. 넣는 규칙은 useBaeMake 의 openSame 하나다.
  */
 export async function pickSame(onOpen: () => void, seen?: string | null): Promise<void> {
   await readBaeDraft(); const s = useBaeMake.getState();   // 켜자마자 눌러도, 지난번에 고르던 것이 있는지부터 안다
   if (s.bases.length && baeResumeAsk()) { onOpen(); s.openMaterial(); toast('고르던 기준 배경이 있어요. 다른 장소를 그리려면 빼고 다시 골라 주세요'); return; }
   const got = await openPick({ ...BASE, max: BAE_BASE_MAX, here: placeOf(seen) ?? hereNow() }); if (!got.length) return;
-  onOpen(); s.openMaterial('same'); const was = useBaeMake.getState().bases; const same = (b: { jobId?: string | null }, p: PickedPicture) => !!p.jobId && b.jobId === p.jobId;
-  for (const b of was) if (!got.some((p) => same(b, p))) s.removeBase(b.id);
-  await s.addBases(got.filter((p) => !was.some((b) => same(b, p))));
+  onOpen(); await s.openSame(got);
 }
 /** 불러온 그림 손보기: 내 그림이든 파일이든 한 장. 그만두면 null */
 export const pickImport = (): Promise<PickedPicture | null> => openPick({ title: '어느 그림을 손볼까요', go: '이 그림 고르기', max: 1, own: true }).then(([p]) => p ?? null);

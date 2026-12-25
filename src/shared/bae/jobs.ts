@@ -71,6 +71,8 @@ export interface BaeJobSummary {
   from?: BaeFrom;
   /** 장소 이름 (편의점 앞, 거실), 40자. 안 적은 그림은 기준 그림의 것을 물려받는다 */
   placeName?: string;
+  /** 위의 이름은 기준에서 물려받은 것을 적어 둔 것이다: 기준이 곁에 있으면 기준의 지금 이름을 쓴다 (읽을 때는 lineage.ts 로만) */
+  placeKept?: boolean;
   /** 주문서에 걸린 시간 (초) */
   orderSec?: number;
   /** 고친 그림 (kind 'edit'): 표시 · 전체에 할 말 · 바꾼 재료 */
