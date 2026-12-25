@@ -23,16 +23,31 @@ export interface BaeMended {
   fit: MendFit;
 }
 
-/** 둘레 6~14칸의 색 차이: 그림 모델이 전체 색을 조금 옮겨 온 만큼 조각에 더한다. 정말 달라진 칸은 빼고 잰다. */
-function ringTint(shape: Uint8Array, skip: Uint8Array, base: Float32Array, fresh: Float32Array, g: MendGrid): MendTint {
-  const far = distTo(shape, g); const sum = [0, 0, 0]; let n = 0; let all = 0;
-  for (let i = 0; i < far.length; i++) {
+/** 색 맞추기: LIKE 비슷한 색으로 볼 거리 · CALM 둘레에 없는 색이 고른 값에 기대는 무게(칸 수) · MAX 가장 많이 옮길 만큼 */
+const TINT = { LIKE: 12, CALM: 4, MAX: 12 } as const;
+/**
+ * 그림 모델이 색을 조금 옮겨 온 만큼 조각에 더할 색 (칸마다 RGB). 둘레 6~14칸에서 재고, 정말 달라진 칸은 빼고 잰다.
+ * 벽은 밝아지고 바닥은 어두워지는 식으로 색마다 다르게 옮겨 온다: 비슷한 색의 둘레를 따라가고, 둘레에 없는 색(새로 온 물건)만 고른 값을 쓴다.
+ */
+function ringTint(shape: Uint8Array, skip: Uint8Array, base: Float32Array, fresh: Float32Array, g: MendGrid): Float32Array {
+  const add = new Float32Array(fresh.length); const far = distTo(shape, g); const seen = new Map<number, number[]>(); const mean = [0, 0, 0]; let n = 0; let all = 0;
+  for (let i = 0, o = 0; i < far.length; i++, o += 3) {
     if (far[i] <= MEND.CORE || far[i] > MEND.REACH || skip[i]) continue;
-    all++; const d = [0, 1, 2].map((c) => base[i * 3 + c] - fresh[i * 3 + c]); if (Math.max(...d.map(Math.abs)) > 40) continue;
-    n++; d.forEach((v, c) => { sum[c] += v; });
+    all++; const d = [0, 1, 2].map((c) => base[o + c] - fresh[o + c]); if (Math.max(...d.map(Math.abs)) > 40) continue;
+    const key = ((fresh[o] >> 3) << 10) | ((fresh[o + 1] >> 3) << 5) | (fresh[o + 2] >> 3); let q = seen.get(key); if (!q) seen.set(key, (q = [0, 0, 0, 0, 0, 0, 0]));
+    for (let c = 0; c < 3; c++) { q[c] += fresh[o + c]; q[c + 3] += d[c]; mean[c] += d[c]; } q[6]++; n++;
   }
-  if (n < 40 || n < all * 0.15) return [0, 0, 0];
-  const [r, gg, b] = sum.map((v) => Math.min(12, Math.max(-12, v / n))); return [r, gg, b];
+  if (n < 40 || n < all * 0.15) return add;
+  const list = [...seen.values()].map((q) => q.map((v, k) => (k < 6 ? v / q[6] : v)));
+  for (let i = 0, o = 0; i < far.length; i++, o += 3) {
+    if (far[i] > MEND.REACH + 2) continue; let w: number = TINT.CALM; const to = mean.map((v) => (v / n) * w);
+    for (const q of list) {
+      const d = ((fresh[o] - q[0]) ** 2 + (fresh[o + 1] - q[1]) ** 2 + (fresh[o + 2] - q[2]) ** 2) / (TINT.LIKE * TINT.LIKE); if (d > 9) continue;
+      const k = q[6] * Math.exp(-d / 2); w += k; for (let c = 0; c < 3; c++) to[c] += q[c + 3] * k;
+    }
+    for (let c = 0; c < 3; c++) add[o + c] = Math.min(TINT.MAX, Math.max(-TINT.MAX, to[c] / w));
+  }
+  return add;
 }
 
 /** 다시 그리면 윤곽선 둘레는 조금씩 떨린다. 두 그림 모두 그 칸에서 색이 급히 바뀌면(윤곽선) 그만큼은 봐준다. 평평한 곳의 옅은 차이는 정말 달라진 것이다. */
@@ -130,8 +145,8 @@ function cubic(t: number, out: Float64Array) {
   const u = t * t; const v = u * t; out[0] = (-v + 2 * u - t) / 2; out[1] = (3 * v - 5 * u + 2) / 2; out[2] = (-3 * v + 4 * u + t) / 2; out[3] = (v - u) / 2;
 }
 
-/** 새 그림을 몫(soft)만큼 얹는다. cells 밖의 점은 읽지도 쓰지도 않는다. */
-function paste(pic: BaePixels, next: BaePixels, map: MendMap | null, soft: Float32Array, cells: Uint8Array, add: MendTint, g: MendGrid) {
+/** 새 그림을 몫(soft)만큼 얹는다. cells 밖의 점은 읽지도 쓰지도 않는다. add 는 칸마다 더할 색. */
+function paste(pic: BaePixels, next: BaePixels, map: MendMap | null, soft: Float32Array, cells: Uint8Array, add: Float32Array, g: MendGrid) {
   const { w, h, data } = pic; const src = next.data; const X = between(w, g.w); const Y = between(h, g.h); const ix = cellIndex(w, g.w); const iy = cellIndex(h, g.h);
   const wx = new Float64Array(4); const wy = new Float64Array(4); const at = (v: number, n: number) => (v < 0 ? 0 : v >= n ? n - 1 : v);
   let x0 = g.w; let x1 = -1; let y0 = g.h; let y1 = -1;
@@ -146,7 +161,7 @@ function paste(pic: BaePixels, next: BaePixels, map: MendMap | null, soft: Float
         const qx = map.k * x + map.bx; const qy = map.k * y + map.by; const fx = Math.floor(qx); const fy = Math.floor(qy); cubic(qx - fx, wx); cubic(qy - fy, wy); r = gg = b = 0;
         for (let j = 0; j < 4; j++) { const line = at(fy - 1 + j, h) * w; for (let i = 0; i < 4; i++) { const k = wx[i] * wy[j]; const s = (line + at(fx - 1 + i, w)) * 4; r += src[s] * k; gg += src[s + 1] * k; b += src[s + 2] * k; } }
       }
-      data[o] += (r + add[0] - data[o]) * m; data[o + 1] += (gg + add[1] - data[o + 1]) * m; data[o + 2] += (b + add[2] - data[o + 2]) * m;
+      const t = (row + ix[x]) * 3; data[o] += (r + add[t] - data[o]) * m; data[o + 1] += (gg + add[t + 1] - data[o + 1]) * m; data[o + 2] += (b + add[t + 2] - data[o + 2]) * m;
     }
   }
 }
@@ -175,12 +190,12 @@ export function mendPicture(cur: BaePixels, next: BaePixels, marks: readonly Bae
     const skip = hold.slice(); shapes.forEach((s, k) => { if (k !== at) growCells(s, g, 2).forEach((v, i) => { skip[i] |= v; }); });
     const mark = shapes[at]; const thing = changedThing(m, mark, changedKind(colorDiff(base, fresh, tint), lineShake(base, fresh, g)), g);
     // 번호는 가리키는 자리일 뿐이라 물건을 찾았으면 물건만, 동그라미는 그 안쪽도 함께
-    const shape = !thing ? mark : m.kind === 'pin' ? thing : mark.map((v, i) => v | thing[i]); const add = ringTint(shape, skip, base, fresh, g);
+    const shape = !thing ? mark : m.kind === 'pin' ? thing : mark.map((v, i) => v | thing[i]); const add = ringTint(shape, skip, base, fresh, g); const lit = fresh.map((v, i) => v + add[i]);
     const cells = growCells(shape, g, MEND.REACH); let core = growCells(shape, g, -MEND.CORE); if (thing) thing.forEach((v, i) => { core[i] |= v; }); if (!core.includes(1)) core = shape;
     // 두 칸 덜 간다: 부드럽게 하는 한 칸과 점으로 늘리는 반 칸까지 REACH 안에 든다
-    const on = seam(core, growCells(shape, g, MEND.REACH - 2), colorDiff(base, fresh, add), g); for (let i = 0; i < n; i++) if (hold[i]) on[i] = 0;
+    const on = seam(core, growCells(shape, g, MEND.REACH - 2), colorDiff(base, lit), g); for (let i = 0; i < n; i++) if (hold[i]) on[i] = 0;
     const soft = soften(on, g); paste(pic, src, map, soft, cells, add, g);
-    for (let i = 0; i < n; i++) if (soft[i] && cells[i]) for (let c = 0; c < 3; c++) base[i * 3 + c] += (fresh[i * 3 + c] + add[c] - base[i * 3 + c]) * soft[i];   // 겹친 다음 표시는 이미 끼운 그림을 지금 그림으로 본다
+    for (let i = 0; i < n; i++) if (soft[i] && cells[i]) for (let c = 0; c < 3; c++) base[i * 3 + c] += (lit[i * 3 + c] - base[i * 3 + c]) * soft[i];   // 겹친 다음 표시는 이미 끼운 그림을 지금 그림으로 본다
     areas.push({ n: m.n, cells });
   });
   const open = new Uint8Array(n); for (const a of areas) a.cells.forEach((v, i) => { open[i] |= v; });

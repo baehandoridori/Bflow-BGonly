@@ -85,6 +85,14 @@ test('색이 옮겨 온 그림은 둘레의 색으로 맞춘다', () => {
   const f = flat(800, 450, [120, 130, 140]); assert.ok(maxDiff(mendPicture(f, brighter(f, 9), [pin(0.5, 0.5)]).pic, f) <= 1);
   assert.ok(maxDiff(mendPicture(CUR, brighter(CUR, 8), [loop(0.5, 0.5, 0.12)]).pic, CUR) <= 2);
 });
+test('벽은 밝아지고 바닥은 어두워져 와도 저마다 맞춘다 (하나로 어림하면 벽에 옅은 얼룩이 남는다)', () => {
+  const room = (wall: RGB, floor: RGB, over: Paint | null = null): BaePixels => { const p = flat(800, 450, wall); for (let y = 0; y < 450; y++) for (let x = 0; x < 800; x++) { const c = over?.((x + 0.5) / 800, (y + 0.5) / 450) ?? (y > 225 ? floor : null); if (c) p.data.set([...c, 255], (y * 800 + x) * 4); } return p; };
+  const cur = room([241, 238, 221], [209, 155, 89]), marks = [loop(0.5, 0.5, 0.12)];
+  assert.ok(maxDiff(mendPicture(cur, room([243, 241, 223], [207, 151, 88]), marks).pic, cur) <= 1);
+  // 둘레에 없는 색(새로 온 물건)은 둘레의 고른 값만큼만 옮긴다
+  const blue: RGB = [90, 160, 230], r = mendPicture(cur, room([243, 241, 223], [207, 151, 88], (u, v) => (Math.abs(u - 0.5) < 0.04 && Math.abs(v - 0.5) < 0.06 ? blue : null)), marks);
+  assert.ok(pixel(r.pic, 0.5, 0.5).every((v, i) => Math.abs(v - blue[i]) <= 2)); assert.ok(pixel(r.pic, 0.5, 0.36).every((v, i) => Math.abs(v - [241, 238, 221][i]) <= 1));
+});
 test('지킬 자리는 표시가 겹쳐도 그대로', () => {
   const keep = { ...pin(0.5, 0.5, 2), keep: true as const }, r = mendPicture(CUR, scene(800, 450, redBoxAt(0.5, 0.5, 0.3)), [loop(0.5, 0.5, 0.2, 1), keep]);
   const inside = markCells(keep, GRID); for (let y = 0; y < 450; y++) for (let x = 0; x < 800; x++) if (inside[cellOf(x, y, GRID, CUR)]) for (let c = 0, i = (y * 800 + x) * 4; c < 3; c++) if (r.pic.data[i + c] !== CUR.data[i + c]) assert.fail(`지킬 자리가 바뀜 ${x},${y}`);
