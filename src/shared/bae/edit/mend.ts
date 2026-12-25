@@ -31,16 +31,58 @@ function ringTint(shape: Uint8Array, skip: Uint8Array, base: Float32Array, fresh
   const [r, gg, b] = sum.map((v) => Math.min(12, Math.max(-12, v / n))); return [r, gg, b];
 }
 
-/** 번호만 찍은 자리: 거기 걸친 '달라진 덩어리'를 따라 넓힌다. 둘레까지 더해 그림의 12% 를 넘으면 번호에서 먼 쪽부터 뺀다. */
-function spread(shape: Uint8Array, d: Uint8Array, g: MendGrid): Uint8Array {
-  const got = shape.slice(); const line: number[] = []; for (let i = 0; i < got.length; i++) if (got[i] && d[i] > MEND.DIFF) line.push(i);
-  for (let k = 0; k < line.length; k++) around(line[k], g, (j) => { if (!got[j] && d[j] > MEND.DIFF) { got[j] = 1; line.push(j); } });
-  const share = (c: Uint8Array) => growCells(c, g, MEND.REACH).reduce((s, v) => s + v, 0) / c.length;
-  const whole = growCells(growCells(got, g, 3), g, -3);   // 덩어리 안의 작은 구멍은 메운다
-  if (share(whole) <= MEND.PIN_MAX) return whole;
-  const far = distTo(shape, g); const upTo = (r: number) => whole.map((v, i) => (v && far[i] <= r ? 1 : 0)); let lo = 0; let hi = 200;
-  for (let k = 0; k < 9; k++) { const mid = (lo + hi) / 2; if (share(upTo(mid)) <= MEND.PIN_MAX) lo = mid; else hi = mid; }
-  return upTo(lo);
+/** 다시 그리면 윤곽선 둘레는 조금씩 떨린다. 두 그림 모두 그 칸에서 색이 급히 바뀌면(윤곽선) 그만큼은 봐준다. 평평한 곳의 옅은 차이는 정말 달라진 것이다. */
+function lineShake(a: Float32Array, b: Float32Array, g: MendGrid): Float32Array {
+  const step = (p: Float32Array, i: number, j: number) => Math.max(Math.abs(p[i * 3] - p[j * 3]), Math.abs(p[i * 3 + 1] - p[j * 3 + 1]), Math.abs(p[i * 3 + 2] - p[j * 3 + 2]));
+  const out = new Float32Array(g.w * g.h);
+  for (let i = 0; i < out.length; i++) { let ea = 0; let eb = 0; around(i, g, (j) => { ea = Math.max(ea, step(a, i, j)); eb = Math.max(eb, step(b, i, j)); }); out[i] = Math.min(ea, eb) * 0.6; }
+  return out;
+}
+
+/** 칸마다: 2 뚜렷하게 달라짐 · 1 옅게 달라짐 · 0 그대로 */
+const changedKind = (d: Uint8Array, shake: Float32Array): Uint8Array => d.map((v, i) => (v > MEND.DIFF + shake[i] ? 2 : v > MEND.SOFT + shake[i] ? 1 : 0));
+
+/** 그림 전체의 색이 옮겨 온 만큼. 거의 그대로인 칸이 넷 가운데 하나라도 있으면 옮겨 온 것이 아니다 (넓은 벽 색을 바꿔 달라고 한 것과 헷갈리지 않게). */
+function allTint(skip: Uint8Array, base: Float32Array, fresh: Float32Array): MendTint {
+  const off: number[][] = [[], [], []]; let calm = 0;
+  for (let i = 0; i < skip.length; i++) if (!skip[i]) { let big = 0; for (let c = 0; c < 3; c++) { const v = base[i * 3 + c] - fresh[i * 3 + c]; off[c].push(v); big = Math.max(big, Math.abs(v)); } if (big <= 4) calm++; }
+  if (!off[0].length || calm >= off[0].length / 4) return [0, 0, 0];
+  const [r, g, b] = off.map((v) => Math.min(12, Math.max(-12, v.sort((x, y) => x - y)[v.length >> 1]))); return [r, g, b];
+}
+
+/**
+ * 씨앗 칸에서 '바뀐 물건'을 끝까지 따라간다. 달라지지 않은 칸은 GAP 칸까지 건너뛴다.
+ * 넓이로 자르지 않는다: 자르면 반만 초록색인 소파, 아래가 좁은 화분이 된다 (모델 시험 2026-12-25). 부탁하지 않은 곳은 거의 그대로 그려 오므로 끝까지 가도 새지 않는다.
+ * 다만 옅은 칸이 그림의 4분의 1을 넘으면 방 전체가 옅게 달라진 것이다: 뚜렷한 칸만 따라가고 그 둘레 FADE 칸까지.
+ */
+function follow(seeds: readonly number[], kind: Uint8Array, g: MendGrid): Uint8Array {
+  const flood = (least: number) => {
+    const on = kind.map((v) => (v >= least ? 1 : 0)); const near = growCells(on, g, MEND.GAP); const got = new Uint8Array(kind.length); const line = seeds.filter((i) => on[i]); for (const i of line) got[i] = 1;
+    for (let k = 0; k < line.length; k++) around(line[k], g, (j) => { if (!got[j] && near[j]) { got[j] = 1; line.push(j); } });
+    return got.map((v, i) => v & on[i]);
+  };
+  let got = flood(1); const pale = got.reduce((s, v, i) => s + (v && kind[i] === 1 ? 1 : 0), 0);
+  if (pale > kind.length / 4 && seeds.some((i) => kind[i] === 2)) { const near = growCells(flood(2), g, MEND.FADE); got = got.map((v, i) => v & near[i]); }
+  return growCells(growCells(got, g, 3), g, -3);   // 물건 안의 작은 구멍은 메운다
+}
+
+/** 물건을 옮겨 달라는 말. 옮겨 간 자리는 표시와 떨어져 있으므로 따로 데려와야 한다 (아니면 물건이 사라지기만 한다). */
+const MOVES = /옮|이동|보내|맞바|자리를? ?바|서로 ?바|쪽으로|위로|아래로|앞으로|뒤로|가운데로|구석으로|옆으로/;
+/** 표시마다 '바뀐 물건'의 칸. 달라진 것이 없으면 null (표시한 자리만 쓴다). */
+function changedThing(m: BaeEditMark, shape: Uint8Array, kind: Uint8Array, g: MendGrid): Uint8Array | null {
+  const all: number[] = []; const pale: number[] = []; let size = 0; for (let i = 0; i < kind.length; i++) { if (kind[i] === 2) all.push(i); if (shape[i]) { size++; if (kind[i] === 1) pale.push(i); } }
+  let seeds = all.filter((i) => shape[i]);
+  if (seeds.length < 6) {
+    if (pale.length > size * 0.3) seeds = pale;   // 벽 · 하늘처럼 넓은 곳의 색을 조금 바꿨다
+    else {   // 표시 둘레는 그대로이고 큰 물건의 가장자리만 바뀌었다: 가장 가까운 변화를 따라간다
+      const far = distTo(shape, g); const near = all.reduce((r, i) => Math.min(r, far[i]), Infinity); if (near > MEND.NEAR) return null;
+      seeds = all.filter((i) => far[i] <= near + 6);
+    }
+  }
+  const got = follow(seeds, kind, g); if (!MOVES.test(m.say)) return got;
+  const seen = got.slice();
+  for (const i of all) if (!seen[i]) { const other = follow([i], kind, g); const big = other.reduce((s, v) => s + v, 0) >= MEND.BIT; other.forEach((v, k) => { if (v) { seen[k] = 1; if (big) got[k] = 1; } }); }
+  return got;
 }
 function around(i: number, g: MendGrid, f: (j: number) => void) {
   const x = i % g.w; if (x) f(i - 1); if (x < g.w - 1) f(i + 1); if (i >= g.w) f(i - g.w); if (i < g.w * (g.h - 1)) f(i + g.w);
@@ -124,12 +166,13 @@ export function mendPicture(cur: BaePixels, next: BaePixels, marks: readonly Bae
   const src = next.w === cur.w && next.h === cur.h ? next : resize(next, cur.w, cur.h); const fit = findFit(cur, src, marks); const map = mapOf(fit, cur.w, cur.h);
   const base = cellColors(cur, g); const fresh = cellColors(src, g, map); const n = g.w * g.h;
   const hold = new Uint8Array(n); for (const m of marks) if (m.keep) markCells(m, g, MEND.KEEP).forEach((v, i) => { hold[i] |= v; });
-  const shapes = mine.map((m) => markCells(m, g));
+  const shapes = mine.map((m) => markCells(m, g)); const all = hold.slice(); for (const s of shapes) s.forEach((v, i) => { all[i] |= v; }); const tint = allTint(all, base, fresh);
   mine.forEach((m, at) => {
     const skip = hold.slice(); shapes.forEach((s, k) => { if (k !== at) growCells(s, g, 2).forEach((v, i) => { skip[i] |= v; }); });
-    let shape = shapes[at]; let add = ringTint(shape, skip, base, fresh, g);
-    if (m.kind === 'pin') { shape = spread(shape, colorDiff(base, fresh, add), g); add = ringTint(shape, skip, base, fresh, g); }
-    const cells = growCells(shape, g, MEND.REACH); let core = growCells(shape, g, -MEND.CORE); if (!core.includes(1)) core = shape;
+    const mark = shapes[at]; const thing = changedThing(m, mark, changedKind(colorDiff(base, fresh, tint), lineShake(base, fresh, g)), g);
+    // 번호는 가리키는 자리일 뿐이라 물건을 찾았으면 물건만, 동그라미는 그 안쪽도 함께
+    const shape = !thing ? mark : m.kind === 'pin' ? thing : mark.map((v, i) => v | thing[i]); const add = ringTint(shape, skip, base, fresh, g);
+    const cells = growCells(shape, g, MEND.REACH); let core = growCells(shape, g, -MEND.CORE); if (thing) thing.forEach((v, i) => { core[i] |= v; }); if (!core.includes(1)) core = shape;
     // 두 칸 덜 간다: 부드럽게 하는 한 칸과 점으로 늘리는 반 칸까지 REACH 안에 든다
     const on = seam(core, growCells(shape, g, MEND.REACH - 2), colorDiff(base, fresh, add), g); for (let i = 0; i < n; i++) if (hold[i]) on[i] = 0;
     const soft = soften(on, g); paste(pic, src, map, soft, cells, add, g);

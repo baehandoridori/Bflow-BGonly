@@ -4,8 +4,12 @@
  */
 import { BAE_MARK, type BaeEditMark } from './marks.ts';
 
-/** LONG 긴 변의 칸 · CORE 이 안쪽은 꼭 새 그림 · REACH 이 바깥은 꼭 지금 그림 · KEEP 지킬 자리의 여유 · DIFF 달라졌다고 볼 차이(0~255) · PIN_MAX 번호 하나가 넓어질 수 있는 몫 */
-export const MEND = { LONG: 400, CORE: 6, REACH: 14, KEEP: 3, DIFF: 24, PIN_MAX: 0.12 } as const;
+/**
+ * LONG 긴 변의 칸 · CORE 이 안쪽은 꼭 새 그림 · REACH 이 바깥은 꼭 지금 그림 · KEEP 지킬 자리의 여유
+ * DIFF 뚜렷하게 달라졌다고 볼 차이(0~255) · SOFT 옅게 달라졌다고 볼 차이 · GAP 건너뛸 칸 수 · FADE 방 전체가 옅게 달라져 왔을 때 물건 둘레로 볼 칸 수
+ * NEAR 표시 안이 그대로일 때 변화를 찾아볼 거리 · BIT 옮겨 간 물건으로 볼 가장 작은 칸 수
+ */
+export const MEND = { LONG: 400, CORE: 6, REACH: 14, KEEP: 3, DIFF: 24, SOFT: 9, FADE: 12, GAP: 2, NEAR: 100, BIT: 40 } as const;
 
 /** RGBA */
 export interface BaePixels { w: number; h: number; data: Uint8ClampedArray }

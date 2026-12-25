@@ -90,12 +90,39 @@ test('지킬 자리는 표시가 겹쳐도 그대로', () => {
   const inside = markCells(keep, GRID); for (let y = 0; y < 450; y++) for (let x = 0; x < 800; x++) if (inside[cellOf(x, y, GRID, CUR)]) for (let c = 0, i = (y * 800 + x) * 4; c < 3; c++) if (r.pic.data[i + c] !== CUR.data[i + c]) assert.fail(`지킬 자리가 바뀜 ${x},${y}`);
   assert.deepEqual(r.areas.map((a) => a.n), [1]); assert.ok(isRed(pixel(r.pic, 0.5, 0.38)));
 });
-test('번호보다 큰 물건은 끝까지, 다만 그림의 12% 까지', () => {
-  const box = mendPicture(CUR, scene(800, 450, redBoxAt(0.5, 0.5, 0.2)), [pin(0.5, 0.5)]), small = share(box.areas[0].cells); assert.ok(small >= 0.04 && small <= MEND.PIN_MAX, String(small));
-  for (const [u, v] of [[0.405, 0.41], [0.595, 0.59], [0.41, 0.59]]) assert.ok(isRed(pixel(box.pic, u, v)), `네모의 귀퉁이 ${u},${v}`);
-  assert.ok(share(mendPicture(CUR, brighter(CUR, 60), [pin(0.5, 0.5)]).areas[0].cells) <= 0.121);
-  // 동그라미는 넓히지 않는다: 그린 만큼이 말한 자리다
-  assert.ok(same(mendPicture(CUR, scene(800, 450, redBoxAt(0.5, 0.5, 0.5)), [loop(0.5, 0.5, 0.08)]).areas[0].cells, markCells(loop(0.5, 0.5, 0.08), GRID, MEND.REACH)));
+test('표시보다 큰 물건은 끝까지 따라간다 (반만 바뀐 소파가 되지 않게)', () => {
+  for (const mark of [pin(0.5, 0.5), loop(0.5, 0.5, 0.08)]) for (const side of [0.2, 0.6]) {
+    const r = mendPicture(CUR, scene(800, 450, redBoxAt(0.5, 0.5, side)), [mark]), e = side / 2 - 0.006;
+    for (const [u, v] of [[-e, -e], [e, e], [-e, e], [e, -e], [0, e]]) assert.ok(isRed(pixel(r.pic, 0.5 + u, 0.5 + v)), `${mark.kind} ${side} 네모의 ${u},${v}`);
+    assert.equal(touchedOutside(CUR, r), 0); assert.equal(r.areas[0].cells[cellOf(20, 20, GRID, CUR)], 0);
+  }
+});
+/** 네모 자리만 색을 더하거나(add) 칠한(c) 그림 */
+const over = (p: BaePixels, x0: number, y0: number, x1: number, y1: number, to: { c?: RGB; add?: number }): BaePixels => { const data = p.data.slice(); for (let y = Math.round(y0 * p.h); y < y1 * p.h; y++) for (let x = Math.round(x0 * p.w); x < x1 * p.w; x++) for (let c = 0, i = (y * p.w + x) * 4; c < 3; c++) data[i + c] = to.c ? to.c[c] : data[i + c] + to.add!; return { ...p, data }; };
+test('흰 벽 앞의 흰 화분처럼 옅게만 달라 보이는 곳도 물건의 끝까지 따라간다', () => {
+  const wall = flat(800, 450, [240, 242, 234]), leaf: RGB = [70, 140, 60], pot: RGB = [228, 224, 218];
+  const cur = over(over(wall, 0.45, 0.3, 0.52, 0.45, { c: leaf }), 0.46, 0.45, 0.51, 0.62, { c: pot }), next = over(over(wall, 0.4, 0.15, 0.57, 0.45, { c: leaf }), 0.42, 0.45, 0.55, 0.8, { c: pot });
+  const r = mendPicture(cur, next, [{ ...pin(0.48, 0.38), say: '더 크게' }]); for (const [u, v] of [[0.425, 0.79], [0.545, 0.79], [0.48, 0.79], [0.41, 0.16]]) assert.deepEqual(pixel(r.pic, u, v), pixel(next, u, v), `화분의 ${u},${v}`);
+  assert.equal(touchedOutside(cur, r), 0); assert.deepEqual(pixel(r.pic, 0.2, 0.5), [240, 242, 234]);
+});
+test('벽 색을 조금만 바꿔 달라고 하면 벽의 끝까지 바뀌고, 벽이 아닌 곳은 그대로', () => {
+  const room = over(CUR, 0.1, 0.1, 0.7, 0.7, { c: [200, 190, 170] }), next = over(room, 0.1, 0.1, 0.7, 0.7, { add: 14 }), r = mendPicture(room, next, [{ ...pin(0.4, 0.4), say: '벽을 조금 밝게' }]);
+  for (const [u, v] of [[0.4, 0.4], [0.12, 0.13], [0.68, 0.68], [0.12, 0.68]]) assert.ok(Math.abs(pixel(r.pic, u, v)[0] - 214) <= 1, `벽의 ${u},${v}: ${pixel(r.pic, u, v)}`);
+  assert.deepEqual(pixel(r.pic, 0.85, 0.85), pixel(room, 0.85, 0.85)); assert.equal(touchedOutside(room, r), 0);
+});
+test('방 전체가 옅게 달라져 왔어도 물건 하나를 고치면 그 물건 둘레까지만', () => {
+  const next = over(NEXT_RED, 0, 0, 0.7, 1, { add: -13 }), r = mendPicture(CUR, next, [pin(0.5, 0.5)]);
+  assert.ok(pixel(r.pic, 0.5, 0.5)[0] > 200); for (const [u, v] of [[0.1, 0.5], [0.3, 0.2], [0.35, 0.9]]) assert.deepEqual(pixel(r.pic, u, v), pixel(CUR, u, v), `${u},${v}`); assert.equal(touchedOutside(CUR, r), 0);
+});
+test('번호 둘레는 그대로이고 물건의 가장자리만 바뀌었으면 가장 가까운 것을 따라간다', () => {
+  const big: Paint = redBoxAt(0.5, 0.5, 0.44), less: Paint = redBoxAt(0.5, 0.5, 0.36), cur = scene(800, 450, big), next = scene(800, 450, less), r = mendPicture(cur, next, [{ ...pin(0.5, 0.5), say: '조금 작게' }]);
+  for (const [u, v] of [[0.3, 0.5], [0.7, 0.5], [0.5, 0.3], [0.5, 0.7]]) assert.deepEqual(pixel(r.pic, u, v), pixel(next, u, v), `가장자리 ${u},${v}`);
+  assert.ok(isRed(pixel(r.pic, 0.5, 0.5)));
+});
+test('옮겨 달라고 했으면 옮겨 간 자리도 함께, 아니면 표시와 떨어진 변화는 넣지 않는다', () => {
+  const cur = scene(800, 450, redBoxAt(0.75, 0.5, 0.1)), next = scene(800, 450, redBoxAt(0.25, 0.5, 0.1));
+  const move = mendPicture(cur, next, [{ ...pin(0.75, 0.5), say: '왼쪽으로 옮겨 줘' }]); assert.ok(isRed(pixel(move.pic, 0.25, 0.5))); assert.ok(!isRed(pixel(move.pic, 0.75, 0.5))); assert.equal(touchedOutside(cur, move), 0);
+  const gone = mendPicture(cur, next, [{ ...pin(0.75, 0.5), say: '지워 줘' }]); assert.deepEqual(pixel(gone.pic, 0.25, 0.5), pixel(cur, 0.25, 0.5)); assert.ok(!isRed(pixel(gone.pic, 0.75, 0.5)));
 });
 test('표시를 칸으로: 넓히고 좁히기, 스스로 겹친 동그라미의 안쪽도 안이다', () => {
   const p = pin(0.5, 0.5), n = (grow?: number) => markCells(p, GRID, grow).reduce((s, v) => s + v, 0), r = 0.055 * 400; assert.ok(Math.abs(n() - Math.PI * r * r) < 30); assert.ok(n(6) > n() && n() > n(-6)); assert.equal(n(-40), 0);
