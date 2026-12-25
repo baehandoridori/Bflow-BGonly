@@ -38,6 +38,10 @@ export async function pickSame(onOpen: () => void, seen?: string | null): Promis
 }
 /** 불러온 그림 손보기: 내 그림이든 파일이든 한 장. 그만두면 null */
 export const pickImport = (): Promise<PickedPicture | null> => openPick({ title: '어느 그림을 손볼까요', go: '이 그림 고르기', max: 1, own: true }).then(([p]) => p ?? null);
+/** 다른 각도 창의 기준. 만든 그림이 그 그림에서 이어진 것으로 남으므로 내 그림이나 파일만. now = 지금 기준의 기록 번호 */
+export const pickAngleBase = (now: string | null): Promise<PickedPicture | null> => openPick({ title: '어느 그림의 각도를 바꿀까요', go: '이 그림으로 하기', max: 1, own: true, here: placeOf(now), exclude: now ? [now] : [] }).then(([p]) => p ?? null);
+/** 다른 각도 창의 같은 방 그림: 남은 자리만큼. have = 이미 넣은 기록들 */
+export const pickAngleRoom = (base: string | null, have: string[], left: number): Promise<PickedPicture[]> => openPick({ title: '같은 방의 어느 그림을 더할까요', go: '같은 방으로 넣기', max: left, here: placeOf(base), exclude: base ? [base, ...have] : have });
 /** 고른 그림을 파일로 (파일에서 골랐으면 그 파일 그대로) */
 export const fileOfPick = (p: PickedPicture): File => (p.blob instanceof File ? p.blob : new File([p.blob], `${p.name || '그림'}.png`, { type: p.blob.type || 'image/png' }));
 

@@ -1,24 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import zlib from 'node:zlib';
-import { pathToFileURL } from 'node:url';
-import { build } from 'esbuild';
+import { M, openAngle as open, setOf, tick } from './helpers/baeAngleRig.ts';
 
 // BAE경 '다른 각도로': 그림을 잡고 끄는 손 → 카메라 (설계 5.6, src/features/bae-gyeong/angle/drag.ts · controller.ts).
 // 입체 판은 엔진 시험과 같은 진짜 깊이 값으로 짓는다 (거실 · 교실 · 실외 주차장).
-const FIX = 'tests/fixtures/bae/angle', A = './src/features/bae-gyeong/angle';
-const probe = await import(pathToFileURL(`${FIX}/engineProbe.mjs`).href) as any;
-const meta = JSON.parse(fs.readFileSync(`${FIX}/disp/disp.json`, 'utf8'));
-const out = await build({
-  stdin: { contents: `export * from '${A}/drag'; export { ANG } from '${A}/engine'; export { AngleController, angleMemory } from '${A}/controller';`, resolveDir: process.cwd(), loader: 'ts' },
-  bundle: true, format: 'esm', platform: 'node', write: false, alias: { '@': './src' }, logLevel: 'silent',
-});
-const M = await import(`data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString('base64')}`) as any;
 const { ANG, turnCam, dragCam, wheelCam, keyCam, pinchCam, pickCam, flyAt, wallPose, wallOfYaw } = M;
 
-const disp = (id: string) => probe.decodeDisp(fs.readFileSync(`${FIX}/disp/${id}.u16.br`), meta[id], zlib);
-const setOf = (id: string) => { const D = disp(id), p = probe.PLACES[id]; return ANG.build(D.disp, D.dw, D.dh, 2048, 1152, { kind: p.kind, hfov: p.hfov, h: p.h }); };
 const scenes = [['거실', setOf('living')], ['교실', setOf('classroom')], ['주차장', setOf('parking')]] as const;
 const six = (c: any) => [c.pos, c.target].flat().map((v: number) => Math.round(v * 1e6) / 1e6 + 0);
 
@@ -72,4 +59,51 @@ test('두 번 누른 물건을 본다: 서 있는 자리는 그대로, 그 물�
   assert.deepEqual(c.pos, cam.pos); const q = ANG.camView(S, c, view.w, view.h).project(p); assert.ok(Math.hypot(q[0] - 640, q[1] - 360) < 14, JSON.stringify(q));
   assert.equal(pickCam(S, cam, [-500, -500], view), null, '아무것도 없는 곳');
   const far = { S, pose: { pos: [0, 0, 0], yaw: 0, s: 1 } }; assert.deepEqual(pickCam(S, cam, [at[0], at[1]], view, [far]).target, c.target, '더한 그림의 물건도 본다');
+});
+/* ── 창의 엔진 (controller.ts): 모든 길이 같은 카메라를 움직인다 ── */
+test('누르기 전의 휠은 카메라를 움직이지 않는다', () => {
+  const c = open(), before = c.cam; assert.equal(c.wheel(100), false); assert.equal(c.cam, before); assert.equal(c.getUi().armed, false);
+  c.grab(1, 0.5, 0.5, {}); assert.equal(c.letGo(1), true, '끌지 않고 뗐다'); assert.equal(c.cam, before, '누르기만 해서는 움직이지 않는다'); assert.equal(c.getUi().armed, true);
+  assert.equal(c.wheel(100), true); assert.notEqual(c.cam, before); c.close();
+});
+test('손잡이 · 끌기 · 키가 같은 숫자를 본다', () => {
+  const c = open(); c.orbit(20); c.grab(1, 0.5, 0.5, {}); c.pull(1, 0.5 - 10 / 120, 0.5); assert.equal(c.letGo(1), false);
+  assert.equal(c.getUi().orbit, 30); assert.equal(c.press({ key: 'ArrowRight', shiftKey: false }), true); assert.equal(c.getUi().orbit, 32); assert.equal(c.press({ key: 'Tab', shiftKey: false }), false); c.close();
+});
+test('돌았다 돌아와도 정한 거리로 돌아온다', () => {
+  const c = open(); c.orbit(60); assert.ok(c.getUi().dist < 80, '벽에 막혀 가까워졌다'); c.orbit(0); assert.equal(c.getUi().dist, 100);
+  c.dist(70); c.orbit(60); c.height(1.6); c.orbit(0); assert.equal(c.getUi().dist, 70); c.close();
+});
+test('날아가는 중에 잡으면 거기서 멈춘다', () => {
+  const c = open(); c.fly('left20'); assert.equal(c.getUi().preset, 'left20', '어디로 가는지 바로 보인다'); tick(200); const mid = c.cam; assert.notDeepEqual(mid.pos, c.P.orig.pos);
+  c.grab(1, 0.5, 0.5, {}); tick(700); assert.deepEqual(c.cam, mid); c.close();
+});
+test('날아가기가 끝나면 앞 버전의 빠른 각도와 같은 카메라다 (주문서의 문장이 그대로)', () => { const c = open(); c.fly('right45'); tick(900); assert.equal(c.cam, c.P.right45); assert.equal(c.getUi().preset, 'right45'); c.close(); });
+test('날아가는 중에 창을 닫으면 멈추고, 다시 열면 가려던 자리다', () => {
+  const c = open(); c.fly('left20'); tick(200); const mid = c.cam; c.close(); tick(700); assert.deepEqual(c.cam, mid); assert.equal(M.angleMemory.keep.get('base').cam.preset, 'left20');
+});
+test('움직임 최소면 날아가지 않고 바로 간다', () => { const c = open({ still: () => true }); c.fly('left20'); assert.equal(c.cam, c.P.left20); c.close(); });
+test('그리는 동안에는 아무것도 카메라를 움직이지 않는다', () => {
+  const c = open(); c.grab(1, 0.5, 0.5); c.letGo(1); c.drawing = true; const at = c.cam; c.grab(2, 0.5, 0.5); c.pull(2, 0.2, 0.2);
+  assert.equal(c.wheel(100), false); assert.equal(c.press({ key: 'ArrowRight', shiftKey: false }), false); c.fly('left20'); c.setDragMode('vp'); c.look(0.5, 0.5); tick(700); assert.equal(c.cam, at); c.drawing = false; c.close();
+});
+test('Shift 로 끌면 고개, 두 손가락은 다가가기, 한 손가락을 떼면 거기서 이어 끈다', () => {
+  const c = open(); c.grab(1, 0.5, 0.5, { shift: true }); c.pull(1, 0.4, 0.5); c.letGo(1); assert.deepEqual(c.cam.pos, [0, 0, 0]); assert.ok(ANG.info(c.S, c.cam).yaw > 1);
+  const d = open(); d.grab(1, 0.4, 0.5); d.grab(2, 0.6, 0.5); d.pull(2, 0.8, 0.5); assert.equal(d.getUi().dist, 50); d.letGo(1); const at = d.cam; d.pull(2, 0.8, 0.5); assert.deepEqual(d.cam.pos.map((v: number) => +v.toFixed(6)), at.pos.map((v: number) => +v.toFixed(6))); d.letGo(2); c.close(); d.close();
+});
+test('투시만: 켜면 원래 자리의 소실점, 손잡이를 쓰거나 다른 방식을 고르면 풀린다', () => {
+  const c = open({ still: () => true }); c.orbit(20); c.setDragMode('vp'); assert.deepEqual([c.cam.preset, c.cam.shift, c.getUi().mode], ['vp', [0, 0], 'vp']);
+  c.grab(1, 0.5, 0.5); c.pull(1, 0.6, 0.5); c.letGo(1); assert.ok(Math.abs(c.cam.shift[0] - 0.2) < 1e-9); assert.equal(c.wheel(100), false, '투시만에는 거리가 없다');
+  c.setDragMode('look'); assert.deepEqual([c.cam, c.getUi().mode], [c.P.orig, 'look']); c.setDragMode('vp'); c.orbit(10); assert.equal(c.getUi().mode, 'look', '손잡이를 쓰면 앞의 방식으로'); c.close();
+});
+test('끈 그림은 새로 그릴 곳과 보내는 그림에서 빠진다', () => {
+  const c = open(), sent = () => c.exReady().map((e: any) => e.key); c.exToggle(0); assert.equal(c.getUi().chips[0].off, true); assert.deepEqual(sent(), ['b']);
+  c.close(); assert.deepEqual(M.angleMemory.keep.get('base').ex.map((e: any) => e.off), [true, false], '닫았다 열어도 꺼져 있다');
+  const d = open(); d.exToggle(0); d.exToggle(0); assert.deepEqual(d.exReady().map((e: any) => e.key), ['a', 'b']); d.close();
+});
+test('벽을 누르면 그 벽을 보고, 껐다 켜도 새 카메라는 밀리지 않는다', () => {
+  const c = open(); c.exWall(1, 'left'); assert.equal(c.ex[1].pose.yaw, -90); c.exWall(0, 'back');
+  assert.deepEqual(c.getUi().chips.map((x: any) => [x.n, x.wall, x.sub.split(' ')[0]]), [[1, 'back', '뒤쪽'], [2, 'left', '왼쪽']]);
+  c.ex[1].pose.pos = [c.S.xmax + 0.9, 0, -2]; c.ex[1].pose.yaw = -90; c.exToggle(0); c.exToggle(0); c.set(ANG.fixCam(c.S, { pos: [99, 0, -2], target: [0, 0, -4] })); const at = c.cam; assert.ok(at.pos[0] > c.S.xmax - 0.5 + 1e-6, '더한 그림의 카메라 자리까지 간다');
+  c.exToggle(1); assert.deepEqual(c.cam.pos, at.pos); c.close();
 });
