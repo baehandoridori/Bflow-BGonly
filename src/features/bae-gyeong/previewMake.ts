@@ -18,7 +18,7 @@ import type {
   BaeDrawCall, BaeDrawOutcome, BaeFailure, BaeOrderCall, BaeOrderOutcome, BaeProgress,
   BaeDrawFinishCall, BaeDrawFinishOutcome, BaeResultSetCall, BaeResultSetOutcome, BaeToolJobCall, BaeToolJobOutcome,
 } from '@/shared/bae/makeCalls';
-import { baeVariantFile, BAE_BASE_VARIANT_FILES, type BaeJobFinish, type BaeJobImages, type BaeJobResult, type BaeJobWrite } from '@/shared/bae/jobs';
+import { baeInsetOf, baeSummaryProblem, baeVariantFile, BAE_BASE_VARIANT_FILES, type BaeJobFinish, type BaeJobImages, type BaeJobResult, type BaeJobWrite } from '@/shared/bae/jobs';
 import { BAE_UPSCALE_MAX_PIXELS, BAE_UPSCALE_MODES, BAE_UPSCALE_PREVIEW_NOTE as UPSCALE_PREVIEW_NOTE } from '@/shared/bae/upscaleView';
 import { baeAngleCallProblem, type BaeAngleDrawCall, type BaeAngleDrawOutcome, type BaeAngleSummary } from '@/shared/bae/angle/calls';
 import { PREVIEW_DEFAULT_TEXTS, type PreviewMakeContext, type PreviewMakeMethods } from './previewGateway';
@@ -190,7 +190,8 @@ export function createPreviewMake(ctx: PreviewMakeContext): PreviewMakeMethods {
       const v = { alt: c.variant.alt === true, noise: c.variant.noise === true };
       const prev: BaeJobFinish = meta.result.finish ?? {};
       const lockPrev = prev.lock && prev.lock.moved > 0 ? prev.lock : null;
-      if (v.alt && !lockPrev) throw new Error('색 맞춤을 한 그림이 아니에요.');
+      const inset = c.inset !== undefined ? baeInsetOf(c.inset) : prev.inset ?? null; if (c.inset !== undefined && !inset) throw new Error('끼운 그림의 값이 올바르지 않아요.');
+      if (v.alt && !lockPrev && !inset) throw new Error('색 맞춤을 한 그림이 아니에요.');
       const named = baeVariantFile(v); let bytes: Uint8Array | null = null;
       if (named) { if (c.png) { f[named] = c.png; bytes = c.png; } else bytes = f[named] ?? null; }
       else { if (c.png) throw new Error('처음 그림은 바꿀 수 없어요.'); for (const n of BAE_BASE_VARIANT_FILES) if (f[n]) { bytes = f[n]; break; } }
@@ -199,7 +200,7 @@ export function createPreviewMake(ctx: PreviewMakeContext): PreviewMakeMethods {
       const { w, h } = pngSize(bytes); const thumb = await shrinkJpeg(bytes, 320);
       const sec = typeof c.sec === 'number' ? Math.round(c.sec) : prev.noise?.sec;
       const finish: BaeJobFinish = { ...prev, lock: lockPrev ? { moved: lockPrev.moved, on: !v.alt } : (prev.lock ?? null),
-        noise: v.noise ? { on: true, ...(sec != null ? { sec } : {}) } : prev.noise ? { ...prev.noise, on: false } : null };
+        noise: v.noise ? { on: true, ...(sec != null ? { sec } : {}) } : prev.noise ? { ...prev.noise, on: false } : null, ...(inset ? { inset: { ...inset, on: v.alt } } : {}) };
       const result: BaeJobResult = { ...meta.result, w, h, finish };
       const images: BaeJobImages = { ...meta.images, result: thumb, thumb };
       metas.set(c.jobId, { result, images });
@@ -282,6 +283,7 @@ export function createPreviewMake(ctx: PreviewMakeContext): PreviewMakeMethods {
       const w: BaeJobWrite = { id: jobId, status };
       if ('name' in p) { const n = (p.name ?? '').trim(); if (n.length > 80) throw new Error('그림 이름은 80자까지 쓸 수 있어요.'); w.name = n || null; }
       if ('selfReview' in p) w.selfReview = p.selfReview ?? null;
+      if ('summary' in p) { const why = baeSummaryProblem(p.summary); if (why) throw new Error(why); w.summary = p.summary; }
       ctx.writeJob(w); return true;
     },
     active: async () => [...[...running.entries()].map(([jobId, e]) => ({ jobId, phase: e.phase, startedAt: e.startedAt })), ...edit.active()],

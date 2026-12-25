@@ -3,6 +3,7 @@
  * 그림을 조각으로 나눠 조각마다 옮겨 간 자리를 찾고, 그 자리들에 가장 잘 맞는 이동과 크기 하나를 고른다. 표시한 곳은 보지 않는다.
  */
 import type { BaeEditMark } from './marks.ts';
+// @ts-ignore TS5097 — node --test 가 이 파일을 그대로 읽으므로 .ts 확장자가 있어야 한다(officeLive.ts 와 같다).
 import { MEND, cellColors, markCells, mendGrid, type BaePixels, type MendMap } from './mendGrid.ts';
 
 /** 새 그림을 가운데를 중심으로 scale 배 하고 (dx, dy) 점 옮기면 지금 그림과 겹친다. */

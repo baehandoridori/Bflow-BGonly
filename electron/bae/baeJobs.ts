@@ -16,8 +16,8 @@ import type {
   BaeDrawFinishCall, BaeDrawFinishOutcome, BaeResultSetCall, BaeResultSetOutcome, BaeToolJobCall, BaeToolJobOutcome,
 } from '../../src/shared/bae/makeCalls';
 import {
-  isBaeJobId, baePreviewPath, baeVariantFile, baeVariantPreviews, BAE_BASE_VARIANT_FILES,
-  type BaeJobWrite, type BaeUsageLine, type BaePreviewName, type BaeJobImages, type BaeJobFinish, type BaeJobResult,
+  isBaeJobId, baeInsetOf, baePreviewPath, baeSummaryProblem, baeVariantFile, baeVariantPreviews, BAE_BASE_VARIANT_FILES,
+  type BaeJobWrite, type BaeUsageLine, type BaePreviewName, type BaeJobImages, type BaeJobFinish, type BaeJobResult, type BaeJobSummary,
 } from '../../src/shared/bae/jobs';
 import { maskSecrets } from '../../src/shared/bae/secrets';
 import { baePickModel, baePickQuality } from '../../src/shared/bae/imageChoice';
@@ -275,7 +275,10 @@ export function createBaeJobs(deps: BaeJobsDeps) {
         if (meta.ownerId && meta.ownerId !== owner) throw new Error('내가 만든 그림만 바꿀 수 있어요.');
         const prev: BaeJobFinish = meta.result?.finish ?? {};
         const lockPrev = prev.lock && prev.lock.moved > 0 ? prev.lock : null;
-        if (v.alt && !lockPrev) throw new Error('색 맞춤을 한 그림이 아니에요.');
+        const insetNew = v.alt && c.inset !== undefined ? baeInsetOf(c.inset) : null;
+        if (c.inset !== undefined && !insetNew) throw new Error('끼운 그림의 값이 올바르지 않아요.');
+        const inset = insetNew ?? prev.inset ?? null;
+        if (v.alt && !lockPrev && !inset) throw new Error('색 맞춤을 한 그림이 아니에요.');
         const named = baeVariantFile(v);
         let file: string | null = null; let bytes: Uint8Array | null = null;
         if (named) {
@@ -296,7 +299,8 @@ export function createBaeJobs(deps: BaeJobsDeps) {
         await preview(owner, c.jobId, pv.small, file, 320);
         const sec = typeof c.sec === 'number' && Number.isFinite(c.sec) && c.sec >= 0 ? Math.round(c.sec) : prev.noise?.sec;
         const finish: BaeJobFinish = { ...prev, lock: lockPrev ? { moved: lockPrev.moved, on: !v.alt } : (prev.lock ?? null),
-          noise: v.noise ? { on: true, ...(sec != null ? { sec } : {}) } : prev.noise ? { ...prev.noise, on: false } : null };
+          noise: v.noise ? { on: true, ...(sec != null ? { sec } : {}) } : prev.noise ? { ...prev.noise, on: false } : null,
+          ...(inset ? { inset: { ...inset, on: v.alt } } : {}) };
         const result: BaeJobResult = { ...(meta.result ?? {}), w: w || meta.result?.w, h: h || meta.result?.h, finish };
         const images: BaeJobImages = { ...(meta.images ?? {}), result: urlOf(c.jobId, pv.big), thumb: urlOf(c.jobId, pv.small) };
         await deps.local.writeJobMeta(c.jobId, meta.createdAt, { ...meta, result, images });
@@ -365,12 +369,13 @@ export function createBaeJobs(deps: BaeJobsDeps) {
     return { ok: true, jobId: c.jobId, w, h };
   }
 
-  /** 만든 사람이 붙이는 것: 그림 이름 · 검수 (줄을 거쳐 서버로). 상태는 지금 상태를 그대로 보낸다 (서버가 되돌리지 않는다). */
-  async function patch(owner: string, jobId: string, status: BaeJobWrite['status'], p: { name?: string | null; selfReview?: Record<string, unknown> | null }) {
+  /** 만든 사람이 붙이는 것: 그림 이름 · 검수 · 요약(장소 이름 · 기준, 가진 것 전체에 얹어). 줄을 거쳐 서버로. 상태는 지금 상태를 그대로 보낸다 (서버가 되돌리지 않는다). */
+  async function patch(owner: string, jobId: string, status: BaeJobWrite['status'], p: { name?: string | null; selfReview?: Record<string, unknown> | null; summary?: BaeJobSummary }) {
     if (!isBaeJobId(jobId)) throw new Error('BAE경 작업 번호가 올바르지 않아요.');
     const w: BaeJobWrite = { id: jobId, status };
     if ('name' in p) { const n = typeof p.name === 'string' ? p.name.trim() : ''; if (n.length > 80) throw new Error('그림 이름은 80자까지 쓸 수 있어요.'); w.name = n || null; }
     if ('selfReview' in p) w.selfReview = p.selfReview && typeof p.selfReview === 'object' ? p.selfReview : null;
+    if ('summary' in p) { const why = baeSummaryProblem(p.summary); if (why) throw new Error(why); w.summary = p.summary; }
     await jobWrite(owner, w);
     return true;
   }

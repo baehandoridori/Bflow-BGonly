@@ -2,7 +2,7 @@
  * BAE경 만들기 통로 (화면 → 메인). 응답은 요청 때의 로그인 세션(epoch)과 같을 때만 돌려준다.
  * 주문서 · 그림은 오류를 던지지 않고 { ok:false, aborted, message } 로 돌려준다 (ipcMain 오류는 화면에 글만 가서 '그만둠'을 구분할 수 없다).
  */
-import { isBaeJobId } from '../../src/shared/bae/jobs';
+import { isBaeJobId, type BaeJobSummary } from '../../src/shared/bae/jobs';
 import { maskSecrets } from '../../src/shared/bae/secrets';
 import type { BaeDrawCall, BaeDrawFinishCall, BaeJobs, BaeOrderCall, BaeResultSetCall, BaeToolJobCall } from './baeJobs';
 import type { BaeLocalStore } from './localStore';
@@ -122,9 +122,10 @@ export function registerBaeJobsIpc(deps: BaeJobsIpcDeps): void {
   deps.ipc.handle('bae:job-patch', async (_e, jobId, status, patch, epoch) => {
     const origin = originFor(epoch);
     if (!isBaeJobId(jobId) || typeof status !== 'string' || !['ordering', 'ordered', 'drawing', 'done', 'failed', 'stopped'].includes(status)) throw new Error('BAE경 작업 번호가 올바르지 않아요.');
-    const p = (patch && typeof patch === 'object' ? patch : {}) as { name?: string | null; selfReview?: Record<string, unknown> | null };
-    if (JSON.stringify(p).length > 8000) throw new Error('검수 글이 너무 길어요.');
-    return deps.jobs.patch(origin.userId, jobId, status as 'done', p);
+    // 요약은 기록 하나치를 통째로 보내므로 따로 센다 (6만 자까지, patch 가 본다)
+    const { summary, ...rest } = (patch && typeof patch === 'object' ? patch : {}) as { name?: string | null; selfReview?: Record<string, unknown> | null; summary?: BaeJobSummary };
+    if (JSON.stringify(rest).length > 8000) throw new Error('검수 글이 너무 길어요.');
+    return deps.jobs.patch(origin.userId, jobId, status as 'done', summary === undefined ? rest : { ...rest, summary });
   });
   deps.ipc.handle('bae:active', async (_e, epoch) => deps.jobs.active(originFor(epoch).userId));
   /** 이 PC 의 원본 (결과 · 재료 미리보기). 없으면 null — 다른 PC 에서 만든 것은 서버 미리보기를 쓴다. */

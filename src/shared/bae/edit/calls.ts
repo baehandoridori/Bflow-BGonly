@@ -3,6 +3,7 @@
  * 화면은 지금 그림과 표시한 그림을 만들고, 메인은 PD 에게 말을 옮기게 한 뒤 새 그림을 받는다. 표시한 곳만 끼우는 것은 화면 쪽 일꾼이 한다.
  */
 import type { BaeJobSummary } from '../jobs';
+// @ts-ignore TS5097 — node --test 가 이 파일을 그대로 읽으므로 .ts 확장자가 있어야 한다(officeLive.ts 와 같다).
 import { BAE_MARK, type BaeEditRecord } from './marks.ts';
 import type { BaeEditNote } from './order.ts';
 

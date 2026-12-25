@@ -4,10 +4,14 @@
  * 표시에서 REACH 칸 바깥은 지금 그림의 바이트를 그대로 둔다. 계산만 하므로 일꾼(engines/mendWorker.ts)과 시험이 그대로 부른다.
  */
 import type { BaeEditMark } from './marks.ts';
+// @ts-ignore TS5097 — node --test 가 이 파일을 그대로 읽으므로 .ts 확장자가 있어야 한다(officeLive.ts 와 같다).
 import { findFit, mapOf, type MendFit } from './mendFit.ts';
+// @ts-ignore TS5097
 import { MEND, cellColors, cellIndex, changedShare, colorDiff, distTo, growCells, markCells, mendGrid, type BaePixels, type MendGrid, type MendMap, type MendTint } from './mendGrid.ts';
 
+// @ts-ignore TS5097
 export { MEND, changedShare, diffCells, markCells, mendGrid, type BaePixels, type MendGrid } from './mendGrid.ts';
+// @ts-ignore TS5097
 export { findFit, type MendFit } from './mendFit.ts';
 
 export interface BaeMended {

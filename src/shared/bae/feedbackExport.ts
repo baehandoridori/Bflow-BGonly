@@ -2,7 +2,8 @@
 // 여기는 순수 계산만 — 어떤 기록을 넣을지, 기록마다 어떤 그림을 찾을지, feedback.json · feedback.md 글.
 // 그림을 읽고 zip 을 쓰는 것은 메인(electron/bae/baeFeedbackExport.ts)과 테스트 모드(previewGateway)가 한다.
 // 화면 · 메인 · node 시험이 그대로 읽게 값 import 가 없다 (jobs.ts 의 판 규칙 몇 줄을 아래에 같은 뜻으로 둔다).
-import type { BaeJob, BaeJobKind, BaeJobSummary } from './jobs';
+// @ts-ignore TS5097 — node --test 가 이 파일을 그대로 읽으므로 .ts 확장자가 있어야 한다(officeLive.ts 와 같다).
+import { baeJobVariant, baeVariantFile, BAE_BASE_VARIANT_FILES, type BaeJob, type BaeJobKind, type BaeJobSummary, type BaeVariant } from './jobs.ts';
 
 export const BAE_FEEDBACK_MODES = ['reviewed', 'fresh', 'all'] as const;
 /** reviewed = 검수한 그림만 · fresh = 검수한 그림 + 검수 안 한 최근 그림 · all = 검수한 그림이 없어서 전부 */
@@ -125,19 +126,12 @@ export interface BaeFeedbackWant { slot: BaeFeedbackSlot; n?: number; label: str
 export interface BaeFeedbackGot { slot: BaeFeedbackSlot; n?: number; path: string; preview: boolean }
 export interface BaeFeedbackMiss { slot: BaeFeedbackSlot; n?: number; label: string }
 
-/** jobs.ts baeJobVariant · baeVariantFile · BAE_BASE_VARIANT_FILES 와 같은 규칙 (값 import 를 하지 않으려고 여기 둔다). */
-const BASE_FILES = ['final.png', 'gpt.png', 'source.png'];
-function variantOf(j: Pick<BaeJob, 'result'>): { alt: boolean; noise: boolean } {
-  const f = j.result?.finish;
-  return { alt: !!f?.lock && f.lock.on === false, noise: !!f?.noise?.on };
-}
-const variantFile = (v: { alt: boolean; noise: boolean }) => (v.alt ? (v.noise ? 'alt_noise.png' : 'alt.png') : v.noise ? 'final_noise.png' : null);
-const variantLocal = (v: { alt: boolean; noise: boolean }) => { const f = variantFile(v); return f ? [f] : [...BASE_FILES]; };
+const variantLocal = (v: BaeVariant) => { const f = baeVariantFile(v); return f ? [f] : [...BAE_BASE_VARIANT_FILES]; };
 const both = (stem: string) => [`${stem}.jpg`, `${stem}.png`];
 const urlOr = (v: unknown) => (typeof v === 'string' && v ? v : null);
 
 export function baeFeedbackWants(j: BaeJob, key: string): BaeFeedbackWant[] {
-  const im = j.images ?? {}; const v = variantOf(j); const lock = j.result?.finish?.lock;
+  const im = j.images ?? {}; const v = baeJobVariant(j); const lock = j.result?.finish?.lock;
   const s = (x: string) => `images/${key}_${x}`;
   const out: BaeFeedbackWant[] = [
     { slot: 'result', label: '결과', local: ['result.png', ...variantLocal(v)], url: urlOr(im.result), stem: s('result'), required: true },

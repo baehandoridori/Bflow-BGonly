@@ -2,6 +2,7 @@
  * 끼우기의 칸 (설계 7.2): 그림을 긴 변 400칸으로 보고, 표시를 칸으로 바꾸고, 칸마다의 색과 차이를 잰다.
  * 화면도 캔버스도 쓰지 않는 계산이라 일꾼과 시험이 그대로 부른다.
  */
+// @ts-ignore TS5097 — node --test 가 이 파일을 그대로 읽으므로 .ts 확장자가 있어야 한다(officeLive.ts 와 같다).
 import { BAE_MARK, type BaeEditMark } from './marks.ts';
 
 /**

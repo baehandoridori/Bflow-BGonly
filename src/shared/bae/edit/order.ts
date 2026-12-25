@@ -3,6 +3,7 @@
  * PD 는 표시한 그림과 번호마다 적은 한국어를 읽고 영어 한 줄씩으로 옮긴다. PD 를 못 부르면 적은 말을 자리와 함께 그대로 보낸다.
  * 글은 진짜 모델로 시험해 다듬은 것이라 시험(baeGyeongEditRequests)이 글자까지 지킨다.
  */
+// @ts-ignore TS5097 — node --test 가 이 파일을 그대로 읽으므로 .ts 확장자가 있어야 한다(officeLive.ts 와 같다).
 import { BAE_KEEP_SAY, BAE_MARK, type BaeEditMark } from './marks.ts';
 
 export interface BaeEditNote {

@@ -68,13 +68,15 @@ export interface BaeDrawFinishCall {
 export interface BaeDrawFinishOutcome {
   ok: true; jobId: string; w: number; h: number; sec: number; costUsd: number | null; imageUsd: number | null; model: string;
 }
-/** 결과 판 바꾸기 (색 맞춤 켜고 끄기 · 노이즈 제거와 되돌리기). png 는 아직 이 PC 에 없는 판을 처음 만들 때만. */
+/** 결과 판 바꾸기 (색 맞춤 켜고 끄기 · 표시한 곳만 ↔ 새 그림 전체 · 노이즈 제거와 되돌리기). png 는 아직 이 PC 에 없는 판을 처음 만들 때만. */
 export interface BaeResultSetCall {
   jobId: string;
   variant: { alt: boolean; noise: boolean };
   png: Uint8Array | null;
   /** 노이즈 제거에 걸린 초 */
   sec?: number;
+  /** 표시한 곳만 끼운 그림을 처음 낼 때 (variant.alt = true): 달라진 넓이 (표시 안 · 표시 밖, %) */
+  inset?: { on: true; inside: number; outside: number };
 }
 export interface BaeResultSetOutcome { ok: true; jobId: string; w: number; h: number; result: BaeJobResult; images: BaeJobImages }
 /**

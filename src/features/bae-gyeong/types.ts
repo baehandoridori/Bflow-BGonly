@@ -1,7 +1,7 @@
 import type { BaeAccess, BaeMember, BaeMemberRole } from '../../shared/bae/access';
 import type { BaeSettingKey, BaeSettingRow } from '../../shared/bae/settings';
 import type { BaeKeyStatus } from '../../shared/bae/secrets';
-import type { BaeJob, BaeJobPage, BaeTeamCursor, BaeTeamFilter, BaeTeamPage, BaeUsageSummary } from '../../shared/bae/jobs';
+import type { BaeJob, BaeJobPage, BaeJobSummary, BaeTeamCursor, BaeTeamFilter, BaeTeamPage, BaeUsageSummary } from '../../shared/bae/jobs';
 import type { BaeCostBucket, BaeStamp, BaeStampBulkResult, BaeStampEvent, BaeStampUnseen, BaeUsageTeam } from '../../shared/bae/review';
 import type { BaeFeedbackRequest, BaeFeedbackResult } from '../../shared/bae/feedbackExport';
 import type {
@@ -76,7 +76,7 @@ export interface BaeGateway {
   editAbort(jobId: string): Promise<boolean>;
   abort(jobId: string): Promise<boolean>;
   /** 그림 이름 · 검수 (만든 사람만). status 는 지금 상태 그대로. */
-  jobPatch(jobId: string, status: BaeJob['status'], patch: { name?: string | null; selfReview?: Record<string, unknown> | null }): Promise<boolean>;
+  jobPatch(jobId: string, status: BaeJob['status'], patch: { name?: string | null; selfReview?: Record<string, unknown> | null; summary?: BaeJobSummary }): Promise<boolean>;
   active(): Promise<Array<{ jobId: string; phase: 'order' | 'draw'; startedAt: number }>>;
   localFile(jobId: string, name: string): Promise<Uint8Array | null>;
   saveAs(jobId: string, defaultName: string): Promise<string | null>;
