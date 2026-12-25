@@ -4,8 +4,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { BAE_STRIP_SRC, baeBoard, baeReswatch, baeWorking, useBaeMake } from './useBaeMake';
 import { useBaeJobs } from './useBaeJobs';
 import { useBaeTools } from './useBaeTools';
-import { benchUsual, materialProps, styleEntries, stylePlaceHint } from './baeViewModel';
-import { pickRough } from './pickFor';
+import { benchUsual, materialProps, perspLink, styleEntries, stylePlaceHint } from './baeViewModel';
+import { pickRough, pickUnder } from './pickFor';
 import { useBaeStore } from '../useBaeStore';
 import { MaterialWindow } from '../windows/MaterialWindow';
 import { StyleWindow } from '../windows/StyleWindow';
@@ -15,7 +15,9 @@ import { DenoiseWindow } from '../windows/DenoiseWindow';
 import { UpscaleWindow } from '../windows/UpscaleWindow';
 import { useBaeUpscale } from './useBaeUpscale';
 import { BoardView } from '../make/board';
+import { BoardWindow } from '../make/board/BoardPopup';
 import { PickLayer } from '../pick/PickLayer';
+import { Maximize2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { AngleWindow } from '../windows/AngleWindow';
 import { LayersWindow } from '../windows/LayersWindow';
@@ -70,7 +72,16 @@ function MakeWindows() {
   }
   // 그림 고치기 창에서 고치던 그림이 빠졌으면 재료 창으로 (빈 화면이 되지 않게)
   if (s.win === 'material' || s.win === 'imgedit') {
-    return <MaterialWindow {...materialProps({ onAddRefs: (files) => { void s.addRefs(files); }, isAdmin: settings.access.isAdmin, usual: benchUsual(useBaeJobs.getState().rows, rate) })} board={<BoardView board={baeBoard()} onPick={() => { void pickRough(); }} />} />;
+    return <MaterialWindow {...materialProps({ onAddRefs: (files) => { void s.addRefs(files); }, isAdmin: settings.access.isAdmin, usual: benchUsual(useBaeJobs.getState().rows, rate) })}
+      board={<BoardView board={baeBoard()} onPick={() => { void pickRough(); }} end={<button type="button" className="bae-btn bae-btn-ghost bae-btn-s" title="러프만 크게 그려요. 닫으면 재료 창으로 돌아와요" onClick={s.openBoard}><Maximize2 size={14} aria-hidden="true" />크게 열기</button>} />} />;
+  }
+  if (s.win === 'board') {
+    return (
+      <BoardWindow
+        board={baeBoard()} persp={perspLink()} onRough={() => { void pickRough(); }} onUnder={() => { void pickUnder(); }}
+        closeLabel={s.boardBack ? '재료로 돌아가기' : '다 그렸어요'} onClose={s.closeBoard}
+      />
+    );
   }
   if (s.win === 'parts' && s.bases.length) {
     return (

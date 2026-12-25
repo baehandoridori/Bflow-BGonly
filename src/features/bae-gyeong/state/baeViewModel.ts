@@ -33,6 +33,7 @@ import { clockText, waitNow, waitWords, type WaitNow } from '../make/waitWords';
 import { BAE_MEASURED, aboutText, baeUsual, bothCost, mendUsual, secText, wonText, type BaeUsual } from '../make/usual';
 import { roughShown, stripCells } from '../make/strip';
 import type { SheetItem } from '../make/sheet/sheetPlayer';
+import type { BoardPerspLink } from '../make/board/boardWindow';
 
 export const KIND_LABEL: Record<string, string> = { new: '새 배경', same: '같은 장소', edit: '고친 그림', angle: '다른 각도', layers: '레이어', import: '불러온 그림', upscale: '4K', denoise: '노이즈 제거' };
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -100,22 +101,28 @@ export function toolsView(q: {
   };
 }
 
+/** '투시 가이드' 묶음에 건네는 것 (재료 창 · 그림판 창) */
+export function perspLink(): BoardPerspLink {
+  const s = useBaeMake.getState();
+  return {
+    value: s.persp, options: PERSPECTIVES.map((p) => ({ id: p.id, label: p.label })), hint: PERSPECTIVES.find((p) => p.id === s.persp)?.hint ?? '',
+    onPick: s.setPersp, onUse: s.setGuideUse, useText: s.persp === 'auto' ? '' : guideSummaryKo(s.persp, s.guide),
+  };
+}
 /** 재료 창 */
 export function materialProps(a: { onAddRefs(files: File[]): void; isAdmin: boolean; usual: BaeUsual }): Omit<MaterialWindowProps, 'board'> {
   const s = useBaeMake.getState(); const g = s.guide;
   const prev = s.job?.order ?? null;
   const carry = prev && s.job?.inputs ? carryList(prev, s.job.inputs.rough.key) : [];
-  const fv = baeBaseFieldView(s.bases, BAE_BASE_MAX);
+  const fv = baeBaseFieldView(s.bases, BAE_BASE_MAX); const link = perspLink();
   return {
     kind: s.kind === 'same' || s.bases.length ? 'same' : 'new',
     request: s.request, onRequest: s.setRequest,
     dirNotes: dirNotes(s.request), dirUnclosed: dirUnclosed(s.request),
     placeName: s.placeName, onPlaceName: s.setPlaceName, place: s.place, onPlace: s.setPlace,
     time: s.time, times: TIMES_BUILTIN.map((t) => ({ id: t.id, label: t.label })), onTime: s.setTime,
-    persp: s.persp, persps: PERSPECTIVES.map((p) => ({ id: p.id, label: p.label })), onPersp: s.setPersp,
-    perspHint: PERSPECTIVES.find((p) => p.id === s.persp)?.hint ?? '',
-    guideUse: s.persp === 'auto' ? null : g.placed, onGuideUse: s.setGuideUse,
-    guideUseText: s.persp === 'auto' ? '' : guideSummaryKo(s.persp, g),
+    persp: link.value, persps: link.options, onPersp: link.onPick, perspHint: link.hint,
+    guideUse: s.persp === 'auto' ? null : g.placed, onGuideUse: link.onUse, guideUseText: link.useText,
     refs: s.refs.map((r) => ({ id: String(r.id), src: r.src, note: r.note })), refMax: 4,
     onAddRefs: a.onAddRefs, onRefNote: (id, note) => s.setRefNote(Number(id), note), onRemoveRef: (id) => s.removeRef(Number(id)),
     onEditRef: (id) => s.openImgEdit('ref', Number(id)), onEditBase: (id) => s.openImgEdit('base', Number(id)),

@@ -120,7 +120,7 @@ interface FixWith { id: string; from: string; reviewImage: string | null; edit: 
 interface FixFresh extends FixWith { carry: string[]; onStarted?(): void }
 /** 지금 그림을 보고 고치기: cur = 보낸 지금 그림(원래 크기), follow = 지금 재료가 이 그림의 것이라 새 그림이 이어받는다 */
 export interface BaeEditRun extends Omit<BaeFixRun, 'back'> { cur: Blob; size: [number, number]; follow: boolean; onStarted?(): void; onBack?(): void }
-type Win = null | 'material' | 'style' | 'parts' | 'imgedit' | 'denoise' | 'upscale' | 'angle' | 'layers';
+type Win = null | 'material' | 'board' | 'style' | 'parts' | 'imgedit' | 'denoise' | 'upscale' | 'angle' | 'layers';
 
 interface MakeState {
   kind: 'new' | 'same';
@@ -144,6 +144,8 @@ interface MakeState {
   /** 지난 그림의 재료를 이어받는 중 · 이어받아서 바꾸기 전으로 되돌릴 수 있다 */
   resuming: boolean; resumed: boolean;
   win: Win; winAuto: boolean; styleBack: Win;
+  /** 그림판 창을 재료 창에서 열었다 (닫으면 그리로 돌아간다) */
+  boardBack: boolean;
   job: BaeActiveJob | null;
   makingBig: boolean;
   showNotes: boolean;
@@ -165,6 +167,9 @@ interface MakeState {
   // 동작
   openMaterial(kind?: 'new' | 'same'): void;
   closeWin(): void;
+  /** 그림판 창 (설계 5.4): 지금 재료의 러프를 크게 그린다 */
+  openBoard(): void;
+  closeBoard(): void;
   openStyle(): void;
   backFromStyle(): void;
   set<K extends keyof MakeState>(k: K, v: MakeState[K]): void;
@@ -597,7 +602,7 @@ export const useBaeMake = create<MakeState>((set, get) => ({
   kind: 'new', ratio: '16:9', tier: readTier(), place: 'auto', placeName: '', time: 'day', persp: 'auto', request: '',
   refs: [], styleMode: 'auto', manualPicks: [], carryOn: true, bases: [], basesLost: false, lockOn: readLock(), partsAt: 0, imgEdit: null,
   guide: { ...GUIDE_INITIAL }, tilt: 0, boardRev: 0, of: null, resuming: false, resumed: false,
-  win: null, winAuto: false, styleBack: null,
+  win: null, winAuto: false, styleBack: null, boardBack: false,
   job: null, makingBig: true, showNotes: true, reviseText: '', message: null, fixFail: null, autoDraw: benchPrefs.get('autoDraw'), submitting: false, viewVisible: false, waitingCheck: false,
   quality: readQuality(), imageModel: readModel(), orderDoneAt: 0,
 
@@ -610,6 +615,8 @@ export const useBaeMake = create<MakeState>((set, get) => ({
     if (kind) startedNew = true;
     set({ win: 'material', winAuto: false, kind: kind ?? get().kind, message: null });
   },
+  openBoard: () => { baeBoard(); void loadDraftOnce(); set((s) => ({ boardBack: s.win === 'material', win: 'board', winAuto: false })); },
+  closeBoard: () => { scheduleDraftSave(0); set((s) => ({ win: s.boardBack ? 'material' : null })); },
   closeWin: () => { const w = get().win; if (w === 'material' || w === 'parts' || w === 'imgedit') scheduleDraftSave(0); startedNew = false; set({ win: null, winAuto: false, imgEdit: null }); },
   openStyle: () => set((s) => ({ styleBack: s.win === 'material' ? 'material' : null, win: 'style', winAuto: false })),
   backFromStyle: () => set((s) => ({ win: s.styleBack, styleBack: null })),

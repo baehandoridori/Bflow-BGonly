@@ -48,7 +48,11 @@ export interface BoardCallbacks {
   /** setRatio 로 비율이 바뀜 (Bflow 에서 더함: HTML 은 바깥이 먼저 비율을 정했다) */
   onRatio?: (r: RatioId) => void;
 }
-export interface BoardOptions extends BoardCallbacks { memory?: BoardMemory }
+export interface BoardOptions extends BoardCallbacks {
+  memory?: BoardMemory;
+  /** 종이 크기. 비율 목록에 없는 그림 위에 그릴 때만 (없으면 비율에서 정한다) */
+  size?: [number, number];
+}
 
 /** 그림판 화면 요소 (BoardView 가 만든다) */
 export interface BoardElements { root: HTMLElement; stage: HTMLElement; frame: HTMLElement; guide: HTMLCanvasElement; text: HTMLTextAreaElement; selBar: HTMLElement }
@@ -58,6 +62,10 @@ export interface BoardUi {
   tool: BoardTool; color: string; width: number; fillMode: FillMode; gap: number; showGuide: boolean; showNotes: boolean; placeColors: PlaceColor[];
   canUndo: boolean; canRedo: boolean; mode: BoardMode; ratio: RatioId; fit: BoardFit; hasBg: boolean; hasContent: boolean; painted: boolean; noteCount: number;
   tilt: number; guide: GuideState; selected: boolean; rev: number;
+  /** 따라 그릴 그림을 깔아 두었다 */
+  under: boolean;
+  /** 불러온 그림이 종이와 같은 비율이라 '전체 보이기 / 꽉 채우기'가 같다 */
+  bgSame: boolean;
   /** 불러온 그림이 사진·AI 그림 같다 (HTML state.photoLike: 파일로 불러올 때 정하고, '불러온 이미지 빼기'로 지운다) */
   photoLike: boolean;
 }
@@ -76,6 +84,12 @@ export interface Board {
   loadFile(f: File): Promise<void>;
   loadSrc(src: string): Promise<void>;
   setFit(v: BoardFit): void;
+  /**
+   * 따라 그릴 그림을 종이 위에 깐다 (null 이면 걷는다). 화면에만 있다: 보내는 그림 · 초안 · 되돌리기 · 면 채우기는 이 그림을 모른다.
+   * 색 집기만 칠이 없는 자리에서 이 그림의 본래 색을 읽는다.
+   */
+  setUnder(src: string | null, alpha?: number): Promise<void>;
+  under(): string | null;
   clearAll(): void;
   clearPaint(): void;
   clearNotes(): void;
@@ -98,6 +112,8 @@ export interface Board {
   deselect(): void;
   exportClean(): HTMLCanvasElement;
   exportAnnotated(): HTMLCanvasElement;
+  /** 칠한 것만 · 빨간 메모만, 바탕은 비어 있다 (그림 위에 그려서 알려 주기) */
+  exportLayer(which: 'paint' | 'notes'): HTMLCanvasElement;
   hasColor(): boolean;
   notesSummary(map?: ((x: number, y: number) => number[]) | null): string;
   serialize(): Promise<BoardDraft>;
@@ -128,19 +144,24 @@ interface HistEntry { paint: Blob | null; painted: boolean; notes: string; bg: B
 interface TextEdit { p: BoardPoint; size: number; note: Extract<BoardNote, { type: 'text' }> | null }
 
 const ctx2d = (c: HTMLCanvasElement) => c.getContext('2d') as CanvasRenderingContext2D;
+/** 색을 쓰는 도구 (색을 집고 나면 이 가운데 쓰던 것으로 돌아간다) */
+const COLORED: readonly BoardTool[] = ['pen', 'line', 'rect', 'ellipse', 'fill'];
 
 export function createBoard(opts: BoardOptions = {}): Board {
   const cb: BoardCallbacks = { ...opts };
   const memory = opts.memory || localBoardMemory;
   const st = {
-    ratio: '16:9' as RatioId, W: 1536, H: 864, bg: null as BoardBg | null, mode: 'rough' as BoardMode, notes: [] as BoardNote[], painted: false, rev: 0, tilt: 0,
+    ratio: '16:9' as RatioId, W: opts.size?.[0] ?? 1536, H: opts.size?.[1] ?? 864, bg: null as BoardBg | null, mode: 'rough' as BoardMode, notes: [] as BoardNote[], painted: false, rev: 0, tilt: 0,
     guide: { ...GUIDE_INITIAL } as GuideState,
   };
-  const bgC = makeCanvas(st.W, st.H), paintC = makeCanvas(st.W, st.H), noteC = makeCanvas(st.W, st.H), prevC = makeCanvas(st.W, st.H);
+  // 아래부터: 종이와 불러온 그림 · 따라 그릴 그림 · 칠 · 빨간 메모 · 긋는 중
+  const bgC = makeCanvas(st.W, st.H), underC = makeCanvas(st.W, st.H), paintC = makeCanvas(st.W, st.H), noteC = makeCanvas(st.W, st.H), prevC = makeCanvas(st.W, st.H);
+  const layers = [bgC, underC, paintC, noteC, prevC]; const resize = () => layers.forEach((c) => { c.width = st.W; c.height = st.H; });
+  let under: { src: string; img: HTMLImageElement } | null = null; let underAsk = 0;
   const bx = () => ctx2d(bgC), px = () => ctx2d(paintC), nx = () => ctx2d(noteC), vx = () => ctx2d(prevC);
   const mctx = ctx2d(makeCanvas(4, 4));
   const measure = (text: string, font: string) => { mctx.font = font; return mctx.measureText(text).width; };
-  let tool: BoardTool = 'pen', color = '#26251F', width = 10, fillMode: FillMode = 'fill', showNotes = true, showGuide = true;
+  let tool: BoardTool = 'pen', back: BoardTool = 'pen', color = '#26251F', width = 10, fillMode: FillMode = 'fill', showNotes = true, showGuide = true;
   let gap = Number(memory.get('fillGap', 4)) || 0, placeColors: PlaceColor[] = [], photoLike = false;
   let isOpen = false, selected: BoardNote | null = null, drag: Drag | null = null, textEdit: TextEdit | null = null, geo: Geo = { ...GEO0 }, handles: GuideHandle[] = [];
   const hist: HistEntry[] = []; let hi = -1; let chain: Promise<unknown> = Promise.resolve();
@@ -157,7 +178,7 @@ export function createBoard(opts: BoardOptions = {}): Board {
     if (!uiCache) uiCache = {
       tool, color, width, fillMode, gap, showGuide, showNotes, placeColors, canUndo: hi > 0, canRedo: hi < hist.length - 1, mode: st.mode, ratio: st.ratio,
       fit: st.bg ? st.bg.fit : 'contain', hasBg: !!st.bg, hasContent: !!st.bg || st.painted || st.notes.length > 0, painted: st.painted, noteCount: st.notes.length,
-      tilt: st.tilt || 0, guide: { ...st.guide }, selected: !!selected, rev: st.rev, photoLike,
+      tilt: st.tilt || 0, guide: { ...st.guide }, selected: !!selected, rev: st.rev, photoLike, under: !!under, bgSame: !!st.bg && Math.abs(Math.log((dims(st.bg.img)[0] / dims(st.bg.img)[1]) / (st.W / st.H))) < 0.01,
     };
     return uiCache;
   }
@@ -179,6 +200,14 @@ export function createBoard(opts: BoardOptions = {}): Board {
       const s1 = makeCanvas(sw, sh); const sx = ctx2d(s1); sx.fillStyle = '#fff'; sx.fillRect(0, 0, sw, sh); sx.imageSmoothingEnabled = true; sx.imageSmoothingQuality = 'high'; sx.drawImage(st.bg.img, dx * kx, dy * ky, dw * kx, dh * ky);
       x.drawImage(s1, 0, 0, st.W, st.H); x.filter = 'blur(3px)'; x.drawImage(s1, 0, 0, st.W, st.H); x.filter = 'none';
     } else x.drawImage(st.bg.img, dx, dy, dw, dh);
+  }
+  function renderUnder() {
+    const x = ctx2d(underC); x.clearRect(0, 0, st.W, st.H); if (!under) return;
+    const [iw, ih] = dims(under.img); const k = Math.min(st.W / iw, st.H / ih); x.imageSmoothingQuality = 'high'; x.drawImage(under.img, (st.W - iw * k) / 2, (st.H - ih * k) / 2, iw * k, ih * k);
+  }
+  async function setUnder(src: string | null, alpha = 0.62) {
+    const ask = ++underAsk; const img = src ? await loadImg(src) : null; if (ask !== underAsk) return;
+    under = src && img ? { src, img } : null; underC.style.opacity = String(alpha); renderUnder(); emit();
   }
   function strokePath(ctx: CanvasRenderingContext2D, pts: Pt[]) {
     if (!pts.length) return; ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
@@ -260,7 +289,7 @@ export function createBoard(opts: BoardOptions = {}): Board {
   }
   function pickColor(p: BoardPoint) {
     const x = clamp(Math.floor(p.x), 0, st.W - 1), y = clamp(Math.floor(p.y), 0, st.H - 1);
-    const c = makeCanvas(1, 1); const cx = c.getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D; cx.drawImage(bgC, -x, -y); cx.drawImage(paintC, -x, -y);
+    const c = makeCanvas(1, 1); const cx = c.getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D; for (const l of [bgC, underC, paintC]) cx.drawImage(l, -x, -y);
     const d = cx.getImageData(0, 0, 1, 1).data; return rgbToHex(d[0], d[1], d[2]);
   }
 
@@ -352,7 +381,7 @@ export function createBoard(opts: BoardOptions = {}): Board {
       if (n) drag = { type: 'move', last: p, moved: false }; return;
     }
     if (tool === 'fill') { if (floodFill(p)) commit('paint'); return; }
-    if (tool === 'picker') { setColor(pickColor(p)); toast('색을 골랐어요'); return; }
+    if (tool === 'picker') { setColor(pickColor(p)); setTool(back); toast('색을 집었어요. 이어서 그려 보세요'); return; }
     if (tool === 'text') { const n = noteAt(st.notes, p, measure); if (n && n.type === 'text') startText(null, n); else startText(p); return; }
     if (tool === 'pen' || tool === 'eraser') {
       const x = px(); x.save(); x.globalCompositeOperation = tool === 'eraser' ? 'destination-out' : 'source-over';
@@ -419,7 +448,7 @@ export function createBoard(opts: BoardOptions = {}): Board {
 
   /* --- 도구 고르기 · 색 · 굵기 --- */
   function setTool(t: BoardTool) {
-    commitText(); tool = t;
+    commitText(); if (t === 'picker' && tool !== 'picker') back = COLORED.includes(tool) ? tool : 'pen'; tool = t;
     if (el) { el.stage.dataset.tool = t; el.stage.classList.remove('is-hovering'); }
     if (t !== 'select') { selected = null; renderNotes(); } positionSelBar(); emit();
   }
@@ -429,7 +458,7 @@ export function createBoard(opts: BoardOptions = {}): Board {
   function attach(els: BoardElements) {
     if (el) detach();
     el = els; isOpen = true;
-    el.frame.append(bgC, paintC, noteC, prevC);
+    el.frame.append(...layers);
     el.text.hidden = true; el.selBar.hidden = true;
     const s = el.stage;
     s.addEventListener('pointerdown', onDown); s.addEventListener('pointermove', onMove); s.addEventListener('pointerup', onUp); s.addEventListener('pointercancel', onUp);
@@ -449,7 +478,7 @@ export function createBoard(opts: BoardOptions = {}): Board {
     el.text.removeEventListener('keydown', onTextKey); el.text.removeEventListener('input', positionText); el.text.removeEventListener('blur', onTextBlur);
     el.root.removeEventListener('keydown', onKey);
     cancelAnimationFrame(raf); if (ro) { ro.disconnect(); ro = null; }
-    [bgC, paintC, noteC, prevC].forEach((c) => c.remove());
+    layers.forEach((c) => c.remove());
     el = null; handles = [];
     cb.onPreview?.(); emit();
   }
@@ -466,12 +495,11 @@ export function createBoard(opts: BoardOptions = {}): Board {
   function setRatio(r: RatioId) {
     if (r === st.ratio) return; const [W, H] = dimsFor(r); const oW = st.W, oH = st.H;
     let old: HTMLCanvasElement | null = null; if (st.painted) { old = makeCanvas(oW, oH); ctx2d(old).drawImage(paintC, 0, 0); }
-    [bgC, paintC, noteC, prevC].forEach((c) => { c.width = W; c.height = H; });
-    st.ratio = r; st.W = W; st.H = H;
+    st.ratio = r; st.W = W; st.H = H; resize();
     const { s, ox, oy } = ratioFit(oW, oH, W, H); // 그린 것과 메모는 잘리지 않게 새 종이 안에 맞춰 넣는다
     if (old) px().drawImage(old, ox, oy, oW * s, oH * s);
     fitNotes(st.notes, s, ox, oy);
-    renderBg(); renderNotes(); clearPrev(); syncHead(); if (isOpen) layout(); void resetHistory(); changed(); cb.onRatio?.(r);
+    renderBg(); renderUnder(); renderNotes(); clearPrev(); syncHead(); if (isOpen) layout(); void resetHistory(); changed(); cb.onRatio?.(r);
   }
   function clearAll() {
     st.bg = null; st.notes = []; px().clearRect(0, 0, st.W, st.H); st.painted = false; selected = null; hideSelBar(); const hadTilt = !!st.tilt; st.tilt = 0;
@@ -482,6 +510,7 @@ export function createBoard(opts: BoardOptions = {}): Board {
   function clearBg() { if (!st.bg) return; st.bg = null; renderBg(); commit('bg'); syncHead(); photoLike = false; cb.onLoaded?.(null); }
   function exportClean() { const c = makeCanvas(st.W, st.H); const x = ctx2d(c); x.drawImage(bgC, 0, 0); x.drawImage(paintC, 0, 0); return c; }
   function exportAnnotated() { const c = exportClean(); drawNotes(ctx2d(c), st.notes); return c; }
+  function exportLayer(which: 'paint' | 'notes') { const c = makeCanvas(st.W, st.H); const x = ctx2d(c); if (which === 'paint') x.drawImage(paintC, 0, 0); else drawNotes(x, st.notes); return c; }
   function hasColor() { if (!st.painted) return false; return hasColorOf(px().getImageData(0, 0, st.W, st.H).data); }
   async function serialize(): Promise<BoardDraft> {
     return {
@@ -491,7 +520,7 @@ export function createBoard(opts: BoardOptions = {}): Board {
   }
   async function restore(o: Partial<BoardDraft> | null | undefined) {
     if (!o) return;
-    if (o.ratio && o.ratio !== st.ratio) { const [W, H] = dimsFor(o.ratio); [bgC, paintC, noteC, prevC].forEach((c) => { c.width = W; c.height = H; }); st.ratio = o.ratio; st.W = W; st.H = H; }
+    if (o.ratio && o.ratio !== st.ratio) { const [W, H] = dimsFor(o.ratio); st.ratio = o.ratio; st.W = W; st.H = H; resize(); renderUnder(); }
     st.mode = o.mode || 'rough';
     st.bg = null; if (o.bg && o.bg.src) { try { st.bg = { img: await loadImg(o.bg.src), src: o.bg.src, fit: o.bg.fit || 'contain' }; } catch { st.bg = null; } }
     px().clearRect(0, 0, st.W, st.H); st.painted = false;
@@ -509,9 +538,9 @@ export function createBoard(opts: BoardOptions = {}): Board {
     setCallbacks(next) { Object.assign(cb, next); },
     subscribe(fn) { listeners.add(fn); return () => { listeners.delete(fn); }; },
     ui,
-    setRatio, setMode, loadFile, loadSrc, setFit, clearAll, clearPaint, clearNotes, clearBg,
+    setRatio, setMode, loadFile, loadSrc, setFit, setUnder, under: () => under?.src ?? null, clearAll, clearPaint, clearNotes, clearBg,
     setGuideType, setGuideParam, setTilt, setPlaceColors,
-    pickPlaceColor(hex) { setColor(hex); if (tool !== 'fill' && tool !== 'pen' && tool !== 'rect' && tool !== 'ellipse' && tool !== 'line') setTool('fill'); },
+    pickPlaceColor(hex) { setColor(hex); if (!COLORED.includes(tool)) setTool('fill'); },
     setTool, setColor,
     setWidth(w) { width = Number(w); emit(); },
     setFillMode(v) { fillMode = v; emit(); },
@@ -519,7 +548,7 @@ export function createBoard(opts: BoardOptions = {}): Board {
     setShowGuide(v) { showGuide = !!v; if (isOpen) layout(); else emit(); },
     setShowNotes(v) { showNotes = !!v; renderNotes(); emit(); },
     undo, redo, deleteSelected, deselect,
-    exportClean, exportAnnotated, hasColor,
+    exportClean, exportAnnotated, exportLayer, hasColor,
     notesSummary: (map) => notesSummaryText(st.notes, st.W, st.H, measure, map),
     serialize, restore, paintShare,
     previewDataUrl(max = 720) { const c = scaled(exportAnnotated(), max); return c.toDataURL('image/jpeg', 0.85); },

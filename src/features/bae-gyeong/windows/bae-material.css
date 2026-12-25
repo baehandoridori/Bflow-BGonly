@@ -20,5 +20,9 @@
 /* 좁은 앱 창: 두 칸이 위아래로 쌓이면 그림판 칸의 높이가 정해지지 않으니 종이 무대에 높이를 준다.
    창 높이(94vh)에서 머리 · 발 · 그림판 줄들을 뺀 만큼이라 그림판 전체가 한눈에 들어온다 (아주 작은 창은 몸이 스크롤) */
 @media (max-width: 1100px) {
-  .bae-pop-material .bb-stage { flex: none; height: clamp(280px, calc(94vh - 280px), 640px); }
+  .bae-pop-material .bb-room { flex: none; }
+  .bae-pop-material .bb-stage { height: clamp(280px, calc(94vh - 350px), 640px); }
 }
+
+/* 낮은 앱 창: 도구 묶음의 제목 두 줄을 빼서 그만큼 종이에 준다 (한솔 2026-11-18 '러프 그리기 창이 좀 작아'). 크게 열면 늘 보인다 */
+@media (max-height: 860px) and (min-width: 1101px) { .bae-pop-material .bb-group-h { display: none; } }

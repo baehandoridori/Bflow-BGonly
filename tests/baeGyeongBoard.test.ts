@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  dimsFor, dragGuide, frameGeo, guideCtl, guideFor, guideHit, guideScene, tiltLabel, tiltStep, turn, unturn, withGuideParam, type Geo, type GuideOp,
+  dimsFor, dragGuide, frameGeo, nearRatio, guideCtl, guideFor, guideHit, guideScene, tiltLabel, tiltStep, turn, unturn, withGuideParam, type Geo, type GuideOp,
 } from '../src/features/bae-gyeong/make/board/guideMath.ts';
 import { fitNotes, noteAt, noteBox, notesSummary, noteWidth, ratioFit, textSizeFor, type BoardNote } from '../src/features/bae-gyeong/make/board/notesMath.ts';
 import { applyFillMask, floodMask, grow, hasColorOf, hexToRgb, paintShareOf, rgbToHex, scanFill } from '../src/features/bae-gyeong/make/board/fillMath.ts';
@@ -95,9 +95,14 @@ test('the paper is laid out with wider margins for two- and three-point guides',
   assert.ok(near(wide.fy, (600 - 864 * 700 / 1536) / 2));
   const plain = frameGeo(1000, 600, 1536, 864, '1p', true);
   assert.ok(near(plain.s, Math.min(900 / 1536, 540 / 864)));
-  assert.deepEqual(frameGeo(1000, 600, 1536, 864, '3pd', false), plain, 'a hidden guide needs no room');
-  const small = frameGeo(300, 200, 1536, 864, 'auto', true);
-  assert.ok(near(small.s, Math.min((300 - 56) / 1536, (200 - 56) / 864)), 'at least 28px around');
+  const small = frameGeo(300, 200, 1536, 864, '1p', true);
+  assert.ok(near(small.s, Math.min((300 - 56) / 1536, (200 - 56) / 864)), 'at least 28px around the handles');
+  const bare = frameGeo(1000, 600, 1536, 864, 'auto', true);
+  assert.ok(near(bare.s, Math.min(976 / 1536, 576 / 864)), 'no guide on the paper: the paper takes the stage');
+  assert.deepEqual(frameGeo(1000, 600, 1536, 864, '3pd', false), bare, 'a hidden guide needs no room');
+});
+test('the paper takes the ratio nearest to the picture laid under it', () => {
+  assert.deepEqual([16 / 9, 1.7, 2.05, 1.45, 1.3, 1, 0.56, 4].map(nearRatio), ['16:9', '16:9', '2:1', '3:2', '4:3', '1:1', '9:16', '3:1']);
 });
 
 // 한솔 피드백 2026-11-18: 그림판이 작다 · 투시 가이드 설정이 안 보인다 · 색과 굵기는 도구처럼 왼쪽에 (2026-12-25 부터 도구 줄은 BoardTools.tsx 한 곳: 묶음 → 색 → 굵기)

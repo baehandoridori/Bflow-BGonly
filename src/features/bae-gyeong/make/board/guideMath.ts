@@ -2,7 +2,7 @@
  * 그림판 투시 가이드의 순수 계산 (HTML v0.4.11 script_4.js `Board` 455~600줄).
  * DOM 없음 — node 시험이 바로 읽게 '@/' 대신 상대 경로를 쓴다. 숫자는 HTML 코드 값 그대로.
  */
-import { CORRIDOR_STEPS, FONT, GUIDE_DEFAULTS, type GuideState, type PerspectiveId, type RatioId } from '../../../../shared/bae/order/constants.ts';
+import { CORRIDOR_STEPS, FONT, GUIDE_DEFAULTS, RATIO_ORDER, type GuideState, type PerspectiveId, type RatioId } from '../../../../shared/bae/order/constants.ts';
 
 export const clamp = (v: number, a: number, b: number): number => Math.max(a, Math.min(b, v));
 
@@ -27,6 +27,12 @@ export const WIDE_GUIDES: readonly PerspectiveId[] = ['2p', '3pu', '3pd'];
 export function dimsFor(r: RatioId | string): [number, number] {
   const [a, b] = r.split(':').map(Number);
   return a >= b ? [1536, Math.round(1536 * b / a)] : [Math.round(1536 * a / b), 1536];
+}
+
+/** 이 그림(너비 ÷ 높이)에 가장 가까운 종이 */
+export function nearRatio(aspect: number): RatioId {
+  const far = (r: RatioId) => { const [w, h] = dimsFor(r); return Math.abs(Math.log(w / h / aspect)); };
+  return RATIO_ORDER.reduce((best, r) => (far(r) < far(best) ? r : best));
 }
 
 /** setGuideType: 투시 종류의 기본 자리 (GUIDE_DEFAULTS + 빈 값은 기본값) */
@@ -83,8 +89,9 @@ export function guideCtl(G: GuideState): GuideCtl {
 
 /** layout: 무대 크기 → 종이 자리. 2점·3점이고 가이드가 보이면 둘레 여백 가로 15%, 세로 10% (아니면 5%, 최소 28px) */
 export function frameGeo(sw: number, sh: number, W: number, H: number, type: PerspectiveId, showGuide: boolean): Geo {
-  const wideGuide = WIDE_GUIDES.includes(type) && showGuide;
-  const padX = Math.max(28, sw * (wideGuide ? 0.15 : 0.05)), padY = Math.max(28, sh * (wideGuide ? 0.1 : 0.05));
+  // 둘레의 빈자리는 가이드의 손잡이를 두려고 있다. 가이드가 안 보이면 종이가 무대를 다 쓴다 (한솔 2026-11-18 '러프 그리기 창이 좀 작아').
+  const lines = showGuide && type !== 'auto', wide = lines && WIDE_GUIDES.includes(type);
+  const padX = lines ? Math.max(28, sw * (wide ? 0.15 : 0.05)) : 12, padY = lines ? Math.max(28, sh * (wide ? 0.1 : 0.05)) : 12;
   const s = Math.min((sw - padX * 2) / W, (sh - padY * 2) / H); const fw = W * s, fh = H * s;
   return { fx: (sw - fw) / 2, fy: (sh - fh) / 2, fw, fh, s };
 }

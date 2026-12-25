@@ -36,9 +36,11 @@ export interface BoardViewProps {
   onPick?(): void;
   /** 비율 줄 오른쪽 끝에 놓을 것 ('크게 열기') */
   end?: ReactNode;
+  /** 종이 오른쪽에 놓을 것 (그림판 창). 비율 줄과 도구 줄은 이 칸 위까지 넓게 쓴다 */
+  side?: ReactNode;
 }
 
-export function BoardView({ board, className, ink = false, onPick, end }: BoardViewProps) {
+export function BoardView({ board, className, ink = false, onPick, end, side }: BoardViewProps) {
   const u = useSyncExternalStore(board.subscribe, board.ui, board.ui);
   const link = useContext(BoardWindowContext);
   const id = useId();
@@ -66,7 +68,7 @@ export function BoardView({ board, className, ink = false, onPick, end }: BoardV
             <div className="bae-seg" role="group" aria-label="불러온 그림을 어떻게 쓰나">
               {(['rough', 'guide'] as const).map((m) => <button key={m} type="button" className="bae-btn bae-btn-s" aria-pressed={u.mode === m} title={MODE_TEXT[m].hint} onClick={() => board.setMode(m)}>{MODE_ICON[m]}{MODE_TEXT[m].name}</button>)}
             </div>
-            {u.hasBg && (
+            {u.hasBg && !u.bgSame && (
               <div className="bae-seg" role="group" aria-label="불러온 이미지를 비율에 맞추는 방법">
                 <button type="button" className="bae-btn bae-btn-s" aria-pressed={u.fit === 'contain'} onClick={() => board.setFit('contain')}>전체 보이기</button>
                 <button type="button" className="bae-btn bae-btn-s" aria-pressed={u.fit === 'cover'} onClick={() => board.setFit('cover')}>꽉 채우기</button>
@@ -81,11 +83,14 @@ export function BoardView({ board, className, ink = false, onPick, end }: BoardV
 
       <BoardTools board={board} u={u} ink={ink} />
 
-      <div ref={stageRef} className="bb-stage" data-tool={u.tool} tabIndex={0} role="group" aria-label="그림판">
-        <div ref={frameRef} className="bb-frame" />
-        <canvas ref={guideRef} className="bb-guide" aria-hidden="true" />
-        <textarea ref={textRef} className="bb-text" spellCheck={false} aria-label="빨간 글씨" />
-        <div ref={selRef} className="bb-selbar"><button type="button" onClick={() => board.deleteSelected()}>메모 지우기</button></div>
+      <div className="bb-room">
+        <div ref={stageRef} className="bb-stage" data-tool={u.tool} tabIndex={0} role="group" aria-label="그림판">
+          <div ref={frameRef} className="bb-frame" />
+          <canvas ref={guideRef} className="bb-guide" aria-hidden="true" />
+          <textarea ref={textRef} className="bb-text" spellCheck={false} aria-label="빨간 글씨" />
+          <div ref={selRef} className="bb-selbar"><button type="button" onClick={() => board.deleteSelected()}>메모 지우기</button></div>
+        </div>
+        {side ? <div className="bb-side">{side}</div> : null}
       </div>
       {u.photoLike && u.hasBg && u.mode === 'rough' && (
         <p className="bae-hint bb-photo">{PHOTO_HINT} <button type="button" className="bae-btn bae-btn-s" onClick={() => { board.setMode('guide'); board.toast(PHOTO_TOAST); }}>{PHOTO_SWITCH}</button></p>

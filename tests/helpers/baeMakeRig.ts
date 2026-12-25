@@ -57,7 +57,7 @@ const STUB: Record<string, string> = {
     export const baeMend=async()=>{await nap(W.wait.mend);if(W.fail.mend)throw new Error(W.fail.mend);return {blob:new Blob(['mended'],{type:'image/png'}),inside:8.2,outside:0,...(W.apart?{apart:true}:{}),areas:[]};};export const baeDiffPicture=async()=>({blob:new Blob(['diff']),inside:8,outside:0});`,
   image: `export const normalizeSrc=async(src)=>({src,img:{naturalWidth:2048,naturalHeight:1152}});`,
   board: `const W=globalThis.__bae;export const createBoard=(o)=>{let r='16:9';let rev=1;const turn=()=>{rev++;o?.onChange?.();};
-    const b={lines:[],bg:null,rev:()=>rev,guide:()=>({}),tilt:()=>0,ratio:()=>r,setRatio:(v)=>{r=v;},hasContent:()=>W.drawn,noteCount:()=>0,previewDataUrl:()=>'data:image/jpeg;base64,RR',ui:()=>({photoLike:false}),setPlaceColors(){},setGuideType(){},setGuideParam(){},
+    const b={lines:[],bg:null,un:null,under:()=>b.un,setUnder:async(v)=>{b.un=!!v;},hasBg:()=>!!b.bg,clearBg:()=>{b.bg=null;turn();},rev:()=>rev,guide:()=>({}),tilt:()=>0,ratio:()=>r,setRatio:(v)=>{r=v;},hasContent:()=>W.drawn,noteCount:()=>0,previewDataUrl:()=>'data:image/jpeg;base64,RR',ui:()=>({photoLike:false}),setPlaceColors(){},setGuideType(){},setGuideParam(){},
       serialize:async()=>({ratio:r,mode:'rough',bg:b.bg,paint:null,notes:[...b.lines],guide:{},tilt:0}),restore:async(d)=>{b.lines=[...(d?.notes??[])];b.bg=d?.bg??null;if(d?.ratio)r=d.ratio;turn();},stroke:()=>{b.lines.push(rev);turn();}};W.board=b;return b;};`,
   inputs: `${W}export const createInputsCache=()=>({});
     export const prepareInputs=async()=>{W.prepared++;await nap(W.wait.prepare);return {rough:{small:'data:rough',annotated:null,orig:null,notesText:'',noteCount:0,key:'k',tilt:0},refs:[],refIds:[],base:{small:'b'},place:null};};
@@ -93,7 +93,7 @@ const FAKE: Record<string, string> = {
 const SRC = path.resolve('src'); const req = createRequire(path.resolve('package.json'));
 const fileOf = (base: string) => ['', '.ts', '.tsx', '/index.ts'].map((x) => base + x).find((p) => existsSync(p) && statSync(p).isFile());
 const S = './src/features/bae-gyeong/state/';
-const ENTRY = ['useBaeMake', 'useBaeAfter', 'useBaeUpscale', 'useBaeTools', 'useBaeMarks', 'baeViewModel', 'useBaeFix', 'fixPlan', 'placeName'].filter((n) => existsSync(`${S}${n}.ts`));
+const ENTRY = ['useBaeMake', 'useBaeAfter', 'useBaeUpscale', 'useBaeTools', 'useBaeMarks', 'baeViewModel', 'useBaeFix', 'fixPlan', 'placeName', 'matView', 'pickFor', '../pick/usePick'].filter((n) => existsSync(`${S}${n}.ts`));
 
 let bundle: Promise<string> | null = null;
 /** 새로 켠 앱 한 벌 (묶는 것은 한 번, 읽을 때마다 새 상태). */

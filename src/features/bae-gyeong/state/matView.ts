@@ -37,7 +37,7 @@ const timeTurned = (t: BaeFixTarget) => fixPlanOf(t).changed.some((c) => c.field
 function editOf(jobId: string | null, t: BaeFixTarget | null, facts: BaeFactView[]): BaeMatEditView {
   const s = useBaeMake.getState(); const b = baeBoard(); const n = b.noteCount(); const fresh = new Set(jobId ? baeNewRefs(jobId).map((r) => r.id) : []);
   return {
-    rough: { src: roughShot(), sub: n ? `빨간 메모 ${n}개` : '', onOpen: () => s.openMaterial() },
+    rough: { src: roughShot(), sub: n ? `빨간 메모 ${n}개` : '', onOpen: s.openBoard },
     refs: s.refs.map((r, i) => ({ id: String(r.id), src: r.src, alt: `참고 그림 ${i + 1}`, note: r.note, fresh: fresh.has(r.id) })), refMax: 4,
     onAddRefs: (files) => { void s.addRefs(files); }, onRefNote: (id, note) => s.setRefNote(Number(id), note), onRemoveRef: (id) => s.removeRef(Number(id)), onEditRef: (id) => s.openImgEdit('ref', Number(id)),
     placeName: s.placeName, onPlaceName: s.setPlaceName, onPlaceNameDone: () => { if (jobId) void namePlace(jobId, useBaeMake.getState().placeName); },

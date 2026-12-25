@@ -68,8 +68,9 @@
 .bb-place { display: flex; align-items: center; gap: 8px; min-width: 0; }
 
 /* 무대와 종이 (HTML .stage · .frame) */
+.bb-room { flex: 1; display: flex; gap: 16px; min-height: 0; }
 .bb-stage {
-  position: relative; flex: 1; min-height: 240px; overflow: hidden; touch-action: none; user-select: none; border-radius: 8px;
+  position: relative; flex: 1; min-width: 0; min-height: 240px; overflow: hidden; touch-action: none; user-select: none; border-radius: 8px;
   background-color: rgb(var(--color-bg-primary));
   background-image: radial-gradient(rgb(var(--color-text-primary) / 0.06) 1px, transparent 1px); background-size: 18px 18px;
 }
@@ -138,9 +139,10 @@
   .bb-tool:active, .bb-swatch:active { transform: none; }
 }
 
-/* 그림판 창 (설계 5.4): 러프를 누르면 바로 열리는 큰 종이. 재료 창과 같은 크기, 오른쪽 칸에 '누가 무엇을 받나' */
-.bae-root.bae-pop.bae-pop-board { --bae-win-w: 96vw; --bae-win-h: 94vh; --bae-win-side: clamp(260px, 21vw, 320px); padding-right: 2vw; padding-left: 2vw; }
-.bae-pop-board .bae-mt-main { padding: 12px 16px; }
+/* 그림판 창 (설계 5.4): 러프를 누르면 바로 열리는 큰 종이. 도구 줄은 창을 다 쓰고, 종이 오른쪽에 '누가 무엇을 받나' */
+.bae-root.bae-pop.bae-pop-board { --bae-win-w: 96vw; --bae-win-h: 94vh; padding-right: 2vw; padding-left: 2vw; }
+.bb-win { flex: 1; min-height: 0; padding: 12px 16px 16px; overflow: auto; }
+.bb-side { flex: 0 0 clamp(230px, 20vw, 320px); display: flex; flex-direction: column; gap: 16px; min-height: 0; overflow: auto; }
 .bb-floor { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
 .bb-previews { display: flex; flex-direction: column; gap: 16px; }
 .bb-preview { display: flex; flex-direction: column; gap: 8px; margin: 0; }
@@ -149,7 +151,10 @@
 .bb-preview b { font-size: 0.8125rem; font-weight: 600; color: rgb(var(--color-text-primary)); }
 /* 좁은 앱 창: 두 칸이 위아래로 쌓이면 무대의 높이가 정해지지 않으니 높이를 준다. 작은 그림 둘은 나란히 */
 @media (max-width: 1100px) {
-  .bae-pop-board .bb-stage { flex: none; height: clamp(280px, calc(94vh - 330px), 640px); }
+  .bae-pop-board .bb-root { height: auto; }
+  .bae-pop-board .bb-room { flex: none; flex-direction: column; }
+  .bae-pop-board .bb-stage { flex: none; height: clamp(280px, calc(94vh - 300px), 640px); }
+  .bb-side { flex: none; overflow: visible; }
   .bb-previews { flex-direction: row; }
   .bb-preview { flex: 1; min-width: 0; }
 }
