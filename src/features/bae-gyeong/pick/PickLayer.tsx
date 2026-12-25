@@ -1,4 +1,4 @@
-/** 고르는 창을 다는 곳 (BaeMakeLayer 가 한 번만). 줄은 이미 받아 둔 기록에서 만든다: 이 창 때문에 새로 묻는 조회는 없다. */
+/** 고르는 창을 다는 곳 (BaeMakeLayer 가 한 번만). 줄은 받아 둔 기록에서 만들고 찾기는 그 안에서만 한다. 새로 묻는 것은 팀 목록을 아직 안 받았을 때 한 번과, 사람이 '더 보기' · '모두 보기'를 누를 때뿐이다. */
 import { useEffect, useMemo } from 'react';
 import { baeNeedsInset, type BaeJob } from '@/shared/bae/jobs';
 import { baePlaceNameOf } from '@/shared/bae/lineage';

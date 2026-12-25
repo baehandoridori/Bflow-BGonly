@@ -6,10 +6,10 @@
  *   outbox\                   못 보낸 것 줄 (outbox.ts)
  * - 경로에 사용자가 쓴 글자를 넣지 않는다: 작업 id 는 uuid, 파일 이름은 정해 둔 목록, 해시는 16진수만. 어긋나면 거절.
  * - 쓰기는 임시 파일 → 이름 바꾸기 (반쯤 쓴 파일이 남지 않는다).
- * - 지우는 함수는 없다 (내 PC 원본 지우기는 나중 단계에서 따로).
+ * - 원본을 지우는 함수는 없다 (내 PC 원본 지우기는 나중 단계에서 따로). 지우는 것은 검수에 표시한 그림 하나뿐이다.
  * electron 을 import 하지 않는다.
  */
-import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isTempName, writeFileAtomic } from './atomicFile';
 
@@ -175,6 +175,11 @@ export function createBaeLocalStore(opts: { root: string; now?: () => number }) 
       const file = inside(join(dir, n));
       await writeFileAtomic(file, b);
       return { path: file, bytes: b.byteLength };
+    },
+    /** 작업 폴더의 표시한 그림을 지운다 (검수의 표시를 비웠다). 없으면 아무 일도 하지 않는다. */
+    async dropReviewImage(jobId: string): Promise<void> {
+      const dir = await locate(jobId);
+      if (dir) await rm(inside(join(dir, 'review.jpg')), { force: true });
     },
     async readJobFile(jobId: string, name: string): Promise<Uint8Array | null> {
       const n = checkName(name, BAE_JOB_FILE_NAMES);

@@ -5,10 +5,11 @@
 import { RATIOS } from '../../../shared/bae/order/constants.ts';
 import type { BaeEditRecord } from '../../../shared/bae/edit/marks';
 
-export type BenchStage = 'empty' | 'ordering' | 'ordered' | 'revising' | 'drawing' | 'done' | 'fixing' | 'mending' | 'failed' | 'record';
+export type BenchStage = 'empty' | 'ordering' | 'ordered' | 'revising' | 'drawing' | 'done' | 'fixing' | 'mending' | 'failed' | 'record' | 'reviewing';
 
-/** job = 지금 작업 (revising = 주문서만 고치는 중), fixing = 다 그린 그림에서 고치기를 열었다, record = 기록에서 고른 그림을 보는 중. */
-export function benchStage(s: { job: { phase: string; edit: BaeEditRecord | null; revising: boolean } | null; fixing: boolean; record: boolean }): BenchStage {
+/** job = 지금 작업 (revising = 주문서만 고치는 중), fixing = 다 그린 그림에서 고치기를 열었다, record = 기록에서 고른 그림을 보는 중, reviewing = 검수 칸을 열었다 (다 그린 그림과 기록에서만). */
+export function benchStage(s: { job: { phase: string; edit: BaeEditRecord | null; revising: boolean } | null; fixing: boolean; record: boolean; reviewing?: boolean }): BenchStage {
+  if (s.reviewing && (s.record || s.job?.phase === 'done')) return 'reviewing';
   if (s.record) return 'record';
   switch (s.job?.phase) {
     case undefined: return 'empty';
@@ -25,11 +26,14 @@ export function benchStage(s: { job: { phase: string; edit: BaeEditRecord | null
 export function materialsOpen(prev: boolean, to: BenchStage, by: 'button' | 'picture' | 'auto', kept: boolean | null): boolean {
   switch (to) {
     case 'fixing': return by === 'button' ? kept !== false : prev;   // 그림을 눌러 들어왔으면 그림을 움직이지 않는다
-    case 'mending': case 'failed': return prev;
+    case 'mending': case 'failed': case 'reviewing': return prev;
     case 'record': return kept ?? true;
     default: return false;
   }
 }
+
+/** 한 줄로 쌓은 화면에서는 단추가 그림 아래에 있다. 이 상태로 바뀌면 그림이 보이게 올린다: 그리기 시작할 때와, 그림에 찍어야 하는 칸을 단추로 열었을 때 (그림을 눌러 들어온 고치기는 누르는 사이에 화면이 움직이면 안 된다). */
+export const needsPicture = (to: BenchStage, by: 'button' | 'picture' | 'auto'): boolean => to === 'drawing' || to === 'mending' || to === 'reviewing' || (to === 'fixing' && by === 'button');
 
 /** 자리 안에 들어가는 가장 큰 상자. aspect = 너비 / 높이. */
 export function pictureBox(room: { w: number; h: number }, aspect: number): { w: number; h: number } {

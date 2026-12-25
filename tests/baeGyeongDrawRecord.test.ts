@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { baeCallKind, baeDrawKind, baeEditOf, baeFromOf, shouldAutoDraw } from '../src/features/bae-gyeong/state/drawRecord.ts';
-import { baeBasesFromDraft, baeBasesToDraft, baeEmptySwatches } from '../src/features/bae-gyeong/state/baeBases.ts';
+import { baeBaseSays, baeBasesFromDraft, baeBasesToDraft, baeEmptySwatches } from '../src/features/bae-gyeong/state/baeBases.ts';
 import type { BaeEditRecord } from '../src/shared/bae/edit/marks.ts';
 
 // 그림을 만들 때 기록에 적는 것: 종류와 부모, 무엇에서 나왔는지 (설계 6장).
@@ -30,6 +30,12 @@ test('기준 배경이 어느 기록에서 왔는지는 초안에도 남는다',
   const base = (id: number, jobId?: string) => ({ id, src: 'data:image/png;base64,iVBORw0KGgo=', w: 4, h: 3, note: '', parts: [], sw: baeEmptySwatches(), ...(jobId ? { jobId } : {}) });
   const d = baeBasesToDraft([base(1, 'a'), base(2)]);
   assert.deepEqual(baeBasesFromDraft(JSON.parse(JSON.stringify(d.list)), d.images).map((b) => b.jobId ?? null), ['a', null]);
+});
+
+test('기준 배경에 사람이 정한 것은 껐다 켜도 같고, 적은 말 · 자른 자리 · 이름 · 색 가운데 하나만 달라도 다르다', () => {
+  const part = { x0: 0.1, y0: 0.2, x1: 1 / 3, y1: 0.7, name: '소파' }; const b = { id: 1, src: 'data:image/png;base64,iVBORw0KGgo=', w: 4, h: 3, note: ' 소파 쪽 ', parts: [part], sw: { auto: null, off: ['#112233'], add: ['#AABBCC'] } };
+  const d = baeBasesToDraft([b]); const back = baeBasesFromDraft(JSON.parse(JSON.stringify(d.list)), d.images)[0]; assert.equal(baeBaseSays(back), baeBaseSays(b)); assert.equal(baeBaseSays({ ...b, sw: { ...b.sw, auto: ['#ffffff'] } }), baeBaseSays(b), '저절로 고른 색은 나중에 채워진다');
+  for (const p of [{ note: '창문 쪽' }, { parts: [] }, { parts: [{ ...part, x1: 0.5 }] }, { parts: [{ ...part, name: '긴 소파' }] }, { sw: { ...b.sw, off: [] } }, { sw: { ...b.sw, add: [] } }]) assert.notEqual(baeBaseSays({ ...b, ...p }), baeBaseSays(b), JSON.stringify(p));
 });
 
 test('다 그린 그림을 말로 고치면 그 그림에서 나온 고친 그림이다', () => {

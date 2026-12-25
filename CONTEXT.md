@@ -1,7 +1,7 @@
 # CONTEXT.md — B flow 세션 컨텍스트 가이드
 
 > **용도**: 새 Claude 세션이 이 레포에서 작업할 때 빠르게 파악하기 위한 가이드.
-> **최종 갱신**: 2026-07-13
+> **최종 갱신**: 2026-12-26 (BAE경 파일 지도)
 > **반드시 함께 읽을 문서**: `CLAUDE.md` (필수 규칙), `ROADMAP.md` (전체 개발 계획), `DEVLOG/AUTO_UPDATE_OPERATIONS.md` (자동 업데이트 운영 기준)
 
 ---
@@ -181,6 +181,32 @@ shared/playgroundMarketModel.mjs (장 전체 + 업종 + 종목 + 이벤트 결�
 | `src/components/layout/HeaderPointsBadge.tsx` | 앱 우상단 보유 포인트 배지(배플레이그라운드 접근 권한자 한정) |
 | `electron/arcadeService.ts` | main 아케이드 서비스 — 사용자별 큐, 출석 적립, 활동 적립, 신기록 슬랙, 지갑 push |
 | `DEVLOG/migrations/2026-07-14-playground-2048.sql` | 2048 게임 ID·10P 입장·등급 보상·전체/주간 순위표를 기존 hardened Arcade RPC에 추가하는 forward migration |
+
+### BAE경 (배경 그림 도구)
+
+규칙은 `AGENTS.md` 의 'BAE경 …' 절들, 설계는 `docs/superpowers/specs/2026-12-25-bae-gyeong-ui-design.md`, 만들면서 정한 것과 까닭은 `DEVLOG/bae-gyeong-ui-decisions-2026-12-26.md`. 지금은 시험하는 계정에만 보인다. 아래에서 앞자리가 없는 경로는 `src/features/bae-gyeong/` 기준이다.
+
+| 파일 | 역할 |
+|------|------|
+| `BaeGyeongView.tsx` | 화면의 뿌리 — 탭 넷(작업대 · 기록 · 비용 · 설정)과 모든 창을 잇는다 |
+| `home/WorkBoard.tsx` · `home/benchStage.ts` | 작업판 하나(재료 · 지금 할 일 · 그림). 무엇을 보일지는 `benchStage` 하나가 정한다 |
+| `home/TaskPane.tsx` | 지금 할 일 칸 — 주문서(`OrderPane`) · 고치기(`FixPane`) · 검수(`ReviewTask`) · 다 그린 뒤(`FixedNote` — 한 건 보기도 같이 쓴다) |
+| `home/PictureCard.tsx` · `home/looks/` · `make/MarkLayer.tsx` | 그림 칸 — 앞뒤 비교 · 러프 겹치기 · 달라진 곳, 번호와 동그라미 찍기 |
+| `state/baeViewModel.ts` | 상태를 화면에 보일 값으로 바꾼다. 부품은 이 값만 받는다 |
+| `state/useBaeMake.ts` | 만드는 흐름 — 재료 · 주문서 · 그리기 · 초안 파일 |
+| `state/useBaeFix.ts` · `state/fixPlan.ts` · `src/shared/bae/edit/` | 고치기 — 어느 길로 가고, 무엇을 보내고, 어떻게 끼우나(`mend.ts`, 표시 밖 0%) |
+| `state/useBaeMarks.ts` · `state/useBaeReviews.ts` | 찍어 둔 번호와 적던 검수 (그림 번호마다, 이 PC 에만) |
+| `state/useBaeJobs.ts` · `state/patchSummary.ts` · `state/shownJobs.ts` | 내 기록 목록, 화면부터 고치고 실패하면 되돌리기, 내 목록과 팀 기록을 함께 본 묶음 |
+| `pick/usePick.ts` · `state/pickFor.ts` | 그림을 고르는 창 하나와 그 창을 여는 자리들 |
+| `make/board/` · `make/sheet/` | 그림판 / 작화지(내려오는 종이와 들춰 보기) |
+| `make/exportPictures.ts` · `make/saveShape.ts` | 1920×1080 · 러프와 나란히 저장 |
+| `windows/AngleWindow.tsx` · `angle/controller.ts` | 다른 각도 창과 카메라 |
+| `records/model.ts` → `layout.ts` → `lines.ts` → `RecordBoard.tsx` | 기록 — 이어짐, 자리, 선, 화면 |
+| `src/shared/bae/lineage.ts` | 무엇에서 나왔나 · 고친 순서 · 장소 이름을 읽는 한 곳 |
+| `src/shared/bae/order/` | PD 와 그림 모델에 보내는 글 (예전 HTML 과 글자까지 같다 — 시험이 지킨다) |
+| `electron/bae/baeJobs.ts` · `baeEdit.ts` · `openaiClient.ts` | 메인 — 작업 · 고치기 · 모델 부르기(키는 여기에만 있다) |
+| `electron/bae/localStore.ts` · `outbox.ts` | 이 PC 의 작업 폴더, 서버에 아직 못 보낸 것 |
+| `gateway.ts` · `previewGateway.ts` | 화면 → 메인 통로와 테스트 모드의 대역 |
 
 ### 타입 & 유틸
 

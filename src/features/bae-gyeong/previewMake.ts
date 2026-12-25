@@ -191,7 +191,7 @@ export function createPreviewMake(ctx: PreviewMakeContext): PreviewMakeMethods {
       const v = { alt: c.variant.alt === true, noise: c.variant.noise === true };
       const prev: BaeJobFinish = meta.result.finish ?? {};
       const lockPrev = prev.lock && prev.lock.moved > 0 ? prev.lock : null;
-      const inset = c.inset !== undefined ? baeInsetOf(c.inset) : prev.inset ?? null; if (c.inset !== undefined && !inset) throw new Error('끼운 그림의 값이 올바르지 않아요.');
+      const inset = c.inset !== undefined ? baeInsetOf(c.inset) : prev.inset ?? null; if (c.inset !== undefined && !inset) throw new Error('이어 붙인 그림의 값이 올바르지 않아요.');
       if (v.alt && !lockPrev && !inset) throw new Error('색 맞춤을 한 그림이 아니에요.');
       const named = baeVariantFile(v); let bytes: Uint8Array | null = null;
       if (named) { if (c.png) { f[named] = c.png; bytes = c.png; } else bytes = f[named] ?? null; }
@@ -289,11 +289,12 @@ export function createPreviewMake(ctx: PreviewMakeContext): PreviewMakeMethods {
     },
     active: async () => [...[...running.entries()].map(([jobId, e]) => ({ jobId, phase: e.phase, startedAt: e.startedAt })), ...edit.active()],
     localFile: async (jobId, name) => files.get(jobId)?.[name] ?? null,
-    saveAs: async () => null,
+    saveAs: async () => null, savePicture: async () => null,
     saveFolder: async (action) => (action === 'pick' ? (folder = '시험용 폴더') : folder),
     saveAuto: async (jobId, name) => { if (!folder || !files.get(jobId)?.['result.png']) throw new Error('이 PC 에 원본이 없어요. 만든 PC 에서 저장해 주세요.'); return name; },
     kitSave: async (jobId, _createdAt, kit) => { kits.set(jobId, kit); return true; },
     kitLoad: async (jobId) => kits.get(jobId) ?? null,
+    reviewImage: async (jobId, jpeg) => { const f = files.get(jobId); if (!f) return false; if (jpeg) f['review.jpg'] = jpeg; else delete f['review.jpg']; return true; },
     draftSave: async (d) => { draft = d; return true; },
     draftLoad: async () => draft,
     draftClear: async () => { draft = null; return true; },

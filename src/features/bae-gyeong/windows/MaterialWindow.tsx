@@ -71,7 +71,7 @@ export function MaterialWindow(p: MaterialWindowProps) {
           <div className="bae-mt-pick">
             <div className="bae-field">
               <label className="bae-label" htmlFor="bae-mt-placename">장소 이름</label>
-              <input className="bae-input" id="bae-mt-placename" value={p.placeName} maxLength={40} placeholder="예) 편의점 앞, 거실" title="기록에서 같은 곳끼리 모아 볼 때 써요" onChange={(e) => p.onPlaceName(e.target.value)} />
+              <input className="bae-input" id="bae-mt-placename" value={p.placeName} maxLength={40} placeholder={p.placeAsk} title="기록에서 같은 곳끼리 모아 볼 때 써요" onChange={(e) => p.onPlaceName(e.target.value)} />
             </div>
             <div className="bae-mt-row2">
               <div className="bae-field">

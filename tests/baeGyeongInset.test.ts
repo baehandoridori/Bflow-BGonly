@@ -85,5 +85,5 @@ test('기록의 요약은 가진 것 전체에 얹어 보내고, 이상한 모�
   const r = await rig(); const long = 'ㄱ'.repeat(20_000);
   assert.equal(await r.call('bae:job-patch', ID, 'done', { summary: { ...SUMMARY, request: long, placeName: '골목' } }), true); assert.deepEqual([r.row().summary.request.length, r.row().summary.placeName], [20_000, '골목']);
   assert.deepEqual(Object.keys(r.sent.at(-1)).sort(), ['id', 'status', 'summary'], '보낸 칸만 간다');
-  await assert.rejects(r.call('bae:job-patch', ID, 'done', { summary: { placeName: 'ㄱ'.repeat(41) } }), /장소/); await assert.rejects(r.call('bae:job-patch', ID, 'done', { selfReview: { memo: 'x'.repeat(9000) } }), /너무 길어요/);
+  await assert.rejects(r.call('bae:job-patch', ID, 'done', { summary: { placeName: 'ㄱ'.repeat(41) } }), /장소/); await assert.rejects(r.call('bae:job-patch', ID, 'done', { selfReview: { memo: 'x'.repeat(21_000) } }), /너무 길어요/);
 });

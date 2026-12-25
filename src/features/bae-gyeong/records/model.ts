@@ -2,7 +2,7 @@
  * 기록의 이어짐 (설계 5.7): 무엇을 기준으로 나왔고 무엇을 참고했나를 한 번 훑어 표로 만들고, 모으고 정렬하고, 한 문장으로 말한다. 화면 없이 돈다.
  * 장소와 시간대는 그림마다 적혀 있지 않으면 기준에서 물려받는다. 돌고 도는 기록은 먼저 만든 그림에서 끊는다.
  */
-import type { BaeJob, BaeJobKind } from '../../../shared/bae/jobs';
+import { baeNeedsInset, type BaeJob, type BaeJobKind } from '../../../shared/bae/jobs.ts';
 import { baeBaseIdOf, baeOwnPlace, baeRefIdsOf } from '../../../shared/bae/lineage.ts';
 import { eulReul } from '../../../shared/bae/hangulKeys.ts';
 
@@ -156,7 +156,8 @@ export function recSentence(j: BaeJob, nameOf: (id: string) => string | null): s
   const refs = baeRefIdsOf(j).map(nameOf).filter((n): n is string => !!n); const more = refs.length - 2; const seen = refs.slice(0, 2);
   const used = refs.length ? `${seen.map((n) => `“${n}”`).join(', ')}${more > 0 ? ` 외 ${more}장을` : eulReul(seen[seen.length - 1])} 참고해서` : ''; const n = j.summary?.edit?.marks.length ?? 0;
   switch (j.kind) {
-    case 'edit': { const some = n && j.summary.edit!.scope === 'marks'; if (cut) return some ? `${n}곳을 고친 그림이에요.` : '전체를 다시 그린 그림이에요.'; return some ? `${base}에서 ${n}곳을 고쳤어요.` : `${on} 전체 다시 그렸어요.`; }
+    case 'edit': { const some = n && j.summary.edit!.scope === 'marks'; const left = baeNeedsInset(j) ? ' 표시한 곳만 이어 붙이는 일이 남았어요.' : '';
+      if (cut) return some ? `${n}곳을 고친 그림이에요.${left}` : '전체를 다시 그린 그림이에요.'; return some ? `${base}에서 ${n}곳을 고쳤어요.${left}` : `${on} 전체 다시 그렸어요.`; }
     case 'upscale': return cut ? '4K로 키운 그림이에요.' : `${on} 4K로 키웠어요.`;
     case 'denoise': return cut ? '노이즈를 뺀 그림이에요.' : `${base}에서 노이즈를 뺐어요.`;
     case 'layers': return cut ? '레이어로 나눈 그림이에요.' : `${on} 레이어로 나눴어요.`;

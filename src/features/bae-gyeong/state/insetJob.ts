@@ -21,10 +21,10 @@ const png = (b: Uint8Array) => new Blob([b as BlobPart], { type: 'image/png' });
 export async function insetJob(d: InsetDeps, job: { id: string; summary: Pick<BaeJob['summary'], 'edit'> }): Promise<Inset> {
   const edit = job.summary.edit; if (!edit) throw new Error('고친 그림이 아니에요.');
   const [source, gpt] = await Promise.all([d.read(job.id, 'source.png'), d.read(job.id, 'gpt.png')]);
-  if (!source || !gpt) throw new Error('이 PC 에 원본이 없어요. 만든 PC 에서 열면 끼워져요.');
+  if (!source || !gpt) throw new Error('이 PC 에 원본이 없어요. 만든 PC 에서 열면 표시한 곳만 이어 붙여요.');
   const got = png(gpt);
   const { blob, areas, ...r } = await d.mend(png(source), edit.clean && d.clean ? await d.clean(got) : got, edit.marks); const share = baeShareOf(r);
   const kept = await d.set({ jobId: job.id, variant: { alt: true, noise: false }, png: new Uint8Array(await blob.arrayBuffer()), inset: { on: true, ...share } }) as { ok?: boolean; message?: string } | undefined;
-  if (kept?.ok === false) throw new Error(kept.message || '끼운 그림을 저장하지 못했어요.');
+  if (kept?.ok === false) throw new Error(kept.message || '이어 붙인 그림을 저장하지 못했어요.');
   return { blob, areas, ...share };
 }

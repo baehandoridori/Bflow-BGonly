@@ -54,8 +54,6 @@ function upLine<T>(id: string, byId: ReadonlyMap<string, BaeLineJob>, read: (j: 
 export const baeOwnPlace = (s: BaeJobSummary | undefined, hasBase: boolean): string | null => (s?.placeKept && hasBase ? null : s?.placeName?.trim() || null);
 /** 장소 이름: 고친 그림이나 다른 각도에는 안 적혀 있어도, 나온 그림에 적은 이름을 그대로 쓴다. */
 export const baePlaceNameOf = (id: string, byId: ReadonlyMap<string, BaeLineJob>): string | null => upLine(id, byId, (j) => baeOwnPlace(j.summary, byId.has(baeBaseIdOf(j) ?? '')));
-/** 시간대 id ('day' …) */
-export const baeTimeOf = (id: string, byId: ReadonlyMap<string, BaeLineJob>): string | null => upLine(id, byId, (j) => j.summary?.time);
 
 /** 고친 순서의 한 장. n = 몇 번째 고친 그림인지 (0 = 고친 그림이 아닌 첫 그림), from = 바로 앞이 아닌 그림에서 갈라졌으면 그 번호 */
 export interface BaeEditStep { job: BaeJob; n: number; from: number | null }

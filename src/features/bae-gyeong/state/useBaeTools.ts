@@ -12,6 +12,8 @@ import { baeDenoise } from '../engines';
 import { baeGw } from '../useBaeStore';
 import type { BaeLookFile } from '../home/looks/looks';
 import { useBaeJobs, visibleBaeJobs } from './useBaeJobs';
+import { shownJobs } from './shownJobs';
+import { useBaeTeam } from './useBaeTeam';
 import type { BaeEditRecord } from '@/shared/bae/edit/marks';
 import { baeAfterInset, baeSetActiveResult, useBaeMake } from './useBaeMake';
 import { baeLockNext, baeLockToast, baeNoiseNext } from './baeBases';
@@ -183,7 +185,8 @@ export const useBaeTools = create<ToolsState>((set, get) => {
       try {
         const m = await insetHere(jobId, edit); const inset = baeShareOf(m); const variant = { alt: true, noise: false };
         const url = URL.createObjectURL(m.blob); useBaeLocal.getState().put(jobId, url); baeSetActiveResult(jobId, { url, variant, inset });
-        const rec = recordOf(jobId); if (rec) useBaeJobs.getState().putLocal({ ...rec, result: { ...rec.result, finish: { ...rec.result?.finish, inset: { on: true, ...inset } } }, updatedAt: new Date().toISOString() });
+        const rec = shownJobs().get(jobId); const now = rec && { ...rec, result: { ...rec.result, finish: { ...rec.result?.finish, inset: { on: true, ...inset } } }, updatedAt: new Date().toISOString() };
+        if (now) { if (recordOf(jobId)) useBaeJobs.getState().putLocal(now); useBaeTeam.getState().put(now); }   // 내 예전 그림은 팀 기록에만 있을 수 있다
         baeAfterInset(jobId);
       } catch (e) { why(msg(e)); }
       finally { setBusy(jobId, null); }

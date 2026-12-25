@@ -18,6 +18,8 @@ export interface MarkLayerProps {
   /** 끌기: 작화지를 들춘다 (번호만 찍는다) / 동그라미를 그린다 */
   drag: 'lift' | 'loop';
   readOnly?: boolean;
+  /** 무엇을 적나: 고칠 말(빠른 말 · 지킬 자리가 있다) / 검수하는 말 */
+  ask?: 'fix' | 'review';
   openId: string | null;
   onOpen(id: string | null): void;
   /** 그려서 알려 준 것 (kind 'ink' 표시와 짝), 이어 그리기 */
@@ -103,7 +105,7 @@ export function MarkLayer(p: MarkLayerProps) {
   return (
     <div
       ref={root} className={`bae-mk is-${drag}${readOnly ? ' is-read' : ''}`} tabIndex={readOnly ? undefined : 0} role={readOnly ? undefined : 'application'}
-      aria-label={readOnly ? undefined : '그림에 고칠 곳 찍기. 방향키로 자리를 옮기고 Enter 를 누르면 번호가 찍혀요'}
+      aria-label={readOnly ? undefined : `그림에 ${p.ask === 'review' ? '검수할' : '고칠'} 곳 찍기. 방향키로 자리를 옮기고 Enter 를 누르면 번호가 찍혀요`}
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel} onKeyDown={key} onBlur={() => setCross(null)}
       onMouseDown={(e) => { if (!(e.target as Element).closest('.bae-mk-pop')) e.preventDefault(); }}
     >
@@ -126,7 +128,7 @@ export function MarkLayer(p: MarkLayerProps) {
       })}
       {open && box.w ? (
         <MarkPop
-          key={open.id} n={at + 1} mark={open} box={box} dock={p.dock} onInk={p.onInk}
+          key={open.id} n={at + 1} mark={open} box={box} dock={p.dock} review={p.ask === 'review'} onInk={p.onInk}
           onSay={(m) => p.onChange(marks.map((x) => (x.id === m.id ? m : x)))}
           onDrop={() => { p.onChange(marks.filter((x) => x.id !== open.id)); p.onOpen(null); }}
           onClose={(byKey) => { p.onOpen(null); if (byKey) root.current?.focus({ preventScroll: true }); }}
@@ -136,7 +138,7 @@ export function MarkLayer(p: MarkLayerProps) {
   );
 }
 
-function MarkPop({ n, mark: m, box, dock, onInk, onSay, onDrop, onClose }: { n: number; mark: BaeMark; box: { w: number; h: number }; dock: HTMLElement | null; onInk?(): void; onSay(m: BaeMark): void; onDrop(): void; onClose(byKey: boolean): void }) {
+function MarkPop({ n, mark: m, box, dock, review, onInk, onSay, onDrop, onClose }: { n: number; mark: BaeMark; box: { w: number; h: number }; dock: HTMLElement | null; review: boolean; onInk?(): void; onSay(m: BaeMark): void; onDrop(): void; onClose(byKey: boolean): void }) {
   const pop = useRef<HTMLDivElement>(null); const field = useRef<HTMLInputElement>(null); const [h, setH] = useState(0);
   useLayoutEffect(() => { setH(pop.current!.offsetHeight); }, [box.w]);
   useEffect(() => { field.current?.focus({ preventScroll: true }); }, []);
@@ -151,12 +153,12 @@ function MarkPop({ n, mark: m, box, dock, onInk, onSay, onDrop, onClose }: { n: 
         if (markKey({ key: e.key, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode }) === 'close') { e.preventDefault(); onClose(true); }
       }}
     >
-      <label className="bae-mk-q" htmlFor={id}>{n}번을 어떻게 할까요?</label>
+      <label className="bae-mk-q" htmlFor={id}>{review ? `${n}번은 어땠나요?` : `${n}번을 어떻게 할까요?`}</label>
       <input
-        ref={field} id={id} className="bae-input" type="text" value={m.say} maxLength={BAE_MARK.SAY} placeholder="예) 차를 조금 줄여 줘" autoComplete="off" spellCheck={false}
+        ref={field} id={id} className="bae-input" type="text" value={m.say} maxLength={BAE_MARK.SAY} placeholder={review ? '예) 문이 벽보다 커 보여요' : '예) 차를 조금 줄여 줘'} autoComplete="off" spellCheck={false}
         onChange={(e) => onSay({ ...m, say: e.target.value })}
       />
-      {m.kind === 'ink' ? <div className="bae-mk-quick"><button type="button" className="bae-btn" onClick={() => { onClose(true); onInk?.(); }}><PenLine size={14} aria-hidden="true" />이어 그리기</button></div> : (
+      {review ? null : m.kind === 'ink' ? <div className="bae-mk-quick"><button type="button" className="bae-btn" onClick={() => { onClose(true); onInk?.(); }}><PenLine size={14} aria-hidden="true" />이어 그리기</button></div> : (
         <>
           <div className="bae-mk-quick">
             {QUICK_SAYS.map((q) => <button key={q} type="button" className="bae-btn" aria-pressed={m.say === q} onClick={() => { onSay(sayQuick(m, q)); field.current?.focus({ preventScroll: true }); }}>{q}</button>)}

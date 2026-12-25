@@ -29,6 +29,7 @@ const LOCAL_READ_NAMES = new Set([
   'rough.jpg', 'rough_notes.jpg', 'ref_1.jpg', 'ref_2.jpg', 'ref_3.jpg', 'ref_4.jpg', 'base_1.jpg', 'base_2.jpg', 'base_3.jpg', 'sheet.jpg',
 ]);
 const picture = (b: unknown, nullable = false) => (nullable && b == null) || (b instanceof Uint8Array && b.byteLength > 0 && b.byteLength <= MAX_PICTURE_BYTES);
+const PNG_HEAD = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 /** 저장할 파일 이름. 경로가 될 수 있는 글자가 있으면 쓰지 않는다. */
 const pngName = (v: unknown) => (typeof v === 'string' && /^[^\\/:*?"<>|]{1,120}\.png$/.test(v) ? v : 'BAE경.png');
 /** 화면이 보낸 초안 · 재료 한 벌에 주인을 적는다. 다른 계정에는 돌려주지 않는다. */
@@ -122,9 +123,9 @@ export function registerBaeJobsIpc(deps: BaeJobsIpcDeps): void {
   deps.ipc.handle('bae:job-patch', async (_e, jobId, status, patch, epoch) => {
     const origin = originFor(epoch);
     if (!isBaeJobId(jobId) || typeof status !== 'string' || !['ordering', 'ordered', 'drawing', 'done', 'failed', 'stopped'].includes(status)) throw new Error('BAE경 작업 번호가 올바르지 않아요.');
-    // 요약은 기록 하나치를 통째로 보내므로 따로 센다 (6만 자까지, patch 가 본다)
+    // 요약은 기록 하나치를 통째로 보내므로 따로 센다 (6만 자까지, patch 가 본다). 검수에는 표시가 열두 곳까지 든다 (동그라미 하나에 점 마흔 개)
     const { summary, ...rest } = (patch && typeof patch === 'object' ? patch : {}) as { name?: string | null; selfReview?: Record<string, unknown> | null; summary?: BaeJobSummary };
-    if (JSON.stringify(rest).length > 8000) throw new Error('검수 글이 너무 길어요.');
+    if (JSON.stringify(rest).length > 20_000) throw new Error('검수 글이 너무 길어요.');
     return deps.jobs.patch(origin.userId, jobId, status as 'done', summary === undefined ? rest : { ...rest, summary });
   });
   deps.ipc.handle('bae:active', async (_e, epoch) => deps.jobs.active(originFor(epoch).userId));
@@ -138,6 +139,11 @@ export function registerBaeJobsIpc(deps: BaeJobsIpcDeps): void {
     originFor(epoch);
     // 파일 이름은 사용자가 고르는 저장 창의 처음 값일 뿐 — 경로는 창이 정한다.
     return deps.saveAs(pngName(defaultName), await resultOf(jobId));
+  });
+  /** 화면이 만든 PNG 를 저장 창으로 (다른 모양으로 저장하기). 그만두면 null. */
+  deps.ipc.handle('bae:save-picture', async (_e, defaultName, png, epoch) => {
+    originFor(epoch); if (!picture(png) || !PNG_HEAD.every((b, i) => (png as Uint8Array)[i] === b)) throw new Error('PNG 그림만 저장할 수 있어요.');
+    return deps.saveAs(pngName(defaultName), png as Uint8Array);
   });
   /** 저절로 저장할 폴더: 지금 것의 이름 · 고르기 (그만두면 null). */
   deps.ipc.handle('bae:save-folder', async (_e, action, epoch) => {
@@ -164,6 +170,17 @@ export function registerBaeJobsIpc(deps: BaeJobsIpcDeps): void {
     if (!isBaeJobId(jobId)) throw new Error('BAE경 작업 번호가 올바르지 않아요.');
     const kit = myDraft(origin.userId, await deps.local.loadKit(jobId));
     return same(origin) ? kit : null;
+  });
+  /** 내 검수에 표시한 그림 (피드백 내보내기에 들어간다). null = 지운다. 이 PC 에 그 작업이 없으면 쓰지 않고 false. */
+  deps.ipc.handle('bae:review-image', async (_e, jobId, jpeg, epoch) => {
+    const origin = originFor(epoch);
+    if (!isBaeJobId(jobId)) throw new Error('BAE경 작업 번호가 올바르지 않아요.');
+    if (!picture(jpeg, true) || (jpeg instanceof Uint8Array && !(jpeg[0] === 0xff && jpeg[1] === 0xd8))) throw new Error('보낸 그림이 올바르지 않아요.');
+    const meta = (await deps.local.readJobMeta(jobId)) as { ownerId?: unknown; createdAt?: unknown } | null;
+    if (!meta) return false;
+    if (meta.ownerId && meta.ownerId !== origin.userId) throw new Error('내가 만든 그림만 바꿀 수 있어요.');
+    if (jpeg instanceof Uint8Array) await deps.local.saveJobFile(jobId, String(meta.createdAt), 'review.jpg', jpeg); else await deps.local.dropReviewImage(jobId);
+    return true;
   });
   deps.ipc.handle('bae:draft-save', async (_e, draft, epoch) => {
     const origin = originFor(epoch);

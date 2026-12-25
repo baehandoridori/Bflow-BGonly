@@ -1,16 +1,16 @@
-/** 그림 아래 '더 하기' (설계 5.3): 이름과 한 줄 설명이 든 칸들. 띠 자리에 펼치므로 그림을 덮지 않는다. */
+/** 그림 아래 '더 하기' (설계 5.3)와 저장의 '다른 모양' (5.8): 이름과 한 줄 설명이 든 칸들. 띠 자리에 펼치므로 그림을 덮지 않는다. */
 import { useEffect, useRef } from 'react';
-import { CopyPlus, Eraser, Layers, Loader2, Pipette, Rotate3d, Scaling, X } from 'lucide-react';
+import { Columns2, CopyPlus, Eraser, Layers, Loader2, Minimize2, Pipette, Rotate3d, Scaling, X } from 'lucide-react';
 import type { PicMenuItem } from './menuItems';
 
-const ICON: Record<PicMenuItem['id'], typeof X> = { upscale: Scaling, big: Scaling, noise: Eraser, lock: Pipette, layers: Layers, angle: Rotate3d, same: CopyPlus };
+const ICON: Record<PicMenuItem['id'], typeof X> = { upscale: Scaling, big: Scaling, noise: Eraser, lock: Pipette, layers: Layers, angle: Rotate3d, same: CopyPlus, fhd: Minimize2, side: Columns2 };
 const TOOL: Partial<Record<PicMenuItem['id'], string>> = { upscale: 'upscale', big: 'upscale', noise: 'denoise', layers: 'layers', angle: 'angle', same: 'same' };
 
-export function PictureMenu({ id, items, onClose }: { id: string; items: PicMenuItem[]; onClose(): void }) {
+export function PictureMenu({ id, label = '더 하기', items, onClose }: { id: string; label?: string; items: PicMenuItem[]; onClose(): void }) {
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => { root.current?.querySelector<HTMLButtonElement>('.bae-more-item:not(:disabled)')?.focus({ preventScroll: true }); }, []);
   return (
-    <div ref={root} id={id} className="bae-more" role="group" aria-label="더 하기" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } }}>
+    <div ref={root} id={id} className="bae-more" role="group" aria-label={label} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } }}>
       <ul>
         {items.map((i) => {
           const Icon = i.busy ? Loader2 : ICON[i.id];
@@ -23,7 +23,7 @@ export function PictureMenu({ id, items, onClose }: { id: string; items: PicMenu
           );
         })}
       </ul>
-      <button type="button" className="bae-ml-x" aria-label="더 하기 닫기" onClick={onClose}><X size={16} aria-hidden="true" /></button>
+      <button type="button" className="bae-ml-x" aria-label={`${label} 닫기`} onClick={onClose}><X size={16} aria-hidden="true" /></button>
     </div>
   );
 }

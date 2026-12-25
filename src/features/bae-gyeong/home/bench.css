@@ -15,7 +15,6 @@
 
 /* ── 한 건 보기의 머리 줄 ── */
 .bae-job { display: flex; gap: 12px; overflow: hidden; min-width: 0; margin: 0 0 0 auto; font-size: 0.75rem; color: rgb(var(--color-text-secondary)); white-space: nowrap; }
-.bae-job-name { overflow: hidden; font-weight: 500; color: rgb(var(--color-text-primary)); text-overflow: ellipsis; }
 
 /* ── 재료 (작업판의 재료 칸 · 한 건 보기) ── */
 :is(.bae-pane, .bae-jv) .bae-mats { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
@@ -99,11 +98,12 @@
 .bae-tool-name { margin: 0; font-size: 0.75rem; font-weight: 500; color: rgb(var(--color-text-secondary)); }
 .bae-tool-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .bae-end { margin-top: auto; }
-.bae-rev { display: flex; flex-direction: column; gap: 12px; }
-.bae-rev-head { display: flex; align-items: baseline; gap: 8px; }
 .bae-opt { font-size: 0.75rem; color: rgb(var(--color-text-secondary)); }
-.bae-rev-acts { display: flex; flex-wrap: wrap; gap: 8px; }
-.bae-textarea.bae-rev-text { min-height: 56px; font-family: inherit; font-size: 0.8125rem; line-height: 1.55; }
+.bae-review-marks { display: grid; gap: 8px; }
+.bae-review-note { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.bae-review-note > .bae-ml { align-self: stretch; }
+.bae-jv-marks { position: absolute; inset: 0; pointer-events: none; }
+.bae-textarea.bae-review-text { min-height: 56px; font-family: inherit; font-size: 0.8125rem; line-height: 1.55; }
 
 /* 한 건 보기: 그림 아래 재료 | PD 글 */
 .bae-jv-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; padding-top: 16px; border-top: 1px solid rgb(var(--color-bg-border)); }

@@ -5,11 +5,11 @@ import { baeAncestors, baeCanSetBase } from '../src/shared/bae/lineage.ts';
 import { recChain, recGraph, recGroups, recSentence, slotText, type RecBy, type RecSort } from '../src/features/bae-gyeong/records/model.ts';
 import { recActions, recSide, recWay } from '../src/features/bae-gyeong/records/side.ts';
 
-type More = { parent?: string; at?: number; refs?: string[]; name?: string; place?: string; time?: string; kind?: string; marks?: number; rough?: string; scope?: string; by?: string; angle?: object };
+type More = { parent?: string; at?: number; refs?: string[]; name?: string; place?: string; time?: string; kind?: string; marks?: number; rough?: string; scope?: string; by?: string; angle?: object; /** 표시한 곳만 이어 붙이기 전 */ half?: true };
 const T0 = +new Date(2026, 10, 5, 9);
 /** at 은 시간 (0 = 11월 5일 9시) */
 const rec = (id: string, o: More = {}): any => ({
-  id, kind: o.kind ?? 'new', status: 'done', parentJobId: o.parent ?? null, name: o.name ?? null, createdAt: new Date(T0 + (o.at ?? 0) * 3600e3).toISOString(), userName: '그린이', images: {}, result: { w: 2048, h: 1152 },
+  id, kind: o.kind ?? 'new', status: 'done', parentJobId: o.parent ?? null, name: o.name ?? null, createdAt: new Date(T0 + (o.at ?? 0) * 3600e3).toISOString(), userName: '그린이', images: {}, result: { w: 2048, h: 1152, ...(o.kind === 'edit' && o.marks && !o.half ? { finish: { inset: { on: true, inside: 6, outside: 0 } } } : {}) },
   summary: {
     ...(o.refs || o.rough ? { from: { bases: [], refs: o.refs ?? [], ...(o.rough ? { rough: o.rough } : {}) } } : {}), ...(o.place ? { placeName: o.place } : {}), ...(o.time ? { time: o.time } : {}), ...(o.angle ? { angle: o.angle } : {}),
     ...(o.kind === 'edit' ? { edit: { v: 1, scope: o.scope ?? (o.marks ? 'marks' : 'all'), by: o.by ?? 'picture', marks: Array.from({ length: o.marks ?? 0 }, (_, i) => ({ n: i + 1, kind: 'pin', x: 0.5, y: 0.5, say: '더 작게' })), whole: '' } } : {}),
@@ -96,6 +96,12 @@ test('다 그리지 못한 그림이나 그림이 어디에도 없는 기록에�
   const failed = { ...rec('f', { parent: 'a' }), status: 'failed' }; assert.deepEqual(recActions(failed, ME).map((x) => x.id), ['kin', 'open']);
   const lost = recActions(rec('n', {}), { ...ME, local: false }); assert.match(lost.find((x) => x.id === 'angle')!.off!, /원본도 미리보기도/); assert.equal(lost.find((x) => x.id === 'open')!.off, null);
   assert.equal(recActions({ ...rec('n', {}), images: { result: 'https://x/a.jpg' } }, { ...ME, local: false }).find((x) => x.id === 'angle')!.off, null, '미리보기가 있으면 된다');
+});
+test('표시한 곳만 이어 붙이기 전의 그림으로는 이어서 만들 수 없고 견줄 수도 없다. 고치기와 자세히 보기는 남는다: 거기서 이어 붙는다', () => {
+  const half = rec('h', { parent: 'a', kind: 'edit', marks: 2, half: true }); const off = (j: any, s = ME) => recActions(j, s).filter((x) => x.off).map((x) => x.id); const inset = (on: boolean) => ({ ...half, result: { ...half.result, finish: { inset: { on, inside: 6, outside: 0 } } } });
+  assert.deepEqual(off(half), ['angle', 'same', 'compare']); assert.match(recActions(half, ME).find((x) => x.id === 'same')!.off!, /아직 이어 붙이지 않은 그림이에요\. 만든 PC 에서 열면/); assert.deepEqual(off(half, { ...ME, mine: false }), ['same'], '팀 그림도 같다');
+  assert.deepEqual([off(inset(true)), off(inset(false)), off(rec('w', { parent: 'a', kind: 'edit' })), off({ ...half, status: 'failed' })], [[], [], [], []], '이어 붙였거나 붙일 것이 없는 그림');
+  assert.equal(recSentence(half, () => '거실'), '“거실”에서 2곳을 고쳤어요. 표시한 곳만 이어 붙이는 일이 남았어요.'); assert.equal(recSentence(inset(true), () => '거실'), '“거실”에서 2곳을 고쳤어요.');
 });
 test('해가 다르면 해까지 적고, 다른 해의 같은 날과 한 묶음이 되지 않는다', () => {
   const g = recGraph([{ ...rec('a', {}), createdAt: new Date(2025, 10, 5, 19).toISOString() }, { ...rec('b', {}), createdAt: new Date(2026, 10, 5, 19).toISOString() }], name);

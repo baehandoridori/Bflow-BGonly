@@ -24,7 +24,7 @@ test('노이즈를 뺀 그림이었으면 조각도 빼서 끼운다', async () 
   await insetJob({ ...D, clean }, EDIT_JOB); assert.equal(n, 0); await insetJob({ ...D, clean }, { ...EDIT_JOB, summary: { edit: { ...EDIT, clean: true } } }); assert.equal(n, 1);
 });
 test('원본이 이 PC 에 없거나 저장하지 못하면 까닭을 말한다', async () => {
-  await assert.rejects(insetJob({ ...D, read: async () => null }, EDIT_JOB), /만든 PC 에서 열면 끼워져요/);
+  await assert.rejects(insetJob({ ...D, read: async () => null }, EDIT_JOB), /만든 PC 에서 열면 표시한 곳만 이어 붙여요/);
   await assert.rejects(insetJob({ ...D, set: async () => ({ ok: false, message: '디스크가 꽉 찼어요.' }) }, EDIT_JOB), /디스크가 꽉 찼어요/);
 });
 
@@ -144,6 +144,22 @@ test('새로 더한 참고 그림만 보내고, 한 번 보낸 것은 다시 보
   assert.equal(world.lastEdit.images.length, 2); assert.equal(world.lastEdit.previews.refs.length, 1); assert.match(world.lastEdit.note.whole, /참고 그림 1: 이 소파처럼/); assert.equal(world.lastEdit.edit.whole, ''); assert.deepEqual(world.lastEdit.summary.from.refs, ['r1']);
   put({ marks: [pin('창문을 크게')] }, make.getState().job.id); await go(); assert.equal(world.lastEdit.images.length, 1);
 });
+test('참고 그림에 적은 말을 고치면 그 그림을 고친 말과 함께 한 번 더 보낸다. 지우기만 했으면 보내지 않는다', async () => {
+  const app = await startApp(); const make = app.useBaeMake; const g = () => make.getState(); g().set('request', '거실'); make.setState({ refs: [{ id: 7, src: 'data:x', note: '이 소파처럼', img: {}, jobId: 'r1' }, { id: 8, src: 'data:y', note: '이 색으로', img: {} }] });
+  await g().submitOrder(); await g().draw(); const was = g().job; const fresh = (id: string) => app.baeNewRefs(id).map((r: any) => r.id); assert.deepEqual(fresh(was.id), []);
+  g().setRefNote(7, '이 소파의 천만'); g().setRefNote(8, ''); assert.deepEqual([fresh(was.id), app.baeDraftChanges(was.id).map((c: any) => c.text)], [[7], ['참고 그림']]);
+  app.useBaeMarks.getState().put(was.id, { marks: [pin('소파를 바꿔 줘')] }); await app.useBaeFix.getState().go(app.fixTargetOfActive(was)); assert.equal(world.lastEdit.images.length, 2); assert.match(world.lastEdit.note.whole, /참고 그림 1: 이 소파의 천만/);
+  assert.deepEqual([fresh(g().job.id), app.baeDraftChanges(g().job.id)], [[], []], '한 번 보낸 말은 다시 보내지 않는다');
+});
+test('기준 배경에 적은 말이나 자른 자리, 투시, 그림체 기준만 바꿔도 바꾼 재료로 세고 주문서부터 다시 쓴다', async () => {
+  const app = await startApp(); const make = app.useBaeMake; const g = () => make.getState(); const sw = { auto: null, off: [], add: [] }; const base = { id: 3, src: 'data:b', w: 2048, h: 1152, note: '소파 쪽', parts: [], sw };
+  g().set('request', '거실'); make.setState({ bases: [base], kind: 'same' }); await g().submitOrder(); await g().draw(); const was = g().job; const told = () => app.baeDraftChanges(was.id).map((c: any) => c.text); const now = (p: object) => make.setState({ bases: [{ ...base, ...p }] });
+  now({ sw: { ...sw, auto: ['#ffffff'] } }); assert.deepEqual(told(), [], '색 견본은 나중에 저절로 골라진다');
+  for (const p of [{ note: '창문 쪽' }, { parts: [{ x0: 0.1, y0: 0.1, x1: 0.4, y1: 0.5, name: '소파' }] }, { sw: { ...sw, add: ['#AA0000'] } }]) { now(p); assert.deepEqual(told(), ['기준 배경'], JSON.stringify(p)); } now({}); assert.deepEqual(told(), []);
+  g().setPersp('1p'); assert.deepEqual(told(), ['투시']); g().setPersp('auto'); assert.deepEqual(told(), []);
+  now({ note: '창문 쪽' }); world.calls.length = 0; const t = app.fixTargetOfActive(was); assert.deepEqual([app.fixViewOf(t, { rows: [], rate: 1400, usual: BAE_MEASURED, busy: '' }).go.ok, app.fixPlanOf(t).scope], [true, 'all']); await app.useBaeFix.getState().go(t);
+  assert.deepEqual(did(), ['order', 'draw']); assert.deepEqual(g().job.edit.changed, ['기준 배경']); assert.deepEqual(app.baeDraftChanges(g().job.id), []);
+});
 test('시간대만 바꾸면 지금 그림을 보고 전체를 다시 그리고, 그 재료는 새 그림의 것이 된다', async () => {
   const { app, make, was, go } = await drawnApp(); make.getState().setTime('night'); await go(); const { job } = make.getState();
   assert.deepEqual(did(), ['edit']); assert.deepEqual([world.lastEdit.edit.scope, world.lastEdit.edit.changed], ['all', ['시간대: 낮 → 밤']]); assert.match(world.lastEdit.note.whole, /시간대를 낮에서 밤으로 바꿔 줘/); assert.equal(world.lastEdit.summary.timeLabel, '밤');
@@ -210,10 +226,23 @@ test('이어 붙이는 중인 그림을 기록에서 열어도 한 번만 붙인
 test('한 건 보기: 고친 그림에는 짚은 곳과 적은 말, 바꾼 재료, PD 가 알아들은 말이 나온다', async () => {
   const app = await startApp(); const see = (r: any) => app.jobViewProps(r, 1400, null, {}); const marks = [{ n: 1, kind: 'pin', x: 0.3, y: 0.4, say: '간판을 지워 줘' }, { n: 2, kind: 'loop', x: 0.7, y: 0.5, r: 0.1, say: '', keep: true }];
   const edit = { v: 1, scope: 'marks', by: 'picture', marks, whole: '조금 더 밝게', changed: ['시간대를 노을로'], heard: '간판 하나를 지워요.' };
-  const v = see(doneRecord(undefined, { kind: 'edit', summary: { request: '옥상', edit }, images: { result: 'https://x/r.jpg', roughNotes: 'https://x/m.jpg' }, pd: { prompt: 'EDIT', notesKo: ['간판 하나를 지워요.'] } }));
+  const inset = (on: boolean) => ({ w: 2048, h: 1152, finish: { inset: { on, inside: 6, outside: 0 } } });
+  const v = see(doneRecord(undefined, { kind: 'edit', result: inset(true), summary: { request: '옥상', edit }, images: { result: 'https://x/r.jpg', roughNotes: 'https://x/m.jpg' }, pd: { prompt: 'EDIT', notesKo: ['간판 하나를 지워요.'] } }));
   assert.deepEqual([v.fix.title, v.fix.marks.map((m: any) => [m.id, m.say, !!m.keep]), v.fix.whole, v.fix.changed, v.fix.heard], ['표시한 곳만 고쳤어요', [['e1', '간판을 지워 줘', false], ['e2', '', true]], '조금 더 밝게', ['시간대를 노을로'], '간판 하나를 지워요.']);
   // 알아들은 말은 한 번만 (PD 메모로 또 적지 않는다). 새 주문서가 없으니 PD 글 칸에는 그림 모델에게 보낸 글뿐이다. 참고 그림이 없으면 그 묶음도 없다
   assert.deepEqual([v.pd.summary, v.pd.notes, v.pd.prompt, v.orderPane, v.mat.refMax, v.mat.refsLabel], ['', [], 'EDIT', null, 0, '참고']);
   const o = see(doneRecord(undefined, { summary: { request: '옥상', edit: { ...edit, scope: 'all', by: 'order' } } })); assert.equal(o.fix.title, '그림 전체를 다시 그렸어요'); assert.ok(o.orderPane.summary);
-  assert.equal(see(doneRecord()).fix, null);
+  assert.equal(see(doneRecord()).fix, null); assert.equal(see(doneRecord(undefined, { kind: 'edit', result: inset(false), summary: { edit } })).fix.title, '새로 그린 그림 전체를 보고 있어요', '바꿔 볼 수 있다: 지금 보이는 것을 말한다');
+});
+test('한 건 보기: 표시한 곳만 이어 붙이기 전이면 고쳤다고 하지 않고, 저장하거나 이어 만들 수 없다. 원본이 있는 PC 에서는 여기서 붙인다', async () => {
+  const app = await startApp(); const no = () => undefined; const DO = ['onSave', 'onSaveAs', 'onNoise', 'onLock', 'onUpscale', 'onUseBase', 'onLayers', 'onAngle']; const did = (v: any) => DO.filter((k) => v[k]);
+  const all = { backLabel: '기록으로', onBack: no, review: null, saves: { fhd: [1920, 1080], side: true }, ...Object.fromEntries(DO.map((k) => [k, no])) }; const edit = { v: 1, scope: 'marks', by: 'picture', marks: [{ n: 1, kind: 'pin', x: 0.3, y: 0.4, say: '간판을 지워 줘' }], whole: '' };
+  const rec = (finish?: object) => doneRecord('h', { kind: 'edit', summary: { request: '옥상', edit }, images: { result: 'https://x/r.jpg' }, result: { w: 2048, h: 1152, ...(finish ? { finish } : {}) } }); const see = (r: any, away = false) => app.jobViewProps(r, 1400, away ? null : 'blob:local', { ...all, away });
+  const v = see(rec()); assert.deepEqual([v.half.title, v.half.text, !!v.half.inset], ['아직 이어 붙이지 않은 그림이에요', '새로 그린 그림 전체가 보여요. 표시 밖도 조금 달라요.', true]); assert.deepEqual([did(v), !!v.saves, v.result.tools, v.fix.title, v.backLabel], [[], false, null, '아직 이어 붙이지 않았어요', '기록으로']);
+  const far = see(rec(), true).half; assert.deepEqual([far.why, far.inset], ['이 PC 에 원본이 없어요. 만든 PC 에서 열면 표시한 곳만 이어 붙여요.', null]);
+  const ok = see(rec({ inset: { on: true, inside: 6, outside: 0 } })); assert.deepEqual([ok.half, did(ok), ok.fix.title], [null, DO, '표시한 곳만 고쳤어요']); assert.ok(ok.result.tools && ok.saves); assert.equal(see(doneRecord()).half, null);
+});
+test('팀 기록에서 연 내 예전 그림도 이어 붙이면 그 줄이 바로 다 된 그림이 된다 (내 목록에는 없는 그림)', async () => {
+  const app = await startApp(); const edit = { v: 1, scope: 'marks', by: 'picture', marks: [{ n: 1, kind: 'pin', x: 0.3, y: 0.4, say: '간판을 지워 줘' }], whole: '' }; app.useBaeTeam.setState({ rows: [doneRecord('old', { kind: 'edit', summary: { edit } })] });
+  await app.useBaeTools.getState().insetNow('old', edit); assert.deepEqual(app.useBaeTeam.getState().rows[0].result.finish.inset, { on: true, inside: 8.2, outside: 0 });
 });

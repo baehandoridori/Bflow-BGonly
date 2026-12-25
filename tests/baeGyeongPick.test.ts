@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { eulReul, hangulKeys } from '../src/shared/bae/hangulKeys.ts';
-import { baePlaceNameOf, baeTimeOf, type BaeLineJob } from '../src/shared/bae/lineage.ts';
+import { baePlaceNameOf, type BaeLineJob } from '../src/shared/bae/lineage.ts';
 import { materialSentence, pickGroups, pickMatch, pickToggle, type PickRow } from '../src/features/bae-gyeong/pick/pickModel.ts';
 
 const row = (o: Partial<PickRow> = {}): PickRow => ({ id: 'a', name: '', place: null, kind: '새 배경', by: '', said: '', at: 0, thumb: '', ...o });
@@ -23,10 +23,10 @@ test('지금 장소가 맨 위, 그다음은 최근에 만든 장소, 안 적은
   assert.deepEqual(pickGroups(rows, { q: '골', here: '거실', exclude: ['a'] }).map((x) => [x.title, x.rows.map((r) => r.id)]), [['골목', ['d']]]);
 });
 test('고른 차례', () => { assert.deepEqual(pickToggle(['a'], 'b', 3), ['a', 'b']); assert.deepEqual(pickToggle(['a', 'b'], 'a', 3), ['b']); assert.deepEqual(pickToggle(['a'], 'b', 1), ['b']); assert.deepEqual(pickToggle(['a', 'b', 'c'], 'd', 3), ['a', 'b', 'c']); });
-test('장소와 시간대는 줄을 따라 올라가 읽는다', () => {
+test('장소는 줄을 따라 올라가 읽는다', () => {
   const rec = (id: string, parentJobId: string | null, summary: object) => ({ id, parentJobId, summary }) as BaeLineJob;
-  const by = new Map([rec('a', null, { placeName: '골목', time: 'day' }), rec('b', 'a', {}), rec('c', 'b', { time: 'night' }), rec('d', 'c', { placeName: '거실' }), rec('x', 'y', {}), rec('y', 'x', {})].map((v) => [v.id, v]));
-  assert.deepEqual(['b', 'c', 'd', 'x', 'none'].map((i) => baePlaceNameOf(i, by)), ['골목', '골목', '거실', null, null]); assert.deepEqual(['b', 'c', 'd'].map((i) => baeTimeOf(i, by)), ['day', 'night', 'night']);
+  const by = new Map([rec('a', null, { placeName: '골목' }), rec('b', 'a', {}), rec('c', 'b', {}), rec('d', 'c', { placeName: '거실' }), rec('x', 'y', {}), rec('y', 'x', {})].map((v) => [v.id, v]));
+  assert.deepEqual(['b', 'c', 'd', 'x', 'none'].map((i) => baePlaceNameOf(i, by)), ['골목', '골목', '거실', null, null]);
 });
 test('재료를 한 문장으로', () => {
   assert.equal(materialSentence(['편의점 앞 저녁'], ['골목']), '“편의점 앞 저녁”을 기준으로, “골목”을 참고해서 그려요'); assert.equal(materialSentence([], ['골목', '거실']), '“골목”, “거실”을 참고해서 그려요');

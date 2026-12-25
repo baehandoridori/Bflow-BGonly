@@ -1,8 +1,10 @@
-/** 그림 아래 '더 하기'에 들어가는 일 (설계 5.3). 보이는 말과 누르면 할 일만 정한다. */
+/** 그림 아래 '더 하기'(설계 5.3)와 저장의 '다른 모양'(5.8)에 들어가는 일. 보이는 말과 누르면 할 일만 정한다. */
+import type { BaeSaveKind, BaeSavesView } from '../make/exportPictures';
 import type { BaeBenchActions, BaeResultToolsView } from './benchTypes';
+import { noRough } from './looks/looks.ts';
 
 export interface PicMenuItem {
-  id: 'upscale' | 'big' | 'noise' | 'lock' | 'layers' | 'angle' | 'same';
+  id: 'upscale' | 'big' | 'noise' | 'lock' | 'layers' | 'angle' | 'same' | BaeSaveKind;
   name: string; text: string;
   /** 켜고 끄는 일이면 지금 켜졌나 */
   on?: boolean;
@@ -22,4 +24,9 @@ export function moreItems(t: BaeResultToolsView, a: BaeBenchActions, whole: bool
   add(a.onAngle, { id: 'angle', name: '다른 각도로', text: '같은 곳을 다른 카메라에서 다시 그려요' });
   add(a.onUseBase, { id: 'same', name: '같은 장소 새 컷', text: '이 그림을 기준 배경으로 넣어요' });
   return out;
+}
+/** 다른 모양으로 저장하는 둘. 줄이기는 할 수 있을 때만, 나란히는 못 하는 까닭을 적어서. 할 수 있는 것이 하나도 없으면 비어 있다 */
+export function saveItems(v: BaeSavesView, go: (kind: BaeSaveKind) => void): PicMenuItem[] {
+  const one = (id: BaeSaveKind, name: string, text: string, off = false): PicMenuItem => ({ id, name, text, busy: '', off, go: () => go(id) });
+  return !v.fhd && !v.side && !v.far ? [] : [...(v.fhd ? [one('fhd', `${v.fhd.join('×')}으로`, '자르지 않고 크기만 줄여요')] : []), one('side', '러프와 나란히', v.side ? '러프와 그림을 한 장에 담아요' : noRough(v.far, '러프가 없는 그림이에요'), !v.side)];
 }

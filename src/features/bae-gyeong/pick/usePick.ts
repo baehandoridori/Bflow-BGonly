@@ -51,11 +51,12 @@ export function openPick(o: PickOptions, d?: PickDeps): Promise<PickedPicture[]>
 export const closePick = () => end([]);
 export const setPickTab = (tab: PickTab) => usePick.setState({ tab });
 
+const fullSay = (max: number) => `여기에는 ${max}장까지 넣을 수 있어요`;
 const know = (s: PickState, it: PickItem) => ({ known: { ...s.known, [it.id]: it } });
 export function choosePick(it: PickItem): void {
   const s = usePick.getState(); if (!s.open || s.busy) return;
   const sel = pickToggle(s.sel, it.id, s.open.max); const full = sel.length === s.sel.length && !sel.includes(it.id);
-  usePick.setState({ sel, ...know(s, it), error: full ? `여기에는 ${s.open.max}장까지 넣을 수 있어요` : '' });
+  usePick.setState({ sel, ...know(s, it), error: full ? fullSay(s.open.max) : '' });
   if (sel.includes(it.id) && !s.open.ids) void read(it.id).catch(() => undefined);
 }
 /** 두 번 누르거나 Enter: 아직 고른 것이 없거나 한 장만 넣는 자리면 이 그림을 바로 넣고, 여러 장을 골라 두었으면 그것들을 넣는다. */
@@ -70,8 +71,8 @@ export function addPickFiles(list: readonly Blob[]): void {
   if (s.open.ids) { usePick.setState({ error: '여기서는 기록에 있는 그림만 고를 수 있어요' }); return; }
   const files: PickFile[] = list.filter((f) => /^image\/(png|jpeg|webp|gif|bmp)$/.test(f.type)).map((file) => ({ id: `file:${++seq}`, name: pictureName(file), src: URL.createObjectURL(file), file }));
   if (!files.length) { usePick.setState({ error: '그림 파일만 넣을 수 있어요 (PNG · JPG · WEBP)' }); return; }
-  let sel = s.sel; for (const f of files) sel = pickToggle(sel, f.id, s.open.max);
-  usePick.setState({ files: [...files, ...s.files], sel, tab: 'file', error: '', known: { ...s.known, ...Object.fromEntries(files.map((f) => [f.id, f])) } });
+  let sel = s.sel; for (const f of files) sel = pickToggle(sel, f.id, s.open.max); const over = files.some((f) => !sel.includes(f.id));
+  usePick.setState({ files: [...files, ...s.files], sel, tab: 'file', error: over ? fullSay(s.open.max) : '', known: { ...s.known, ...Object.fromEntries(files.map((f) => [f.id, f])) } });
 }
 
 /** 고른 차례대로 읽어 돌려준다. 읽는 사이에 닫았으면 아무것도 들어가지 않는다. */

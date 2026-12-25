@@ -6,6 +6,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { build } from 'esbuild';
 import { deflateSync } from 'node:zlib';
+import { listenLocal } from './helpers/localServer.ts';
 
 // BAE경 메인 작업 흐름 (electron/bae/baeJobs.ts) 을 127.0.0.1 의 가짜 OpenAI 로: 주문서 → 장부 줄, 그림 → 중간 그림 → 원본 →
 // 장부 줄 → 기록 줄('그리는 중' → '완성'), 실패 · 그만두기 · 503 에도 멈추지 않고 기록이 남는다. 진짜 키 · 진짜 OpenAI 없음.
@@ -40,10 +41,7 @@ function server(mode: { image?: 'ok' | '503' | 'stall' }) {
       res.end(sse({ type: 'image_edit.completed', b64_json: PNG_1x1, usage: { input_tokens: 1600, output_tokens: 1631, input_tokens_details: { text_tokens: 300, image_tokens: 1300 } } }));
     });
   });
-  return new Promise<{ base: string; calls: string[]; bodies: string[]; close: () => void }>((resolve) => srv.listen(0, '127.0.0.1', () => {
-    const port = (srv.address() as { port: number }).port;
-    resolve({ base: `http://127.0.0.1:${port}/v1`, calls, bodies, close: () => { srv.closeAllConnections?.(); srv.close(); } });
-  }));
+  return listenLocal(srv).then((port) => ({ base: `http://127.0.0.1:${port}/v1`, calls, bodies, close: () => { srv.closeAllConnections?.(); srv.close(); } }));
 }
 
 async function harness(apiBase: string, idle?: number, finishWaitMs?: number) {
@@ -174,7 +172,7 @@ test('the draft on this PC belongs to the account that saved it', async () => {
   registerBaeJobsIpc({ ipc: { handle: (c: string, h: any) => handlers.set(c, h) }, getSessionOriginOrThrow: () => who, canUse: async () => true,
     jobs: {} as never, local, flushOutbox() {}, saveAs: async () => null });
   assert.deepEqual([...handlers.keys()].sort(), ['bae:abort', 'bae:active', 'bae:draft-clear', 'bae:draft-load', 'bae:draft-save', 'bae:draw', 'bae:draw-finish', 'bae:job-patch', 'bae:kit-load', 'bae:kit-save', 'bae:local-file', 'bae:online', 'bae:order',
-    'bae:result-set', 'bae:save-as', 'bae:save-auto', 'bae:save-folder', 'bae:tool-job'].sort());
+    'bae:result-set', 'bae:review-image', 'bae:save-as', 'bae:save-auto', 'bae:save-folder', 'bae:save-picture', 'bae:tool-job'].sort());
   await handlers.get('bae:draft-save')!(null, { data: { request: '작은 거실' }, images: { 'board_paint.png': new Uint8Array([1, 2, 3]) } }, 3);
   const mine = await handlers.get('bae:draft-load')!(null, 3);
   assert.deepEqual(mine.data, { request: '작은 거실' }); assert.deepEqual([...mine.images['board_paint.png']], [1, 2, 3]);

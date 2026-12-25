@@ -44,6 +44,14 @@ test('겹쳐 볼 러프는 주문서로 그린 그림의 것이다', () => {
   const jobs = [rec('a', 'new'), rec('e1', 'edit', 'a', 1, by('picture')), rec('up', 'upscale', 'e1', 2), rec('g', 'angle', 'a', 3), rec('g1', 'edit', 'g', 4, by('picture')), rec('f', 'edit', null, 5, by('picture'))];
   const see = (id: string) => roughOwner(id, new Map(jobs.map((j) => [j.id, j])))?.id ?? null;
   assert.deepEqual(['a', 'e1', 'up', 'g1', 'f', 'none'].map(see), ['a', 'a', 'a', 'g', null, null]);
+  const out = [rec('u', 'upscale', 'gone'), rec('e2', 'edit', 'u', 1, by('picture')), rec('i', 'import'), rec('d', 'denoise', 'i', 2)]; const up = (id: string) => roughOwner(id, new Map(out.map((j) => [j.id, j])));
+  assert.deepEqual([up('u'), up('e2'), up('d')], ['far', 'far', null], '따라 올라가다 목록 밖으로 나간 것과, 처음부터 러프가 없는 것은 다르다');
+});
+test('겹쳐 볼 러프가 목록 밖에 있으면 그렇게 넘긴다. 받은 목록에 없는 한 건을 열어 봐도 제 러프는 보인다', async () => {
+  const app = await startApp(); const see = (j: any, rows: any[]) => { const v = app.recordLooks(j, rows); return [v.under?.src ?? null, v.far ?? false]; }; const own = rec('a', 'new', null, 0, { images: { rough: '/r.jpg' }, result: { w: 2048, h: 1152 } }); const up = rec('u', 'upscale', 'a', 1, { images: {}, result: { w: 3840, h: 2160 } });
+  assert.deepEqual([see(own, []), see(up, [own, up]), see(up, [up]), see(rec('i', 'import', null, 0, { images: {}, result: {} }), [])], [['/r.jpg', false], ['/r.jpg', false], [null, true], [null, false]]);
+  const now = (from: string | null, rows: any[]) => { const v = app.activeLooks({ id: 'e', result: { w: 2048, h: 1152, variant: {} }, parentJobId: from, edit: { by: 'picture' }, fix: null, inputs: null }, rows); return [v.under?.src ?? null, v.far ?? false]; };
+  assert.deepEqual([now('a', [own]), now('a', []), now(null, [])], [['/r.jpg', false], [null, true], [null, false]], '막 고친 그림');
 });
 test('미는 손잡이의 키', () => { assert.deepEqual([compareKey(50, 'ArrowLeft'), compareKey(98, 'ArrowRight'), compareKey(50, 'Home'), compareKey(50, 'End'), compareKey(50, 'a')], [45, 100, 0, 100, null]); });
 

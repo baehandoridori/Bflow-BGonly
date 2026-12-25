@@ -14,7 +14,10 @@ import { useBaeStore, baeGw, type BaeTab } from './useBaeStore';
 import { ImportPick, type ImportTool } from './home/ImportPick';
 import { InkBoard } from './home/InkBoard';
 import { Workbench, type BaeStartKind } from './home/Workbench';
-import type { BaeDropView, BaeDropZone, BaeNowView, BaeRecordListProps, BaeReviewView } from './home/benchTypes';
+import type { BaeDropView, BaeDropZone, BaeJobViewProps, BaeNowView, BaeRecordListProps, BaeReviewActions } from './home/benchTypes';
+import { hasPng } from './make/exportPictures';
+import { savePng, saveShape } from './state/savePicture';
+import { bookMarks } from './state/bookMarks';
 import { recGraph } from './records/model';
 import { RecordList } from './records/RecordList';
 import type { RecordSideProps } from './records/RecordSide';
@@ -31,13 +34,15 @@ import { baeAdoptDraft, baeBoard, baeRecordEditBlock, baeWorking, readBaeDraft, 
 import { useBaeAfter } from './state/useBaeAfter';
 import { fileWaits, fixTargetOfActive, fixTargetOfFile, fixTargetOfRecord, useBaeFix, type BaeFixTarget } from './state/useBaeFix';
 import { marksOf, useBaeMarks } from './state/useBaeMarks';
+import { isBlankReview, readReview, reviewFixes, reviewTouched, useBaeReviews } from './state/useBaeReviews';
+import { keepReview } from './state/keepReview';
 import { useBaeLocal, useBaeTools, type BaeToolTarget } from './state/useBaeTools';
 import { baeUpParent, baeUpRunning, useBaeUpscale } from './state/useBaeUpscale';
 import { useBaePcCheck } from './state/useBaePcCheck';
 import { baeJobsMore, useBaeJobs, visibleBaeJobs } from './state/useBaeJobs';
 import { askBase } from './state/useBaeLine';
 import { BaeMakeLayer, useBenchUsual, useSeconds } from './state/BaeMakeLayer';
-import { KIND_LABEL, activeBench, activeRecord, activeRow, baeRecordTitle, fileBench, jobViewProps, nowText, recordBench, recordRow, reviewOf, stampPanelView, upscaleChild, upscaleChildFact, wonOf } from './state/baeViewModel';
+import { KIND_LABEL, activeBench, activeRecord, activeRow, baeRecordTitle, fileBench, jobViewProps, myReview, nowText, recordBench, recordRow, saveOfRecord, stampPanelView, upscaleChild, upscaleChildFact, wonOf } from './state/baeViewModel';
 import { useBaeAngle, baeAngleActiveTarget, baeAngleRecordTarget, baeLayersFromActive, baeLayersFromRecord } from './state/useBaeAngle';
 import type { AngleTarget } from './angle/controller';
 import { TeamRecords } from './records/TeamRecords';
@@ -57,6 +62,8 @@ function useLocalResult(jobId: string | null, updatedAt: string | null = null): 
   useEffect(() => { if (jobId) useBaeLocal.getState().ensure(jobId); }, [jobId, updatedAt]);
   return url;
 }
+/** 이 PC 에 원본이 없는 것을 확인했다 (물어본 뒤에야 안다) */
+const useAway = (jobId: string | null | undefined): boolean => useBaeLocal((s) => !!jobId && s.urls[jobId] === null);
 /** 표시한 곳만 끼우기 전에 앱이 꺼졌던 그림을 만든 PC 에서 열면, 저절로 한 번 이어 붙인다 (0원). */
 function useInsetOnOpen(rec: BaeJob | null, local: string | null, me: string | undefined) {
   const id = rec && local && rec.userId === me && baeNeedsInset(rec) ? rec.id : null; const tried = useRef(new Set<string>());
@@ -163,6 +170,7 @@ export default function BaeGyeongView() {
   // 다 그린 그림에서 고치기를 연 길 (단추 · 그림을 눌러서), 그림마다 찍어 둔 것, 보통 걸리는 시간과 돈
   const [fix, setFix] = useState<{ id: string; by: 'button' | 'picture' } | null>(null);
   const books = useBaeMarks((s) => s.books);
+  const reviews = useBaeReviews();   // 적던 검수
   const usual = useBenchUsual(rows, rate);
   // 작게 접었거나 다른 그림을 보는 동안 끝난 작업은, 한 번 볼 때까지 위에 한 줄로 알린다
   const folded = showActive && !make.makingBig;
@@ -171,7 +179,7 @@ export default function BaeGyeongView() {
   useEffect(() => { if (showActive && !folded) setSeen(nowKey); }, [showActive, folded, nowKey]);
   const benchRecord = withPd(filePic || showActive ? null : picked ?? (active ? null : rows[0] ?? null));
   const localBench = useLocalResult(benchRecord?.id ?? null, benchRecord?.updatedAt ?? null);
-  const awayBench = useBaeLocal((s) => !!benchRecord && s.urls[benchRecord.id] === null);   // 물어본 뒤에야 안다
+  const awayBench = useAway(benchRecord?.id);
   useInsetOnOpen(benchRecord, localBench, currentUser?.id);
   const recordPicked = withPd(rows.find((r) => r.id === recSel) ?? null);
   // 한 건의 PD 글: 처음 열 때와 그 줄이 바뀌었을 때만 받는다 (결과 판만 바꾼 줄도 PD 글은 그대로 보여 준다)
@@ -181,7 +189,7 @@ export default function BaeGyeongView() {
   useEffect(() => { if (recEditable && benchRecord) void baeAdoptDraft(benchRecord).catch(() => undefined); }, [recEditable, benchRecord?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (recordPicked) void jobs.loadDetail(recordPicked.id, recordPicked.updatedAt); }, [recordPicked?.id, recordPicked?.updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
   const localRec = useLocalResult(recordPicked?.id ?? null, recordPicked?.updatedAt ?? null);
-  useInsetOnOpen(recordPicked, localRec, currentUser?.id);
+  useInsetOnOpen(recordPicked, localRec, currentUser?.id); const awayRec = useAway(recordPicked?.id);
   // 팀 기록 한 건: 목록에서 빠져도(예: '도장 없음'에서 도장을 찍음) 연 채로 둔다
   const teamBase: BaeJob | null = recScope === 'team' && teamSel ? (team.rows.find((r) => r.id === teamSel) ?? team.details[teamSel] ?? null) : null;
   const teamDetail = teamBase ? team.details[teamBase.id] : undefined;
@@ -189,6 +197,7 @@ export default function BaeGyeongView() {
     ? (teamDetail && teamDetail.updatedAt >= teamBase.updatedAt ? teamDetail : { ...teamBase, pd: teamBase.pd ?? teamDetail?.pd, stampBy: teamBase.stampBy ?? teamDetail?.stampBy, stampNote: teamBase.stampNote ?? teamDetail?.stampNote })
     : null;
   const localTeam = useLocalResult(teamPicked && teamPicked.userId === currentUser?.id ? teamPicked.id : null, teamPicked?.updatedAt ?? null);
+  useInsetOnOpen(teamPicked, localTeam, currentUser?.id); const awayTeam = useAway(teamPicked?.id);
   useEffect(() => { if (teamPicked) { void useBaeTeam.getState().loadDetail(teamPicked.id, teamPicked.updatedAt); void useBaeTeam.getState().loadHistory(teamPicked.id); } }, [teamPicked?.id, teamPicked?.updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (recordPicked) void useBaeTeam.getState().loadHistory(recordPicked.id); }, [recordPicked?.id, recordPicked?.updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
   // 검수자에서 빠지면 곧바로 팀 기록을 닫는다 ('members' 신호 → 권리 다시 읽기)
@@ -385,25 +394,17 @@ export default function BaeGyeongView() {
     loading: jobs.loading && !jobs.loaded, error: jobs.error, onRetry: () => { void jobs.load(true); }, emptyText: '위의 새 배경 만들기로 시작하면 여기에 쌓여요.',
     more: baeJobsMore(jobs) ? { onMore: () => { void jobs.loadMore(); }, loading: jobs.loadingMore, label: '더 오래된 그림 불러오기' } : null, recent: jobs.total > jobs.rows.length, ...own,
   });
-  const saveAs = async (id: string, title: string) => {
-    try {
-      const name = `BAE경_${title.replace(/[\\/:*?"<>|]/g, '').slice(0, 40) || id.slice(0, 8)}.png`;
-      const where = await baeGw().saveAs(id, name);
-      if (where) toast.success('저장했어요'); else if (where === null && !window.baeGyeongAPI) toast.message('테스트 모드에서는 파일로 저장하지 않아요.');
-    } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
-  };
-  const saveReview = async (j: BaeJob, v: BaeReviewView) => {
-    useBaeJobs.getState().putLocal({ ...j, selfReview: { ...v }, updatedAt: new Date().toISOString() });
-    try { await baeGw().jobPatch(j.id, j.status, { selfReview: { ...v } }); toast.success('검수를 남겼어요'); }
-    catch (e) { useBaeJobs.getState().putLocal(j); toast.error(e instanceof Error ? e.message : String(e)); }
+  /** 기록 한 건을 파일로: 원래 크기 그대로, 또는 다른 모양으로 */
+  const savesFor = (j: BaeJob): Pick<BaeJobViewProps, 'saves' | 'onSave' | 'onSaveAs'> => {
+    if (!hasPng(j)) return {}; const t = saveOfRecord(j, rows);
+    return { saves: t.saves, onSave: () => { void savePng(t.id, t.title); }, onSaveAs: (kind) => { void saveShape(kind, t); } };
   };
   /** 팀 기록 한 건 (검수자): 도장 칸이 오른쪽에. 다른 사람의 원본은 이 PC 에 없어서 PNG 저장 · 다듬기는 내 작업일 때만. */
   const teamJobView = (j: BaeJob) => {
     const mine = j.userId === currentUser?.id;
     const p = jobViewProps(j, rate, mine ? localTeam : null, {
-      backLabel: '팀 기록으로', onBack: () => { setTeamSel(null); setFocusComment(null); },
-      onSave: mine ? () => { void saveAs(j.id, j.name ?? ''); } : undefined,
-      review: null,
+      backLabel: '팀 기록으로', onBack: () => { setTeamSel(null); setFocusComment(null); }, away: !mine || awayTeam,
+      ...(mine ? savesFor(j) : {}), review: null,
       onNoise: mine ? () => noiseFor(targetOf(j), localTeam, j, j.name ?? '') : undefined,
       onLock: mine ? () => { const t = targetOf(j); if (t) void tools.toggleLock(t); } : undefined,
       onUpscale: mine ? () => upscaleRecord(j, localTeam, j.name ?? '') : undefined,
@@ -440,9 +441,10 @@ export default function BaeGyeongView() {
   const activeRec = active ? rows.find((r) => r.id === active.id && r.status === 'done') : undefined;
   const mine = !!benchRecord && benchRecord.userId === currentUser?.id;
   const bench = filePic ? fileBench(filePic, { rate, usual, rows }) : showActive && active
-    ? activeBench({ rate, usual, seconds: sec, rows, toolBusy: tools.busy[active.id], upBusy: upParent === active.id, fix: fix?.id === active.id ? fix.by : null, review: activeRec ? reviewOf(activeRec) : null })
+    ? activeBench({ rate, usual, seconds: sec, rows, toolBusy: tools.busy[active.id], upBusy: upParent === active.id, fix: fix?.id === active.id ? fix.by : null })
     : benchRecord ? recordBench(benchRecord, rate, localBench, { mine, usual, rows, away: awayBench, toolBusy: tools.busy[benchRecord.id], upBusy: upParent === benchRecord.id,
       edit: recEditable ? { onStarted: () => setSelId(null), usual } : undefined }) : null;
+  const reviewing = bench?.stage === 'reviewing';
   const activeTarget: BaeToolTarget | null = showActive && active?.result ? { jobId: active.id, variant: active.result.variant, hasLock: active.result.hasLock } : null;
   const reviewed = showActive ? activeRec : mine ? benchRecord : null;
   const now: BaeNowView | null = active && (!showActive || folded) && (working || active.phase === 'ordered' || seen !== nowKey)
@@ -476,6 +478,24 @@ export default function BaeGyeongView() {
     toTop();
   };
 
+  // ── 그 자리에서 검수하기 (만든 사람만, 다 그린 그림에서) ──
+  const openReview = (j: BaeJob) => reviews.open(j.id, readReview(j.selfReview));
+  const reviewOn = (j: BaeJob): BaeReviewActions => ({
+    onOpen: () => openReview(j),
+    onEdit: (p) => reviews.put(j.id, p),
+    onSave: () => { const d = reviews.drafts[j.id]; if (d && (!isBlankReview(d) || bench?.review?.saved)) void keepReview(j.id, (showActive ? active?.result?.url : localBench) ?? j.images.result ?? null); },
+    onStop: () => {
+      const d = reviews.drafts[j.id]; reviews.drop(j.id);
+      if (d && reviewTouched(j.selfReview, d)) toast('적던 검수를 비웠어요', { action: { label: '되돌리기', onClick: () => useBaeReviews.getState().open(j.id, d) } });
+    },
+    // 바로 고칠 수 있는 그림에서만. 고칠 곳에 이미 찍은 것 뒤에 붙이고, 적던 검수는 그대로 둔다
+    onFix: bench?.mend ? () => {
+      const { marks, left } = reviewFixes(marksOf(books, j.id), reviews.drafts[j.id]?.marks ?? []);
+      useBaeMarks.getState().put(j.id, { marks }); reviews.close(j.id); if (j.id === active?.id) setFix({ id: j.id, by: 'button' });
+      if (left) toast(`고칠 곳은 한 번에 ${BAE_MARK.MAX}곳까지라 ${left}곳은 옮기지 못했어요`);
+    } : undefined,
+  });
+
   /** 기록에서 고른 그림으로 시작하는 다음 일 (오른쪽 칸) */
   const recAct: RecordSideProps['onAct'] = (act, j) => {
     const way = recWay(act, j, { active: active?.id ?? null, me: currentUser?.id ?? null, listed: (id) => rows.some((r) => r.id === id) });
@@ -502,6 +522,7 @@ export default function BaeGyeongView() {
     else void tools.toggleNoise(targetOf(j)!);
   };
 
+  const recReview = recordPicked && myReview(recordPicked, recordPicked.userId === currentUser?.id).review;
   return (
     <div className="bae-root bae-page" data-bae-tab={activeTab}>
       <nav className="bae-tabs" aria-label="BAE경 안의 화면">
@@ -525,7 +546,7 @@ export default function BaeGyeongView() {
           loading={jobs.loading && !jobs.loaded}
           now={now}
           folded={folded}
-          book={{ marks: marksOf(books, bench?.id), whole: (bench && books[bench.id]?.whole) || '', ink: bench ? books[bench.id]?.ink : undefined }}
+          book={reviewing ? { marks: reviews.drafts[bench.id]?.marks ?? [], whole: '' } : { marks: marksOf(books, bench?.id), whole: (bench && books[bench.id]?.whole) || '', ink: bench ? books[bench.id]?.ink : undefined }}
           drop={dropView}
           actions={{
             onEditMat: () => { if (active?.kind === 'angle') reopenAngle(); else make.openMaterial(); },
@@ -536,16 +557,18 @@ export default function BaeGyeongView() {
             onFix: () => { if (active) setFix({ id: active.id, by: 'button' }); },
             onBook: (next, added) => {
               if (!bench) return;
-              useBaeMarks.getState().put(bench.id, next);
+              if (reviewing) { if (next.marks) reviews.put(bench.id, { marks: next.marks }); return; }
+              bookMarks(bench.id, next);
               if (added && bench.stage === 'done') setFix({ id: bench.id, by: 'picture' });
             },
             onMend: mend,
             onInk: ink,
             onRewind: rewind,
-            onSave: () => { if (bench) void saveAs(bench.id, bench.title); },
+            onSave: !showActive && benchRecord && !hasPng(benchRecord) ? undefined : () => { if (bench) void savePng(bench.id, bench.title); },
+            onSaveAs: (kind) => { if (bench?.saves) void saveShape(kind, { id: bench.id, title: bench.title, saves: bench.saves, src: showActive ? null : benchRecord?.images.result ?? null }); },
             // 크게 보기: 작업판 그대로 두고 확대 보기 (휠 · 끌기 · 작은 지도 · 원본 크기)
             onZoom: (src) => { if (bench) zoom.open({ src, alt: bench.pic.alt, title: bench.title }); },
-            onReview: reviewed ? (v) => { void saveReview(reviewed, v); } : undefined,
+            review: reviewed ? reviewOn(reviewed) : undefined,
             onNoise: () => { if (activeTarget) void tools.toggleNoise(activeTarget); else noiseFor(targetOf(benchRecord), localBench, benchRecord, bench?.title ?? ''); },
             onLock: () => { const t = activeTarget ?? targetOf(benchRecord); if (t) void tools.toggleLock(t); },
             onUpscale: () => {
@@ -567,8 +590,8 @@ export default function BaeGyeongView() {
         : <TeamRecords scope={scopeSeg} rate={rate} actorId={currentUser.id} busy={working} picked={teamAt} onPick={setTeamAt} onOpen={openRec} onZoom={bigger} onAct={recAct} />)}
       {activeTab === 'records' && !(recScope === 'team' && access.canReview) && (recordPicked
         ? <JobView {...withUpscaleFact(jobViewProps(recordPicked, rate, localRec, {
-          backLabel: '기록으로', onBack: () => { setRecSel(null); setFocusComment(null); }, onSave: () => { void saveAs(recordPicked.id, recordPicked.name ?? ''); },
-          review: recordPicked.userId === currentUser?.id && recordPicked.status === 'done' ? { value: reviewOf(recordPicked), onSave: (v) => { void saveReview(recordPicked, v); } } : null,
+          backLabel: '기록으로', onBack: () => { setRecSel(null); setFocusComment(null); }, away: awayRec, ...savesFor(recordPicked),
+          review: recReview ? { v: recReview, onEdit: () => { setTab('bench'); pickRecord(recordPicked.id); openReview(recordPicked); } } : null,
           onNoise: () => noiseFor(targetOf(recordPicked), localRec, recordPicked, recordPicked.name ?? ''),
           onLock: () => { const t = targetOf(recordPicked); if (t) void tools.toggleLock(t); },
           onUpscale: () => upscaleRecord(recordPicked, localRec, recordPicked.name ?? ''),

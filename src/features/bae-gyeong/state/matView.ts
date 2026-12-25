@@ -8,7 +8,7 @@ import type { BaeJob } from '@/shared/bae/jobs';
 import type { BaeFactView, BaeMatEditView, BaeMatPaneView } from '../home/benchTypes';
 import { matSource } from './matSource';
 import { pickBases, pickRefs } from './pickFor';
-import { namePlace } from './placeName';
+import { namePlace, placeAsk } from './placeName';
 import { fixPlanOf, type BaeFixTarget } from './useBaeFix';
 import { baeBoard, baeDraftFollows, baeNewRefs, baeResumeAsk, useBaeMake } from './useBaeMake';
 
@@ -41,7 +41,7 @@ function editOf(jobId: string | null, t: BaeFixTarget | null, facts: BaeFactView
     rough: { src: roughShot(), sub: n ? `빨간 메모 ${n}개` : '', onOpen: s.openBoard },
     refs: s.refs.map((r, i) => ({ id: String(r.id), src: r.src, alt: `참고 그림 ${i + 1}`, note: r.note, fresh: fresh.has(r.id) })), refMax: 4,
     onAddRefs: (files) => { void s.addRefs(files); }, onPickRefs: () => { void pickRefs(); }, onRefNote: (id, note) => s.setRefNote(Number(id), note), onRemoveRef: (id) => s.removeRef(Number(id)), onEditRef: (id) => s.openImgEdit('ref', Number(id)),
-    placeName: s.placeName, onPlaceName: s.setPlaceName, onPlaceNameDone: () => { if (jobId) void namePlace(jobId, useBaeMake.getState().placeName); },
+    placeName: s.placeName, placeAsk: placeAsk(s.bases), onPlaceName: s.setPlaceName, onPlaceNameDone: () => { if (jobId) void namePlace(jobId, useBaeMake.getState().placeName); },
     place: s.place, places: PLACES, onPlace: (id) => s.setPlace(id as PlaceId),
     time: s.time, times: TIMES, onTime: s.setTime, timeSay: !t || !timeTurned(t) ? '' : tintOf(t) ? '그림에는 색만 얹어 봤어요 (0원). 그리면 빛과 그림자까지 바뀌어요.' : '그리면 빛과 그림자까지 바뀌어요.',
     request: s.request, onRequest: s.setRequest,

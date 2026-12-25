@@ -87,7 +87,7 @@ function MatEdit({ v, onUndo }: { v: BaeMatEditView; onUndo: (() => void) | null
 
       <div className="bae-mp-field">
         <label className="bae-label" htmlFor={`${id}n`}>장소 이름</label>
-        <input id={`${id}n`} className="bae-input" value={v.placeName} maxLength={40} placeholder="예) 편의점 앞, 거실" title="기록에서 같은 곳끼리 모아 볼 때 써요" onChange={(e) => v.onPlaceName(e.target.value)} onBlur={v.onPlaceNameDone}
+        <input id={`${id}n`} className="bae-input" value={v.placeName} maxLength={40} placeholder={v.placeAsk} title="기록에서 같은 곳끼리 모아 볼 때 써요" onChange={(e) => v.onPlaceName(e.target.value)} onBlur={v.onPlaceNameDone}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur(); }} />
       </div>
       <div className="bae-mp-field">

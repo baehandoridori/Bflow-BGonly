@@ -17,7 +17,7 @@ export function picKindOf(j: Pick<BaeJob, 'kind' | 'pd' | 'summary'>): BaePicKin
 /** carry: 앞서 적은 말을 어디에 이어 보내나 — orders = 새 주문서의 '이전 수정', request = 설명에 넣기(러프가 바뀌면 주문서가 이어 가지 않는다) */
 export interface FixRoute { by: 'picture' | 'order'; carry: 'orders' | 'request' | null; note: string | null }
 /** 주문서부터 다시 써야 하는 재료. 시간대와 참고 그림은 지금 그림을 보고도 바꿀 수 있다 (진짜 모델로 시험해 정했다, 설계 7.4). */
-const REWRITE: readonly BaeMatField[] = ['rough', 'request', 'bases', 'place'];
+const REWRITE: readonly BaeMatField[] = ['rough', 'request', 'bases', 'place', 'persp', 'style'];
 
 export function fixRoute(pic: BaePicKind, ask: { scope: 'marks' | 'all'; ink: boolean; changed: readonly BaeMatField[] }): FixRoute {
   if (pic === 'other' || ask.scope === 'marks' || !ask.changed.some((f) => REWRITE.includes(f))) return { by: 'picture', carry: null, note: null };

@@ -223,6 +223,7 @@ export class AngleController {
 
   /* ---------- 열기 (HTML agOpen · agSwitch · agHead · agLoad) ---------- */
   async open(t: AngleTarget, pend: Pending | null = null) {
+    if (this.closed) return;   // 고르는 사이에 창을 닫았다: 그림판은 벌써 다음 창의 것일 수 있다
     if (this.drawing) { this.toast('그리는 중이에요. 끝난 뒤에 해 주세요.'); return; }
     this.switchTo(t); await this.head(); if (this.t === t) await this.load(pend);
   }

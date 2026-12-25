@@ -65,8 +65,8 @@ test('stored zip: the same crc as zlib, UTF-8 names, json and md listed first, r
 
 test('which records go in: finished drawings of mine that are not hidden; reviewed = my review or a 좋아요 · 다시 stamp', () => {
   assert.equal(baeFeedbackReviewOf({ rate: '', good: '', bad: '' }), null, 'an empty review form is no review');
-  assert.deepEqual(baeFeedbackReviewOf(reviewed), { score: '좋음', problems: [], bad: '', good: '빛이 좋아요', want: '', marks: 0 });
-  assert.deepEqual(baeFeedbackReviewOf({ score: '다시', tags: ['투시', ' '], strokes: [1, 2], want: '더 밝게' }), { score: '다시', problems: ['투시'], bad: '', good: '', want: '더 밝게', marks: 2 }, 'the HTML review shape is read too');
+  assert.deepEqual(baeFeedbackReviewOf(reviewed), { score: '좋음', problems: [], bad: '', good: '빛이 좋아요', want: '', marks: 0, notes: [] });
+  assert.deepEqual(baeFeedbackReviewOf({ score: '다시', tags: ['투시', ' '], strokes: [1, 2], want: '더 밝게' }), { score: '다시', problems: ['투시'], bad: '', good: '', want: '더 밝게', marks: 2, notes: [] }, 'the HTML review shape is read too');
   assert.equal(baeFeedbackIsReviewed(job(1, { stamp: 'good' })), true);
   assert.equal(baeFeedbackIsReviewed(job(1, { stamp: 'again' })), true);
   assert.equal(baeFeedbackIsReviewed(job(1, { stamp: 'seen' })), false, '확인함 alone says nothing about the picture');
@@ -154,7 +154,7 @@ test('feedback.json item and feedback.md follow the HTML shape', () => {
   const it = baeFeedbackItem(j, 'r01_11111111', got, [{ slot: 'rough', label: '러프' }]);
   assert.equal(it.manual, 'v1.7'); assert.equal(it.size, '1536x1024'); assert.equal(it.time, '낮'); assert.equal(it.perspective, '1점 투시');
   assert.deepEqual(it.director, ['창가 쪽']); assert.deepEqual(it.pdNotes, ['창문 크게']); assert.equal(it.prompt, 'A classroom.');
-  assert.equal(it.reviewed, true); assert.deepEqual(it.review, { score: '다시', problems: [], bad: '창문이 휘었어요', good: '색이 좋아요', want: '', marks: 0 });
+  assert.equal(it.reviewed, true); assert.deepEqual(it.review, { score: '다시', problems: [], bad: '창문이 휘었어요', good: '색이 좋아요', want: '', marks: 0, notes: [] });
   assert.deepEqual(it.stamp, { stamp: 'again', label: '다시', note: '창문을 곧게', at: '2026-11-06T00:00:00Z' });
   assert.deepEqual(it.colorLock, { shown: 'locked', moved: 2 }); assert.equal(it.noise, null); assert.equal(it.tilt, 2);
   assert.deepEqual(it.files, { result: 'images/r01_11111111_result.png', refs: ['images/r01_11111111_ref1_preview.jpg'], otherLock: 'images/r01_11111111_result_before_lock.png' });

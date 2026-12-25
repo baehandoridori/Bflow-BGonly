@@ -6,6 +6,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { build } from 'esbuild';
+import { listenLocal } from './helpers/localServer.ts';
 
 // BAE경 모델 보관함 (electron/bae/model/modelStore.ts): 이 PC → 모델 창고(PC 폴더로 흉내) → Hugging Face(127.0.0.1 가짜 서버).
 // 진짜 모델 파일 · 진짜 Hugging Face 는 쓰지 않는다. 작은 가짜 모델 두 개로 확인값 · 거절 · 받기 순서를 본다.
@@ -35,10 +36,7 @@ function fakeHf(body: () => Buffer | null) {
     // 조각으로 나눠 보낸다 (받는 쪽이 이어 붙이며 재는지)
     let i = 0; const step = () => { if (i >= b.length) { res.end(); return; } res.write(b.subarray(i, i + 65536)); i += 65536; setImmediate(step); }; step();
   });
-  return new Promise<{ url: string; hits: string[]; close: () => void }>((resolve) => srv.listen(0, '127.0.0.1', () => {
-    const port = (srv.address() as { port: number }).port;
-    resolve({ url: `http://127.0.0.1:${port}/model.onnx`, hits, close: () => { srv.closeAllConnections?.(); srv.close(); } });
-  }));
+  return listenLocal(srv).then((port) => ({ url: `http://127.0.0.1:${port}/model.onnx`, hits, close: () => { srv.closeAllConnections?.(); srv.close(); } }));
 }
 
 const made: string[] = [];
@@ -197,8 +195,7 @@ test('the same model asked twice at once is fetched once, and both callers get p
 
 test('a stalled download stops after the quiet time instead of hanging', async () => {
   const srv = http.createServer((_req, res) => { res.writeHead(200, { 'Content-Length': GOOD_B.length }); res.write(GOOD_B.subarray(0, 1000)); /* 그 뒤로 조용 */ });
-  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
-  const url = `http://127.0.0.1:${(srv.address() as { port: number }).port}/m`;
+  const url = `http://127.0.0.1:${await listenLocal(srv)}/m`;
   try {
     const root = tmp('root');
     const { store } = await makeStore(root, null, url, { stallMs: 300 });

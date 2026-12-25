@@ -1,8 +1,10 @@
 // BAE경 '피드백 내보내기' (HTML v0.4.11 exportFeedback · askExport): 다음 매뉴얼 고침에 넘길 zip 하나.
 // 여기는 순수 계산만 — 어떤 기록을 넣을지, 기록마다 어떤 그림을 찾을지, feedback.json · feedback.md 글.
 // 그림을 읽고 zip 을 쓰는 것은 메인(electron/bae/baeFeedbackExport.ts)과 테스트 모드(previewGateway)가 한다.
-// 화면 · 메인 · node 시험이 그대로 읽게 값 import 가 없다 (jobs.ts 의 판 규칙 몇 줄을 아래에 같은 뜻으로 둔다).
+// 화면 · 메인 · node 시험이 그대로 읽는다.
 // @ts-ignore TS5097 — node --test 가 이 파일을 그대로 읽으므로 .ts 확장자가 있어야 한다(officeLive.ts 와 같다).
+import { readMarks } from './edit/marks.ts';
+// @ts-ignore TS5097
 import { baeJobVariant, baeVariantFile, BAE_BASE_VARIANT_FILES, type BaeJob, type BaeJobKind, type BaeJobSummary, type BaeVariant } from './jobs.ts';
 
 export const BAE_FEEDBACK_MODES = ['reviewed', 'fresh', 'all'] as const;
@@ -48,12 +50,13 @@ const txt = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
 const txts = (v: unknown): string[] => (Array.isArray(v) ? v.map(txt).filter(Boolean) : []);
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
-/** 내가 남긴 검수 (HTML review: 점수 · 문제 · 아쉬운 점 · 좋았던 점 · 원하는 쪽 · 표시 수). 앱의 검수는 rate · good · bad. 아무것도 없으면 null. */
-export interface BaeFeedbackReview { score: string; problems: string[]; bad: string; good: string; want: string; marks: number }
+/** 내가 남긴 검수 (HTML review: 점수 · 문제 · 아쉬운 점 · 좋았던 점 · 원하는 쪽 · 표시 수). 앱의 검수는 rate · good · bad · marks(표시한 자리와 거기 적은 말). 아무것도 없으면 null. */
+export interface BaeFeedbackReview { score: string; problems: string[]; bad: string; good: string; want: string; marks: number; /** 번호마다의 말 */ notes: string[] }
 export function baeFeedbackReviewOf(selfReview: unknown): BaeFeedbackReview | null {
   const r = obj(selfReview);
-  const marks = Array.isArray(r.strokes) ? r.strokes.length : Math.max(0, Math.floor(num(r.marks) ?? 0));
-  const v: BaeFeedbackReview = { score: txt(r.rate) || txt(r.score), problems: txts(r.problems ?? r.tags), bad: txt(r.bad), good: txt(r.good), want: txt(r.want), marks };
+  const drawn = readMarks(r.marks);
+  const marks = drawn.length || (Array.isArray(r.strokes) ? r.strokes.length : Math.max(0, Math.floor(num(r.marks) ?? 0)));
+  const v: BaeFeedbackReview = { score: txt(r.rate) || txt(r.score), problems: txts(r.problems ?? r.tags), bad: txt(r.bad), good: txt(r.good), want: txt(r.want), marks, notes: drawn.map((m) => `${m.n}. ${m.say.trim() || '(말 없음)'}`) };
   return v.score || v.problems.length || v.bad || v.good || v.want || v.marks ? v : null;
 }
 /** 검수한 그림 = 내가 검수를 남겼거나 검수자가 좋아요 · 다시 도장을 찍은 그림 ('확인함'만 찍힌 것은 아직 아님). */
@@ -289,6 +292,7 @@ export function baeFeedbackMarkdown(head: BaeFeedbackHead, items: readonly BaeFe
       if (it.review.bad) md.push(`- 아쉬운 점: ${it.review.bad}`);
       if (it.review.good) md.push(`- 좋았던 점: ${it.review.good}`);
       if (it.review.want) md.push(`- 원하는 쪽: ${it.review.want}`);
+      if (it.review.notes.length) md.push(`- 표시한 곳: ${it.review.notes.join(' / ')}`);
     }
     if (it.stamp) md.push(`- 검수자 도장: ${it.stamp.label}${it.stamp.note ? ` · ${it.stamp.note}` : ''}`);
     const b = it.baseBackgrounds;
