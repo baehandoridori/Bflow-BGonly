@@ -14,7 +14,7 @@ import './bae-material.css';
 import './bae-image-edit.css';
 
 const PLACES: { id: BaePlace; label: string }[] = [{ id: 'auto', label: '자동' }, { id: 'interior', label: '실내' }, { id: 'exterior', label: '실외' }];
-const DIR_HELP = '이번 화만의 특별한 지시는 { }로 감싸 주세요. 개발자 지문이 되어 매뉴얼과 고정 문장보다 먼저 따라요. 예) {이번 화는 회상 장면이라 전체를 세피아 톤으로}';
+const DIR_HELP = '이번 화에서 꼭 지킬 말은 { }로 감싸 주세요. 매뉴얼과 고정 문장보다 먼저 따라요. 예) {이번 화는 회상 장면이라 전체를 세피아 톤으로}';
 const short = (t: string) => (t.length > 70 ? `${t.slice(0, 70)}…` : t);
 
 export function MaterialWindow(p: MaterialWindowProps) {
@@ -58,7 +58,7 @@ export function MaterialWindow(p: MaterialWindowProps) {
               <div className="bae-mt-dir" aria-live="polite">
                 {p.dirNotes.length > 0 ? (
                   <>
-                    <p className="bae-mt-dir-head">개발자 지문 {p.dirNotes.length}개</p>
+                    <p className="bae-mt-dir-head">꼭 지킬 말 {p.dirNotes.length}개</p>
                     <ul className="bae-mt-dir-list">{p.dirNotes.map((t, i) => <li key={i}>{short(t)}</li>)}</ul>
                     <p className="bae-hint">매뉴얼과 고정 문장보다 먼저 따라요</p>
                   </>
@@ -148,7 +148,7 @@ export function MaterialWindow(p: MaterialWindowProps) {
 
           <section className="bae-mgroup" aria-labelledby="bae-mt-ref-h">
             <div className="bae-mhead">
-              <p className="bae-mhead-name" id="bae-mt-ref-h">레퍼런스</p>
+              <p className="bae-mhead-name" id="bae-mt-ref-h">참고 그림</p>
               <span className="bae-mcount">{p.refs.length}/{p.refMax}</span>
               <button type="button" className="bae-btn bae-btn-ghost bae-btn-s bae-push" disabled={refFull} onClick={() => fileRef.current?.click()}><Plus size={14} aria-hidden="true" />넣기</button>
               <input
@@ -170,11 +170,11 @@ export function MaterialWindow(p: MaterialWindowProps) {
               <ul className="bae-mats">
                 {p.refs.map((r, i) => (
                   <li key={r.id} className="bae-mrow">
-                    <button type="button" className="bw-thumb bae-mt-pic" title="눌러서 그림 고치기" aria-label={`레퍼런스 ${i + 1} 그림 고치기`} onClick={() => p.onEditRef(r.id)}>
+                    <button type="button" className="bw-thumb bae-mt-pic" title="눌러서 그림 고치기" aria-label={`참고 그림 ${i + 1} 고치기`} onClick={() => p.onEditRef(r.id)}>
                       <img src={r.src} alt="" /><span className="bae-mt-pic-ic" aria-hidden="true"><PenLine size={11} /></span>
                     </button>
-                    <input className="bae-minput" type="text" value={r.note} onChange={(e) => p.onRefNote(r.id, e.target.value)} placeholder="이 그림에서 참고할 점" aria-label={`레퍼런스 ${i + 1} 설명`} />
-                    <button type="button" className="bae-ib" aria-label={`레퍼런스 ${i + 1} 빼기`} title="빼기" onClick={() => p.onRemoveRef(r.id)}><X size={16} aria-hidden="true" /></button>
+                    <input className="bae-minput" type="text" value={r.note} onChange={(e) => p.onRefNote(r.id, e.target.value)} placeholder="이 그림에서 참고할 점" aria-label={`참고 그림 ${i + 1} 설명`} />
+                    <button type="button" className="bae-ib" aria-label={`참고 그림 ${i + 1} 빼기`} title="빼기" onClick={() => p.onRemoveRef(r.id)}><X size={16} aria-hidden="true" /></button>
                   </li>
                 ))}
               </ul>

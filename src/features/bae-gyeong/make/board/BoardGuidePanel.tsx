@@ -112,8 +112,8 @@ export function BoardGuidePanel({ board, u, persp }: BoardGuidePanelProps) {
       <div className="bb-gp-how">
         <p className="bae-hint">{type === 'auto' ? GUIDE_AUTO_HINT : TOOL_TEXT.guide.desc}</p>
         {type !== 'auto' && (
-          <button type="button" className="bae-btn bae-btn-s bb-toggle" aria-pressed={u.tool === 'guide'} title={TOOL_TEXT.guide.title} onClick={() => board.setTool('guide')}>
-            <Move size={14} aria-hidden="true" />가이드 옮기기
+          <button type="button" className="bae-btn bae-btn-s bb-toggle" aria-pressed={u.tool === 'guide'} onClick={() => board.setTool('guide')}>
+            <Move size={14} aria-hidden="true" />투시선 옮기기
           </button>
         )}
       </div>

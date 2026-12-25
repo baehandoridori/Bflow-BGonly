@@ -335,8 +335,8 @@ export function baeMisfit(): string {
   const s = useBaeMake.getState(); const o = s.job?.order; if (!o) return '';
   if (!baeBoard().hasContent()) return '러프가 비어 있어요. 러프를 다시 넣어주세요.';
   if (baePlaceMisfits(o.place, s.bases)) return BAE_PLACE_MISFIT;
-  if (o.refIds.join(',') !== s.refs.map((r) => r.id).join(',')) return '레퍼런스가 바뀌어서, 주문서 속 그림 번호가 지금 레퍼런스와 맞지 않아요.\n\'주문서 만들기\'를 다시 눌러주세요. (설명 글만 고친 건 괜찮아요)';
-  if (o.picks.length !== (pickIds() || []).length) return '레퍼런스 이미지 예시 개수가 바뀌어서, 주문서 속 그림 번호가 지금 순서와 맞지 않아요.\n\'주문서 만들기\'를 다시 눌러주세요. (개수가 같으면 다른 예시로 바꿔 끼워도 돼요)';
+  if (o.refIds.join(',') !== s.refs.map((r) => r.id).join(',')) return '참고 그림이 바뀌어서, 주문서 속 그림 번호가 지금 참고 그림과 맞지 않아요.\n\'주문서 만들기\'를 다시 눌러주세요. (설명 글만 고친 건 괜찮아요)';
+  if (o.picks.length !== (pickIds() || []).length) return '그림체 예시 개수가 바뀌어서, 주문서 속 그림 번호가 지금 순서와 맞지 않아요.\n\'주문서 만들기\'를 다시 눌러주세요. (개수가 같으면 다른 예시로 바꿔 끼워도 돼요)';
   return '';
 }
 function pickIds(): string[] | null {
@@ -643,7 +643,7 @@ export const useBaeMake = create<MakeState>((set, get) => ({
   addRefs: async (files) => {
     const room = 4 - get().refs.length;
     const picked = files.filter((f) => /^image\/(png|jpeg|webp|gif|bmp)$/.test(f.type)).slice(0, Math.max(0, room));
-    if (!picked.length) { if (room <= 0) toast('레퍼런스는 4장까지 넣을 수 있어요'); return; }
+    if (!picked.length) { if (room <= 0) toast('참고 그림은 4장까지 넣을 수 있어요'); return; }
     const added: BaeRef[] = [];
     for (const f of picked) {
       const src = await new Promise<string>((resolve, reject) => { const fr = new FileReader(); fr.onload = () => resolve(String(fr.result)); fr.onerror = () => reject(fr.error); fr.readAsDataURL(f); });

@@ -54,7 +54,7 @@ test('말하는 차례', () => {
 test('PD가 읽는 것은 재료에 있는 것만', () => {
   const j = (inputs: object | null) => ({ inputs }) as any; const rough = { noteCount: 0 };
   assert.deepEqual(waitReads(j(null), true), []); assert.deepEqual(waitReads(j({ rough, place: null, refs: [] }), false), []);
-  assert.deepEqual(waitReads(j({ rough: { noteCount: 2 }, place: null, refs: [{}] }), true), ['빨간 메모 읽는 중', '레퍼런스 보는 중', '비슷한 팀 배경 찾는 중']);
+  assert.deepEqual(waitReads(j({ rough: { noteCount: 2 }, place: null, refs: [{}] }), true), ['빨간 메모 읽는 중', '참고 그림 보는 중', '비슷한 팀 배경 찾는 중']);
   assert.deepEqual(waitReads(j({ rough, place: { mode: 'base' }, refs: [] }), true), ['기준 배경 보는 중'], '기준 배경이 있으면 팀 배경은 찾지 않는다');
   assert.deepEqual(waitReads(j({ rough, place: { mode: 'sheet' }, refs: [] }), true), ['부품 시트 보는 중']);
 });

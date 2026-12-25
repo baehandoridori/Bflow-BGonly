@@ -142,7 +142,7 @@ export function ImageEditWindow(p: ImageEditWindowProps) {
     : null;
   const toolHint = tool === 'crop'
     ? '남길 곳을 네모로 끌어요. 다시 끌면 새로 골라요. Enter로 자르고, Esc는 네모만 지워요.'
-    : tool === 'pick' ? '그림에서 색을 누르면 그 색으로 칠해요.' : '가릴 곳을 붓으로 칠해요. 스포이드로 옆의 벽 · 바닥 색을 찍어 칠하면 자연스러워요.';
+    : tool === 'pick' ? '그림에서 색을 누르면 그 색으로 칠해요.' : '가릴 곳을 붓으로 칠해요. 색 집기로 옆의 벽 · 바닥 색을 집어 칠하면 자연스러워요.';
 
   return (
     <BaeWindow
@@ -238,7 +238,7 @@ export function ImageEditWindow(p: ImageEditWindowProps) {
                     <span className="bae-vh">직접 고르기</span>
                     <input type="color" value={color.toLowerCase()} onChange={(e) => { setColor(e.target.value.toUpperCase()); setTool('paint'); }} />
                   </label>
-                  <button type="button" className="bae-btn bae-btn-s" aria-pressed={tool === 'pick'} onClick={() => setTool(tool === 'pick' ? 'paint' : 'pick')}><Pipette size={14} aria-hidden="true" />스포이드</button>
+                  <button type="button" className="bae-btn bae-btn-s" aria-pressed={tool === 'pick'} onClick={() => setTool(tool === 'pick' ? 'paint' : 'pick')}><Pipette size={14} aria-hidden="true" />색 집기</button>
                 </div>
                 <label className="bae-ie-size">
                   <span className="bae-label">붓 굵기</span>
@@ -253,7 +253,7 @@ export function ImageEditWindow(p: ImageEditWindowProps) {
               {partsNote.warn ? <AlertTriangle size={16} aria-hidden="true" /> : <Info size={16} aria-hidden="true" />}<span>{partsNote.text}</span>
             </p>
           ) : null}
-          <p className="bae-hint">{p.kind === 'base' ? '고친 기준 배경은 색 견본을 다시 골라요.' : '고친 레퍼런스로 바꾸면 만들어 둔 주문서는 다시 만들어야 해요.'}</p>
+          <p className="bae-hint">{p.kind === 'base' ? '고친 기준 배경은 색 견본을 다시 골라요.' : '고친 참고 그림으로 바꾸면 만들어 둔 주문서는 다시 만들어야 해요.'}</p>
         </div>
       </div>
     </BaeWindow>

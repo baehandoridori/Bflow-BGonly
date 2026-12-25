@@ -5,6 +5,7 @@ import { BAE_STRIP_SRC, baeBoard, baeReswatch, baeWorking, useBaeMake } from './
 import { useBaeJobs } from './useBaeJobs';
 import { useBaeTools } from './useBaeTools';
 import { benchUsual, materialProps, styleEntries, stylePlaceHint } from './baeViewModel';
+import { pickRough } from './pickFor';
 import { useBaeStore } from '../useBaeStore';
 import { MaterialWindow } from '../windows/MaterialWindow';
 import { StyleWindow } from '../windows/StyleWindow';
@@ -63,13 +64,13 @@ function MakeWindows() {
     const i = at.kind === 'ref' ? s.refs.findIndex((r) => r.id === at.id) : s.bases.findIndex((b) => b.id === at.id);
     const pic = i < 0 ? null : at.kind === 'ref' ? { src: s.refs[i].src, note: s.refs[i].note, parts: 0 } : { src: s.bases[i].src, note: s.bases[i].note, parts: s.bases[i].parts.length };
     if (pic) {
-      const name = `${at.kind === 'ref' ? '레퍼런스' : '기준 배경'} ${i + 1}${pic.note.trim() ? ` (${pic.note.trim().slice(0, 24)})` : ''}`;
+      const name = `${at.kind === 'ref' ? '참고 그림' : '기준 배경'} ${i + 1}${pic.note.trim() ? ` (${pic.note.trim().slice(0, 24)})` : ''}`;
       return <ImageEditWindow key={`${at.kind}:${at.id}`} kind={at.kind} label={name} src={pic.src} parts={pic.parts} onApply={s.applyImgEdit} onClose={s.backFromImgEdit} />;
     }
   }
   // 그림 고치기 창에서 고치던 그림이 빠졌으면 재료 창으로 (빈 화면이 되지 않게)
   if (s.win === 'material' || s.win === 'imgedit') {
-    return <MaterialWindow {...materialProps({ onAddRefs: (files) => { void s.addRefs(files); }, isAdmin: settings.access.isAdmin, usual: benchUsual(useBaeJobs.getState().rows, rate) })} board={<BoardView board={baeBoard()} />} />;
+    return <MaterialWindow {...materialProps({ onAddRefs: (files) => { void s.addRefs(files); }, isAdmin: settings.access.isAdmin, usual: benchUsual(useBaeJobs.getState().rows, rate) })} board={<BoardView board={baeBoard()} onPick={() => { void pickRough(); }} />} />;
   }
   if (s.win === 'parts' && s.bases.length) {
     return (

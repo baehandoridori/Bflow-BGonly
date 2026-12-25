@@ -173,8 +173,8 @@ function Directions({ d }: { d: BaeOrderPaneView['director'] }) {
   if (!d?.ko.length) return null;
   const pair = d.en.length === d.ko.length;
   return (
-    <section className="bae-op-dir" aria-label="개발자 지문">
-      <p className="bae-op-h">개발자 지문<span className="bae-op-h-sub">매뉴얼과 고정 문장보다 먼저 따라요</span></p>
+    <section className="bae-op-dir" aria-label="꼭 지킬 말">
+      <p className="bae-op-h">꼭 지킬 말<span className="bae-op-h-sub">매뉴얼과 고정 문장보다 먼저 따라요</span></p>
       <ol className="bae-op-dir-list">{d.ko.map((t, i) => <li key={i}><span>{t}</span>{pair ? <span className="bae-op-dir-en">{d.en[i]}</span> : null}</li>)}</ol>
       {d.replacedKo.length ? <p className="bae-hint">지문 때문에 뺀 고정 문장: {d.replacedKo.join(' · ')}</p> : null}
     </section>

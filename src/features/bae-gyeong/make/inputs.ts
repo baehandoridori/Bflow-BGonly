@@ -212,7 +212,7 @@ export async function buildInputs(s: InputsSources, cache: InputsCache, key: str
   rough.notesText = n ? B.notesSummary(tilt ? levelMap(tilt, z) : null) : ''; rough.hasColor = B.hasColor();
   rough.painted = !guide && !s.photoLike && (B.paintShare ? B.paintShare() : 0) > 0.25;
   const refs: BaeInputItem[] = [];
-  for (const r of refsNow) { let it = cache.refs[String(r.id)]; if (!it) { it = await makeItem('ref', '레퍼런스', scaled(r.img, 1536), r.note); cache.refs[String(r.id)] = it; } it.note = r.note; refs.push(it); }
+  for (const r of refsNow) { let it = cache.refs[String(r.id)]; if (!it) { it = await makeItem('ref', '참고 그림', scaled(r.img, 1536), r.note); cache.refs[String(r.id)] = it; } it.note = r.note; refs.push(it); }
   if (!cache.base || cache.baseKey !== s.styleKey) { cache.base = await makeItem('style', '그림체 기준 (원경)', scaled(await loadImg(s.styleSrc), 1536)); cache.baseKey = s.styleKey; }
   if (cache.inputs && cache.inputs.rough && cache.inputs.rough.url) { const old = cache.inputs.rough.url; setTimeout(() => URL.revokeObjectURL(old), 15000); }
   const pl = hasBases(s) ? await placeItems(s.bases, cache) : s.place ? await s.place() : null; const place = pl ? Object.assign(pl, { painted: rough.painted }) : null;
@@ -224,7 +224,7 @@ export async function buildInputs(s: InputsSources, cache: InputsCache, key: str
 export async function libItem(e: LibEntry & { src: string }, cache: InputsCache): Promise<BaeInputItem> {
   const c = cache.lib[e.id]; if (c && c.src === e.src) return c;
   const canvas = scaled(await loadImg(e.src), 1024);
-  const it = await makeItem('example', '레퍼런스 이미지 예시 ' + e.id, canvas, e.name);
+  const it = await makeItem('example', '그림체 예시 ' + e.id, canvas, e.name);
   it.id = e.id; it.src = e.src; it.thumb = scaled(canvas, 384).toDataURL('image/jpeg', 0.8);
   cache.lib[e.id] = it; return it;
 }
