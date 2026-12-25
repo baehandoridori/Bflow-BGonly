@@ -22,6 +22,11 @@ test('닫은 창에서 재던 같은 방 그림도 다음 창에 섞이지 않�
   measured('A', 'B'); const g = depthGate(); const a = await openWindow('A', { depth: g.depth }); await a.opening; void a.c.exAdd(target('x')); await nap(10); a.c.close();
   const b = await openWindow('B'); await b.opening; b.c.orbit(20); await g.free('x'); const call = await b.c.prepare(); assert.equal(gl.drew.at(-1), 'B'); assert.deepEqual(call.record.sources, []); b.c.close();
 });
+test('창을 닫은 뒤에 늦게 온 기준 그림은 아무것도 하지 않는다: 같이 쓰는 그림판은 다음 창의 것이다', async () => {
+  measured('A', 'B', 'C', 'x'); const a = await openWindow('A'); await a.opening; a.c.orbit(20); a.c.close(); const kept = M.angleMemory.keep.get('A');
+  const b = await openWindow('B'); await b.opening; await b.c.exAdd(target('x')); assert.deepEqual(gl.extras, ['x']); await a.c.open(target('C'));
+  assert.deepEqual([gl.key?.split('|')[0], gl.extras], ['B', ['x']]); assert.equal(a.c.t.name, 'A'); assert.equal(M.angleMemory.keep.get('A'), kept, '닫을 때 기억한 것도 그대로'); b.c.close();
+});
 test('그림판에 다른 그림이 올라가 있으면 그리기 전에 내 장면을 다시 올린다', async () => {
   measured('A'); const { c, opening } = await openWindow('A'); await opening; c.orbit(20); gl.key = 'B|interior|55'; gl.extras = ['x']; await c.prepare(); assert.equal(gl.drew.at(-1), 'A'); c.close();
 });
