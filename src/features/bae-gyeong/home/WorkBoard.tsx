@@ -11,6 +11,7 @@ import { benchPrefs } from '../state/benchPrefs';
 import { MatPane } from './MatPane';
 import { MendChain } from './MendChain';
 import { PictureCard } from './PictureCard';
+import { showTop } from './showTop';
 import { TaskPane } from './TaskPane';
 import { BOARD, boardLayout, materialsOpen, type BenchStage } from './benchStage';
 import type { BaeBenchActions, BaeBenchView, BaeBookView } from './benchTypes';
@@ -61,7 +62,7 @@ export function WorkBoard({ b, a, book }: { b: BaeBenchView; a: BaeBenchActions;
   // 한 줄로 쌓은 화면에서는 단추가 그림 아래에 있다: 그리기 시작하면 그림이 보이게 올려 준다
   const drawing = b.stage === 'drawing' || b.stage === 'mending'; const wasDrawing = useRef(drawing);
   useEffect(() => {
-    if (lay.stack && drawing && !wasDrawing.current) root.current?.scrollIntoView({ block: 'start', behavior: reduce ? 'auto' : 'smooth' });
+    if (lay.stack && drawing && !wasDrawing.current) showTop(root.current, reduce);
     wasDrawing.current = drawing;
   }, [drawing]); // eslint-disable-line react-hooks/exhaustive-deps
 

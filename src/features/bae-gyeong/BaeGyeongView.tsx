@@ -417,7 +417,7 @@ export default function BaeGyeongView() {
 
   if (error) {
     return (
-      <div className="bae-root">
+      <div className="bae-root bae-page">
         <div className="bae-msg" role="alert">
           <p className="bae-msg-title">BAE경을 불러오지 못했어요</p>
           <p className="bae-msg-text">{error}</p>
@@ -428,7 +428,7 @@ export default function BaeGyeongView() {
   }
   if (!loading && !access.canUse) {
     return (
-      <div className="bae-root">
+      <div className="bae-root bae-page">
         <div className="bae-msg">
           <p className="bae-msg-title">BAE경을 쓸 권한이 없어요</p>
           <p className="bae-msg-text">관리자에게 'BAE경 사용자'로 지정해 달라고 요청해 주세요.</p>
@@ -503,7 +503,7 @@ export default function BaeGyeongView() {
   };
 
   return (
-    <div className="bae-root" data-bae-tab={activeTab}>
+    <div className="bae-root bae-page" data-bae-tab={activeTab}>
       <nav className="bae-tabs" aria-label="BAE경 안의 화면">
         <div className="bae-tablist">
           {tabs.filter((t) => t.show).map((t) => (

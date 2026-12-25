@@ -36,6 +36,8 @@
   --bae-tool-upscale: 146 96 0;
   --bae-tool-denoise: 184 42 104;
 }
+/* 화면의 뿌리가 자리를 잡아 줘야 숨긴 이름표(.bae-vh)가 스크롤 칸 밖에 매달리지 않는다. 매달리면 앱의 바깥 틀이 늘어나 머리줄까지 밀릴 수 있다 */
+.bae-page { position: relative; }
 .bae-vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .bae-num { font-variant-numeric: tabular-nums; }
 
