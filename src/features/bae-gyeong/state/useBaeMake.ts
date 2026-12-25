@@ -24,6 +24,7 @@ import { benchPrefs } from './benchPrefs';
 import { useBaeAfter } from './useBaeAfter';
 import { markedFrom, peekMarks } from '../make/markImage';
 import { useBaeMarks, type BaeInk, type BaeMarksSent } from './useBaeMarks';
+import { useBaeReviews } from './useBaeReviews';
 import { editRecord, marksText, type BaeEditRecord, type BaeMark } from '@/shared/bae/edit/marks';
 import { baeMatChanges, baeMatSentence, type BaeMatChange, type BaeMatSnap } from '@/shared/bae/edit/materials';
 import type { BaeEditDrawCall } from '@/shared/bae/edit/calls';
@@ -389,13 +390,14 @@ async function saveDraftNow() {
   draftSaving = true;
   try {
     const { data, images } = await draftBox();
-    await baeGw().draftSave({ data: { ...(data as object), marks: useBaeMarks.getState().books, marksOf: openPic() }, images });
+    await baeGw().draftSave({ data: { ...(data as object), marks: useBaeMarks.getState().books, marksOf: openPic(), reviews: useBaeReviews.getState().drafts }, images });
   } catch { /* 초안을 못 남겨도 그리는 일은 계속 */ } finally { draftSaving = false; if (draftAgain) { draftAgain = false; scheduleDraftSave(0); } }
 }
-/** 그림에 찍어 둔 번호는 초안에 함께 담는다. 초안을 읽기 전에 적으면 앞의 초안을 덮으므로 다 읽은 뒤에. */
+/** 그림에 찍어 둔 번호와 적던 검수는 초안에 함께 담는다. 초안을 읽기 전에 적으면 앞의 초안을 덮으므로 다 읽은 뒤에. */
 let marksReading = false;
-useBaeMarks.subscribe(() => { if (!marksReading) void readBaeDraft().then(() => scheduleDraftSave()); });
-/** 이 PC 의 초안(재료 · 찍어 둔 번호)을 한 번 읽는다. 화면에 들어올 때 부른다. */
+const keepWords = () => { if (!marksReading) void readBaeDraft().then(() => scheduleDraftSave()); };
+useBaeMarks.subscribe(keepWords); useBaeReviews.subscribe((now, was) => { if (now.drafts !== was.drafts) keepWords(); });
+/** 이 PC 의 초안(재료 · 찍어 둔 번호 · 적던 검수)을 한 번 읽는다. 화면에 들어올 때 부른다. */
 export function readBaeDraft(): Promise<void> { baeBoard(); return loadDraftOnce(); }
 /** 이 그림의 재료 한 벌을 이 PC 의 그 작업 폴더에. 기다리지 않고, 못 남겨도 그리기는 계속한다. */
 function keepKit(jobId: string, createdAt: string) {
@@ -470,7 +472,7 @@ async function loadDraft() {
   if (draftLoaded) return; draftLoaded = true;
   try {
     const d = await baeGw().draftLoad(); const data = d?.data as Record<string, any> | null | undefined;
-    marksReading = true; try { useBaeMarks.getState().restore(data?.marks); } finally { marksReading = false; }
+    marksReading = true; try { useBaeMarks.getState().restore(data?.marks); useBaeReviews.getState().restore(data?.reviews); } finally { marksReading = false; }
     if (typeof data?.marksOf === 'string') lostPic = data.marksOf;
     if (!data || data.v !== 1 || !board || board.hasContent() || useBaeMake.getState().bases.length) return;
     await putBox(data, d!.images); useBaeMake.setState({ of: ofBox(data) }); oldDraft = data.of === undefined;

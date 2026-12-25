@@ -5,10 +5,10 @@ import { useEffect, useRef } from 'react';
 import { AlertTriangle, Download, Loader2, Wrench } from 'lucide-react';
 import { fixCount, type BaeMark } from '@/shared/bae/edit/marks';
 import { AfterDone, AfterPick } from './AfterPick';
-import { ReviewPanel } from './BenchParts';
 import { MarkList } from './MarkList';
 import { FixPane } from './FixPane';
 import { AutoDraw, OrderAsk, OrderSheet, PdRead } from './OrderPane';
+import { ReviewDoor, ReviewTask } from './ReviewTask';
 import type { BaeBenchActions, BaeBenchView, BaeBookView, BaeFixedView } from './benchTypes';
 
 export interface TaskPaneProps {
@@ -42,6 +42,7 @@ export function TaskPane({ b, a, book, fixed, openId, onOpen, onHot }: TaskPaneP
     </section>
   );
 
+  if (s === 'reviewing' && b.review?.draft && a.review) return <div ref={root} className="bae-task"><ReviewTask v={b.review} a={a.review} openId={openId} onOpen={onOpen} onHot={onHot} /></div>;
   return (
     <div ref={root} className="bae-task">
       {s === 'done' ? (
@@ -86,7 +87,7 @@ export function TaskPane({ b, a, book, fixed, openId, onOpen, onHot }: TaskPaneP
       {s === 'ordering' || s === 'drawing' || s === 'mending' ? <AfterPick key="after" scope={s === 'mending' ? b.edit?.scope ?? null : null} />
         : s === 'done' || fixing ? <AfterDone key={'after-' + b.id} jobId={b.id} running={fixing} /> : null}
       {v ? <OrderSheet key="sheet" v={v} revise={!asking} /> : null}
-      {b.review && a.onReview ? <div key="review" className="bae-sec"><ReviewPanel value={b.review} onSave={a.onReview} /></div> : null}
+      {b.review && a.review ? <ReviewDoor key="review" v={b.review} onOpen={a.review.onOpen} /> : null}
     </div>
   );
 }

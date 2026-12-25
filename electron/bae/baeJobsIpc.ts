@@ -122,9 +122,9 @@ export function registerBaeJobsIpc(deps: BaeJobsIpcDeps): void {
   deps.ipc.handle('bae:job-patch', async (_e, jobId, status, patch, epoch) => {
     const origin = originFor(epoch);
     if (!isBaeJobId(jobId) || typeof status !== 'string' || !['ordering', 'ordered', 'drawing', 'done', 'failed', 'stopped'].includes(status)) throw new Error('BAE경 작업 번호가 올바르지 않아요.');
-    // 요약은 기록 하나치를 통째로 보내므로 따로 센다 (6만 자까지, patch 가 본다)
+    // 요약은 기록 하나치를 통째로 보내므로 따로 센다 (6만 자까지, patch 가 본다). 검수에는 표시가 열두 곳까지 든다 (동그라미 하나에 점 마흔 개)
     const { summary, ...rest } = (patch && typeof patch === 'object' ? patch : {}) as { name?: string | null; selfReview?: Record<string, unknown> | null; summary?: BaeJobSummary };
-    if (JSON.stringify(rest).length > 8000) throw new Error('검수 글이 너무 길어요.');
+    if (JSON.stringify(rest).length > 20_000) throw new Error('검수 글이 너무 길어요.');
     return deps.jobs.patch(origin.userId, jobId, status as 'done', summary === undefined ? rest : { ...rest, summary });
   });
   deps.ipc.handle('bae:active', async (_e, epoch) => deps.jobs.active(originFor(epoch).userId));
@@ -164,6 +164,17 @@ export function registerBaeJobsIpc(deps: BaeJobsIpcDeps): void {
     if (!isBaeJobId(jobId)) throw new Error('BAE경 작업 번호가 올바르지 않아요.');
     const kit = myDraft(origin.userId, await deps.local.loadKit(jobId));
     return same(origin) ? kit : null;
+  });
+  /** 내 검수에 표시한 그림 (피드백 내보내기에 들어간다). null = 지운다. 이 PC 에 그 작업이 없으면 쓰지 않고 false. */
+  deps.ipc.handle('bae:review-image', async (_e, jobId, jpeg, epoch) => {
+    const origin = originFor(epoch);
+    if (!isBaeJobId(jobId)) throw new Error('BAE경 작업 번호가 올바르지 않아요.');
+    if (!picture(jpeg, true) || (jpeg instanceof Uint8Array && !(jpeg[0] === 0xff && jpeg[1] === 0xd8))) throw new Error('보낸 그림이 올바르지 않아요.');
+    const meta = (await deps.local.readJobMeta(jobId)) as { ownerId?: unknown; createdAt?: unknown } | null;
+    if (!meta) return false;
+    if (meta.ownerId && meta.ownerId !== origin.userId) throw new Error('내가 만든 그림만 바꿀 수 있어요.');
+    if (jpeg instanceof Uint8Array) await deps.local.saveJobFile(jobId, String(meta.createdAt), 'review.jpg', jpeg); else await deps.local.dropReviewImage(jobId);
+    return true;
   });
   deps.ipc.handle('bae:draft-save', async (_e, draft, epoch) => {
     const origin = originFor(epoch);

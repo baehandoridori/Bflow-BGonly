@@ -12,12 +12,12 @@ import { MatPane } from './MatPane';
 import { MendChain } from './MendChain';
 import { PictureCard } from './PictureCard';
 import { TaskPane } from './TaskPane';
-import { BOARD, boardLayout, materialsOpen, type BenchStage } from './benchStage';
+import { BOARD, boardLayout, materialsOpen, needsPicture, type BenchStage } from './benchStage';
 import type { BaeBenchActions, BaeBenchView, BaeBookView } from './benchTypes';
 import './board.css';
 
 /** 재료 칸을 손으로 접고 편 것을 기억하는 상태 (나머지는 늘 접힌 채 시작한다) */
-const KEPT: readonly BenchStage[] = ['fixing', 'mending', 'failed', 'record'];
+const KEPT: readonly BenchStage[] = ['fixing', 'mending', 'failed', 'record', 'reviewing'];
 
 export function WorkBoard({ b, a, book }: { b: BaeBenchView; a: BaeBenchActions; book: BaeBookView }) {
   const { reduce } = useMotionPref();
@@ -58,12 +58,12 @@ export function WorkBoard({ b, a, book }: { b: BaeBenchView; a: BaeBenchActions;
     if (old.task !== now.task) animateEl(t, [{ transform: `translateX(${old.task - now.task}px)` }, { transform: 'none' }], how, reduce);
   });
 
-  // 한 줄로 쌓은 화면에서는 단추가 그림 아래에 있다: 그리기 시작하면 그림이 보이게 올려 준다
-  const drawing = b.stage === 'drawing' || b.stage === 'mending'; const wasDrawing = useRef(drawing);
+  // 한 줄로 쌓은 화면에서는 단추가 그림 아래에 있다: 그림을 봐야 하는 상태로 바뀌면 올려 준다
+  const shown = useRef(key);
   useEffect(() => {
-    if (lay.stack && drawing && !wasDrawing.current) root.current?.scrollIntoView({ block: 'start', behavior: reduce ? 'auto' : 'smooth' });
-    wasDrawing.current = drawing;
-  }, [drawing]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (shown.current === key) return; shown.current = key;
+    if (lay.stack && needsPicture(b.stage, b.by)) root.current?.scrollIntoView({ block: 'start', behavior: reduce ? 'auto' : 'smooth' });
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 누른 단추가 사라지면 포커스도 갈 곳을 잃는다: 상태가 바뀔 때 지금 할 일의 첫 제목으로 옮긴다 (다른 것을 누르거나 적는 중이면 그대로 둔다)
   const at = useRef(key);
@@ -75,7 +75,7 @@ export function WorkBoard({ b, a, book }: { b: BaeBenchView; a: BaeBenchActions;
   }, [key]);
 
   const [openId, setOpenId] = useState<string | null>(null); const [hotId, setHotId] = useState<string | null>(null);
-  useEffect(() => { setOpenId(null); setHotId(null); }, [b.id]);
+  useEffect(() => { setOpenId(null); setHotId(null); }, [b.id, b.stage === 'reviewing']);   // 검수에 찍은 것과 고칠 곳은 다른 책이다
   const fixed = useMemo(() => b.edit?.marks.map(({ n, ...m }) => ({ ...m, id: `e${n}` })) ?? null, [b.edit]);
 
   const materials = (

@@ -88,7 +88,13 @@ export interface BaeResultToolsView {
   upscale?: { disabled: boolean; title: string; busy: string } | null;
 }
 export type BaeReviewRate = '좋음' | '보통' | '다시';
-export interface BaeReviewView { rate: BaeReviewRate | ''; good: string; bad: string }
+export interface BaeReviewView { rate: BaeReviewRate | ''; good: string; bad: string; marks: BaeMark[] }
+/** 내 검수: 남긴 것과 적던 것 (없으면 null). 적던 것이 있고 상태가 'reviewing' 이면 검수하는 중이다 */
+export interface BaeReviewPaneView { saved: BaeReviewView | null; draft: BaeReviewView | null }
+export interface BaeReviewActions {
+  onOpen(): void; onEdit(p: Partial<BaeReviewView>): void; onSave(): void; onStop(): void;
+  onFix?(): void;                // 이 표시로 고치기 (바로 고칠 수 있는 그림에서만)
+}
 
 /** 작업대의 그림 칸 한 벌. 지금 작업이든 기록 한 건이든 같은 모양이라, 완성 앞뒤에 그림 자리가 움직이지 않는다. */
 export interface BaePictureView {
@@ -145,7 +151,7 @@ export interface BaeBenchView {
   fixed: BaeFixedView | null;    // 고친 그림이면 어떻게 고쳐졌나 (null = 고친 그림이 아니다)
   rewind: boolean;               // 고치다가 그리기 전에 주문서에서 멈췄다: '다시 적기'로 앞 그림에 돌아갈 수 있다
   auto: { on: boolean; cost: string; onTurn(on: boolean): void } | null;   // 주문서가 오면 바로 그리기 (주문서를 쓰는 동안과 온 뒤에만)
-  review: BaeReviewView | null;  // 내가 남긴 검수 (null = 남길 수 없음)
+  review: BaeReviewPaneView | null;  // 내 검수 (null = 남길 수 없음)
   /** 그리지 못함 · 그만둠. act = 다시 해 볼 단추 이름 ('' = 아래의 '그림 만들기'로), hint = 그 단추가 드는 돈 */
   failed: { title: string; text: string; act: string; hint: string } | null;
 }
@@ -226,7 +232,7 @@ export interface BaeBenchActions {
   onEditMat?(): void;            // 재료 바꿔 다시 그리기
   onOpenStyle?(): void;          // 그림체 기준 '설정'
   onZoom?(src: string): void;    // 지금 보이는 장 크게 보기
-  onReview?(v: BaeReviewView): void;  // 검수 기록하기
+  review?: BaeReviewActions;     // 그 자리에서 검수하기
   onSave?(): void;               // PNG 저장
   onRetry?(): void;              // 실패 글의 단추
   onFold?(): void;               // 작게 보기
@@ -352,7 +358,7 @@ export interface BaeJobViewProps {
   pd: BaeJobPdView | null;
   /** 있으면 PD 글을 이 모양으로 (PD가 이렇게 이해했어요 · 노란 칸 · 영어 주문서 보기) */
   orderPane?: BaeOrderPaneView | null;
-  review?: { value: BaeReviewView; startOpen?: boolean; saving?: boolean; onSave(v: BaeReviewView): void } | null;
+  review?: { v: BaeReviewPaneView; onEdit(): void } | null;   // 내 검수: 그림 위 표시와 적은 말. 고치는 곳은 작업대다
   onSave?(): void;               // PNG 저장
   onNoise?(): void;              // 다듬기: 노이즈 제거
   onLock?(): void;               // 다듬기: 색 맞춤 켜고 끄기

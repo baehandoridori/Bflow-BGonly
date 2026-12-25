@@ -1170,6 +1170,7 @@ contextBridge.exposeInMainWorld('baeGyeongAPI', {
   saveAuto: (jobId: string, defaultName: string) => ipcRenderer.invoke('bae:save-auto', jobId, defaultName, canonicalSessionEpoch),
   kitSave: (jobId: string, createdAt: string, kit: unknown) => ipcRenderer.invoke('bae:kit-save', jobId, createdAt, kit, canonicalSessionEpoch),
   kitLoad: (jobId: string) => ipcRenderer.invoke('bae:kit-load', jobId, canonicalSessionEpoch),
+  reviewImage: (jobId: string, jpeg: Uint8Array | null) => ipcRenderer.invoke('bae:review-image', jobId, jpeg, canonicalSessionEpoch),
   draftSave: (draft: unknown) => ipcRenderer.invoke('bae:draft-save', draft, canonicalSessionEpoch),
   draftLoad: () => ipcRenderer.invoke('bae:draft-load', canonicalSessionEpoch),
   draftClear: () => ipcRenderer.invoke('bae:draft-clear', canonicalSessionEpoch),

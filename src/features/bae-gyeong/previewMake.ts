@@ -294,6 +294,7 @@ export function createPreviewMake(ctx: PreviewMakeContext): PreviewMakeMethods {
     saveAuto: async (jobId, name) => { if (!folder || !files.get(jobId)?.['result.png']) throw new Error('이 PC 에 원본이 없어요. 만든 PC 에서 저장해 주세요.'); return name; },
     kitSave: async (jobId, _createdAt, kit) => { kits.set(jobId, kit); return true; },
     kitLoad: async (jobId) => kits.get(jobId) ?? null,
+    reviewImage: async (jobId, jpeg) => { const f = files.get(jobId); if (!f) return false; if (jpeg) f['review.jpg'] = jpeg; else delete f['review.jpg']; return true; },
     draftSave: async (d) => { draft = d; return true; },
     draftLoad: async () => draft,
     draftClear: async () => { draft = null; return true; },

@@ -65,7 +65,8 @@ export function PictureCard({ p, looks, stage, box, boxRef, book, fixed, openId,
     const t = window.setTimeout(() => { touched.current = true; setLook('compare'); }, reduce ? 0 : COMPARE_AFTER_MS);
     return () => window.clearTimeout(t);
   }, [mended, reduce]);
-  useEffect(() => { if (stage === 'fixing') { touched.current = true; setLook('fix'); } }, [stage]);
+  const reviewing = stage === 'reviewing';
+  useEffect(() => { if (stage === 'fixing' || reviewing) { touched.current = true; setLook('fix'); } }, [stage, reviewing]);
   useEffect(() => { if (p.tint) { touched.current = true; setLook('fix'); } }, [p.tint]);   // 바꾼 시간대의 색은 '고치기'에서만 얹힌다
   const turn = (l: BaeLook) => { touched.current = true; setLook(l); setShow(null); if (l !== 'fix') onOpen(null); };
   const [pen, setPen] = useState(ROUGH_PEN); const diff = useDiff(at === 'diff', looks, top?.src ?? null, p.id);
@@ -93,7 +94,7 @@ export function PictureCard({ p, looks, stage, box, boxRef, book, fixed, openId,
             {at === 'compare' ? <CompareView was={looks.before!} /> : at === 'rough' ? <RoughView v={looks.under!} pen={pen} /> : at === 'diff' ? <DiffView d={diff} />
               : fixed ? <MarkLayer aspect={p.aspect} marks={fixed} ink={p.ink} onChange={() => undefined} drag="lift" readOnly openId={null} onOpen={() => undefined} hotId={hotId} dock={null} />
               : p.canMark && a.onBook ? (
-                <MarkLayer aspect={p.aspect} marks={book.marks} ink={book.ink} onInk={a.onInk} onChange={(marks) => a.onBook!({ marks }, marks.length > book.marks.length)} drag={p.waiting ? 'lift' : 'loop'} openId={openId} onOpen={onOpen} hotId={hotId} dock={dock} />
+                <MarkLayer aspect={p.aspect} marks={book.marks} ink={book.ink} onInk={a.onInk} onChange={(marks) => a.onBook!({ marks }, marks.length > book.marks.length)} drag={p.waiting ? 'lift' : 'loop'} ask={reviewing ? 'review' : 'fix'} openId={openId} onOpen={onOpen} hotId={hotId} dock={dock} />
               ) : onAsk ? <button type="button" className="bae-hit" aria-label="이 그림 고치기" onClick={onAsk} />
               : a.onZoom && !p.waiting ? <button type="button" className="bae-hit" aria-label="그림 크게 보기" onClick={() => a.onZoom!(now.src)} /> : null}
           </SheetStage>
@@ -103,7 +104,7 @@ export function PictureCard({ p, looks, stage, box, boxRef, book, fixed, openId,
       <div ref={setDock} />
 
       <div className="bae-pic-line">
-        {bar ? <LookBar look={at} onLook={turn} v={looks} canMark={p.canMark && !!a.onBook} /> : p.words.length ? <WaitWords words={p.words} calm={reduce} /> : <InlineFacts facts={p.facts} />}
+        {bar ? <LookBar look={at} onLook={turn} v={looks} canMark={p.canMark && !!a.onBook} review={reviewing} /> : p.words.length ? <WaitWords words={p.words} calm={reduce} /> : <InlineFacts facts={p.facts} />}
         {bar || !p.clock ? null : <span className="bae-pic-clock bae-num">{p.clock}</span>}
         {!bar && p.sheets.length > 1 ? <HoldButton on={lamp} off={!below} title="누르고 있는 동안만 비쳐 보여요" onHold={setLamp}><ScanEye size={14} aria-hidden="true" />{p.under} 비춰 보기</HoldButton> : null}
         {tight ? zoom : null}

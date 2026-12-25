@@ -87,6 +87,8 @@ export interface BaeGateway {
   /** 그릴 때의 재료 한 벌을 그 작업 폴더에 남기기 · 읽기 (이 PC 에서 내가 만든 그림만, 없으면 null). */
   kitSave(jobId: string, createdAt: string, kit: BaeDraftData): Promise<boolean>;
   kitLoad(jobId: string): Promise<BaeDraftData | null>;
+  /** 내 검수에 표시한 그림을 그 작업 폴더에 (피드백 내보내기에 들어간다). null = 지운다. 이 PC 에 그 작업이 없으면 false. */
+  reviewImage(jobId: string, jpeg: Uint8Array | null): Promise<boolean>;
   draftSave(draft: BaeDraftData): Promise<boolean>;
   draftLoad(): Promise<BaeDraftData | null>;
   draftClear(): Promise<boolean>;

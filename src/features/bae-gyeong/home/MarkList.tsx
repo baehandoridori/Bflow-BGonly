@@ -10,6 +10,8 @@ export interface MarkListProps {
   whole?: string;
   /** 아무것도 없을 때의 안내 */
   empty: string;
+  /** 검수하며 적는 목록 */
+  review?: boolean;
   readOnly?: boolean;
   openId?: string | null;
   onChange?(next: { marks?: BaeMark[]; whole?: string }): void;
@@ -17,7 +19,7 @@ export interface MarkListProps {
   onOpen?(id: string | null): void;
 }
 
-export function MarkList({ marks, whole, empty, readOnly, openId, onChange, onHot, onOpen }: MarkListProps) {
+export function MarkList({ marks, whole, empty, review, readOnly, openId, onChange, onHot, onOpen }: MarkListProps) {
   const wholeId = useId(); const say = (id: string, t: string) => onChange?.({ marks: marks.map((m) => (m.id === id ? { ...m, say: t } : m)) });
   return (
     <>
@@ -30,7 +32,7 @@ export function MarkList({ marks, whole, empty, readOnly, openId, onChange, onHo
                 : <button type="button" className={`bae-mk-no${m.keep ? ' is-keep' : ''}`} aria-label={`${i + 1}번 자리를 그림에서 열기`} onClick={() => onOpen?.(m.id)}>{i + 1}</button>}
               {readOnly ? <span className="bae-ml-say">{m.say.trim() || (m.keep ? '지킬 자리' : m.kind === 'ink' ? BAE_INK_SAY : '')}</span> : (
                 <input
-                  className="bae-input" value={m.say} maxLength={BAE_MARK.SAY} placeholder={m.keep ? '지킬 자리' : m.kind === 'ink' ? BAE_INK_SAY : '무엇을 바꿀까요?'} aria-label={`${i + 1}번 자리에 할 말`} autoComplete="off" spellCheck={false}
+                  className="bae-input" value={m.say} maxLength={BAE_MARK.SAY} placeholder={m.keep ? '지킬 자리' : m.kind === 'ink' ? BAE_INK_SAY : review ? '어땠나요?' : '무엇을 바꿀까요?'} aria-label={`${i + 1}번 자리에 할 말`} autoComplete="off" spellCheck={false}
                   onFocus={() => { if (openId && openId !== m.id) onOpen?.(null); }} onChange={(e) => say(m.id, e.target.value)}
                 />
               )}
