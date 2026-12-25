@@ -36,7 +36,7 @@ export interface BaeMaterialsView {
 /** 재료 칸에서 바로 고치는 값과 동작 (재료 창과 같은 상태) */
 export interface BaeMatEditView {
   rough: { src: string | null; sub: string; onOpen(): void };   // sub '빨간 메모 2개', 누르면 그림판
-  refs: (BaeMatPicView & { fresh: boolean })[]; refMax: number;  // fresh = 그린 뒤에 새로 넣었다 ('이번에 보내요')
+  refs: (BaeMatPicView & { fresh: boolean })[]; refMax: number;  // fresh = 그린 뒤에 새로 넣었거나 말을 고쳤다 ('이번에 보내요')
   onAddRefs(files: File[]): void; onPickRefs(): void; onRefNote(id: string, note: string): void; onRemoveRef(id: string): void; onEditRef(id: string): void;
   placeName: string; placeAsk: string; onPlaceName(t: string): void; onPlaceNameDone(): void;   // Done = 다 적었다 (그 그림의 기록에도 남긴다)
   place: string; places: readonly BaeChoiceView[]; onPlace(id: string): void;

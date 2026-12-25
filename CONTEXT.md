@@ -190,13 +190,13 @@ shared/playgroundMarketModel.mjs (장 전체 + 업종 + 종목 + 이벤트 결�
 |------|------|
 | `BaeGyeongView.tsx` | 화면의 뿌리 — 탭 넷(작업대 · 기록 · 비용 · 설정)과 모든 창을 잇는다 |
 | `home/WorkBoard.tsx` · `home/benchStage.ts` | 작업판 하나(재료 · 지금 할 일 · 그림). 무엇을 보일지는 `benchStage` 하나가 정한다 |
-| `home/TaskPane.tsx` | 지금 할 일 칸 — 주문서(`OrderPane`) · 고치기(`FixPane`) · 검수(`ReviewTask`) · 다 그린 뒤 |
+| `home/TaskPane.tsx` | 지금 할 일 칸 — 주문서(`OrderPane`) · 고치기(`FixPane`) · 검수(`ReviewTask`) · 다 그린 뒤(`FixedNote` — 한 건 보기도 같이 쓴다) |
 | `home/PictureCard.tsx` · `home/looks/` · `make/MarkLayer.tsx` | 그림 칸 — 앞뒤 비교 · 러프 겹치기 · 달라진 곳, 번호와 동그라미 찍기 |
 | `state/baeViewModel.ts` | 상태를 화면에 보일 값으로 바꾼다. 부품은 이 값만 받는다 |
 | `state/useBaeMake.ts` | 만드는 흐름 — 재료 · 주문서 · 그리기 · 초안 파일 |
 | `state/useBaeFix.ts` · `state/fixPlan.ts` · `src/shared/bae/edit/` | 고치기 — 어느 길로 가고, 무엇을 보내고, 어떻게 끼우나(`mend.ts`, 표시 밖 0%) |
 | `state/useBaeMarks.ts` · `state/useBaeReviews.ts` | 찍어 둔 번호와 적던 검수 (그림 번호마다, 이 PC 에만) |
-| `state/useBaeJobs.ts` · `state/patchSummary.ts` | 내 기록 목록, 화면부터 고치고 실패하면 되돌리기 |
+| `state/useBaeJobs.ts` · `state/patchSummary.ts` · `state/shownJobs.ts` | 내 기록 목록, 화면부터 고치고 실패하면 되돌리기, 내 목록과 팀 기록을 함께 본 묶음 |
 | `pick/usePick.ts` · `state/pickFor.ts` | 그림을 고르는 창 하나와 그 창을 여는 자리들 |
 | `make/board/` · `make/sheet/` | 그림판 / 작화지(내려오는 종이와 들춰 보기) |
 | `make/exportPictures.ts` · `make/saveShape.ts` | 1920×1080 · 러프와 나란히 저장 |
