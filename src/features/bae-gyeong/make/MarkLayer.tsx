@@ -115,7 +115,7 @@ export function MarkLayer(p: MarkLayerProps) {
         const cls = `bae-mk-tag${m.keep ? ' is-keep' : ''}${m.id === openId || m.id === hotId ? ' is-on' : ''}`; const style = { left: `${m.x * 100}%`, top: `${m.y * 100}%` };
         return readOnly ? <span key={m.id} className={cls} style={style} title={say} aria-label={label} role="img">{i + 1}</span> : (
           <button
-            key={m.id} type="button" className={cls} style={style} title={say || '아직 안 적었어요'} aria-label={label} aria-expanded={m.id === openId} data-no-lift data-mark-keep
+            key={m.id} type="button" className={cls} style={style} title={m.id === openId ? undefined : say || '아직 안 적었어요'} aria-label={label} aria-expanded={m.id === openId} data-no-lift data-mark-keep
             onClick={() => { if (performance.now() - born.current >= MARK_POP.QUIET_MS) p.onOpen(m.id === openId ? null : m.id); }}
           >{i + 1}</button>
         );

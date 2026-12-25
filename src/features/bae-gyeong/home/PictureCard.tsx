@@ -65,6 +65,7 @@ export function PictureCard({ p, looks, stage, box, boxRef, book, fixed, openId,
     return () => window.clearTimeout(t);
   }, [mended, reduce]);
   useEffect(() => { if (stage === 'fixing') { touched.current = true; setLook('fix'); } }, [stage]);
+  useEffect(() => { if (p.tint) { touched.current = true; setLook('fix'); } }, [p.tint]);   // 바꾼 시간대의 색은 '고치기'에서만 얹힌다
   const turn = (l: BaeLook) => { touched.current = true; setLook(l); setShow(null); if (l !== 'fix') onOpen(null); };
   const [pen, setPen] = useState(ROUGH_PEN); const diff = useDiff(at === 'diff', looks, top?.src ?? null, p.id);
   const [more, setMore] = useState(false); const moreId = useId(); const moreBtn = useRef<HTMLButtonElement>(null);

@@ -27,7 +27,10 @@ export function WorkBoard({ b, a, book }: { b: BaeBenchView; a: BaeBenchActions;
   const key = `${b.id}:${b.stage}`; const [mat, setMat] = useState({ key: '', open: false });
   const open = mat.key === key ? mat.open : materialsOpen(mat.open, b.stage, b.by, benchPrefs.get('matOpen'));
   if (mat.key !== key) setMat({ key, open });
-  const turn = () => { setMat({ key, open: !open }); if (KEPT.includes(b.stage)) benchPrefs.set('matOpen', !open); };
+  const turned = useRef(false);
+  const turn = () => { turned.current = true; setMat({ key, open: !open }); if (KEPT.includes(b.stage)) benchPrefs.set('matOpen', !open); };
+  // 누른 단추가 다른 단추로 바뀐다: 포커스를 그리로 옮긴다
+  useEffect(() => { if (!turned.current) return; turned.current = false; root.current?.querySelector<HTMLElement>('.bae-pane-mat [aria-expanded]')?.focus({ preventScroll: true }); }, [open]);
 
   // ── 자리: 화면에서 스크롤 없이 아래 줄까지 보이는 높이 ──
   const [room, setRoom] = useState({ w: 1200, h: 480 });
