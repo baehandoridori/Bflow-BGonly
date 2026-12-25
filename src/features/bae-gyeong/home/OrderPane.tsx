@@ -1,158 +1,186 @@
 /**
- * 작업대 2 주문서 칸의 확인 판 (2026-11-18 한솔 피드백: 주문서가 다 되면 창 없이 작업대에서, HTML '2 주문서 확인'처럼).
- * 보낼 이미지 순서 → 상태 한 줄 → PD가 이렇게 이해했어요 (+ 스타일 예시) → PD 메모(노란 칸) → 개발자 지문 →
- * 한국어로 고쳐 달라고 하기 → 고친 기록 → 영어 주문서 보기(보기만) → 크기 · 품질 · 그림 모델 → 그림 만들기.
- * 보여 주기만 한다: 글자와 동작은 baeViewModel 이 만들어 넘긴다.
+ * 주문서 (2026-11-18 한솔 피드백: 주문서가 다 되면 창 없이 작업대에서, HTML '2 주문서 확인'처럼). 보여 주기만 한다: 글자와 동작은 baeViewModel 이 만든다.
+ * 작업대에서는 셋으로 나뉜다: PdRead(PD가 이해한 내용) · OrderAsk(읽고 나서 할 일: 고쳐 달라고 하기, 크기 · 품질 · 모델, 그림 만들기) · OrderSheet(나머지, 접어 둔다).
+ * 한 건 보기는 OrderPane 하나로 펼쳐 본다.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { AlertTriangle, ChevronDown, Info, Loader2, Sparkles, Wand2 } from 'lucide-react';
+import { firstSentence } from './benchStage';
 import type { BaeOrderPaneView } from './benchTypes';
 import '../windows/bae-windows.css';
 import './order-pane.css';
 
-/** 주문서가 막 다 됐으면 잠깐 빛나는 표시 (움직임 최소에서는 CSS 가 끈다). */
-function useFlash(at: number): boolean {
-  const [on, setOn] = useState(() => at > 0 && Date.now() - at < 2400);
+const FRESH_MS = 2400;
+/** 주문서가 막 다 됐으면 잠깐 참 (글이 올라오는 움직임). */
+function useFresh(at: number): boolean {
+  const [on, setOn] = useState(() => at > 0 && Date.now() - at < FRESH_MS);
   useEffect(() => {
-    if (!at || Date.now() - at > 2400) { setOn(false); return; }
-    setOn(true);
-    const t = window.setTimeout(() => setOn(false), Math.max(0, 2400 - (Date.now() - at)));
+    const left = at ? FRESH_MS - (Date.now() - at) : 0; setOn(left > 0); if (left <= 0) return undefined;
+    const t = window.setTimeout(() => setOn(false), left);
     return () => window.clearTimeout(t);
   }, [at]);
   return on;
 }
 
-export function OrderPane({ v }: { v: BaeOrderPaneView }) {
-  const flash = useFlash(v.flashAt);
-  const headRef = useRef<HTMLParagraphElement>(null);
-  // 주문서가 막 다 됐으면 요약으로 눈길을 옮긴다 (돈이 나가는 버튼이 아니라 읽을 글로)
+/** PD가 이해한 내용: 첫 문장과 '더 보기', PD 메모는 줄이지 않는다. pending = 아직 없을 때의 글, readyAt = 막 나온 때 (읽을 글로 눈길을 옮긴다). */
+export function PdRead({ summary, notes, pending = '', readyAt = 0, children }: { summary: string; notes: string[]; pending?: string; readyAt?: number; children?: ReactNode }) {
+  const [first, rest] = firstSentence(summary); const [open, setOpen] = useState(false);
+  const fresh = useFresh(readyAt); const head = useRef<HTMLHeadingElement>(null); const id = useId();
   useEffect(() => {
-    if (!v.flashAt || Date.now() - v.flashAt > 2400) return;
-    const el = headRef.current; if (!el) return;
-    el.focus({ preventScroll: true });
-    try { el.closest('.bae-pane')?.scrollIntoView({ block: 'nearest', behavior: document.documentElement.hasAttribute('data-motion-minimal') ? 'auto' : 'smooth' }); } catch { /* 옛 엔진 */ }
-  }, [v.flashAt]);
-  const tone = v.state === 'error' ? 'error' : v.state === 'misfit' ? 'warn' : v.state === 'stale' ? 'warn' : 'info';
-  const r = v.revise; const d = v.draw;
-  const dirPair = !!v.director && v.director.en.length === v.director.ko.length;
-
+    if (!readyAt || Date.now() - readyAt > FRESH_MS) return;
+    // 고칠 곳을 적는 중이거나 창이 떠 있으면 손대지 않는다
+    if (!document.activeElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) head.current?.focus({ preventScroll: true });
+  }, [readyAt]);
   return (
-    <div className={`bae-op${flash ? ' is-flash' : ''}`}>
-      {v.sendList.length ? (
-        <section className="bae-op-send" aria-labelledby="bae-op-send-h">
-          <p className="bae-op-h" id="bae-op-send-h">보낼 이미지 순서<span className="bae-op-h-sub">이 순서대로 그림 모델에 들어가요</span></p>
-          <ol className="bae-op-send-list">
-            {v.sendList.map((it, i) => (
-              <li key={i} className="bae-op-send-item" style={{ ['--i' as string]: i }}>
-                <span className="bae-op-send-pic"><img src={it.src} alt="" loading="lazy" decoding="async" /></span>
-                <span className="bae-op-send-label" title={it.label}>{it.label}</span>
-              </li>
-            ))}
-          </ol>
-        </section>
-      ) : null}
+    <section className={`bae-sec${fresh ? ' is-fresh' : ''}`} aria-labelledby={id}>
+      <h4 className="bae-sec-h" id={id} ref={head} tabIndex={-1}>PD가 이해한 내용</h4>
+      {first ? (
+        <p className="bae-sec-p">{open ? summary : first}{rest ? <> <button type="button" className="bae-link" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '접기' : '더 보기'}</button></> : null}</p>
+      ) : pending ? <p className="bae-hint">{pending}</p> : null}
+      <PdNotes notes={notes} />
+      {children}
+    </section>
+  );
+}
 
-      {v.statusText ? (
-        <p className={`bae-op-status is-${tone}`} role={tone === 'error' ? 'alert' : 'status'}>
-          {tone === 'info' ? <Info size={14} aria-hidden="true" /> : <AlertTriangle size={14} aria-hidden="true" />}
-          <span>{v.statusText}</span>
-          {r?.onRemake && (v.state === 'misfit' || v.state === 'stale') ? <button type="button" className="bae-btn bae-btn-s bae-push" onClick={r.onRemake}>주문서 다시 만들기</button> : null}
+function PdNotes({ notes }: { notes: string[] }) {
+  return notes.length ? <ul className="bae-op-notes" aria-label="PD 메모">{notes.map((n, i) => <li key={i}>{n}</li>)}</ul> : null;
+}
+
+/** 읽고 나서 할 일: 어긋났다는 알림 · 한국어로 고쳐 달라고 하기 · 크기 · 품질 · 모델 · 그림 만들기. */
+export function OrderAsk({ v }: { v: BaeOrderPaneView }) {
+  const { draw: d, revise: r } = v; const warn = v.state === 'error' || v.state === 'misfit' || v.state === 'stale';
+  return (
+    <section className="bae-sec" aria-label="주문서대로 그리기">
+      {warn && v.statusText ? (
+        <p className={`bae-op-status is-${v.state === 'error' ? 'error' : 'warn'}`} role={v.state === 'error' ? 'alert' : 'status'}>
+          <AlertTriangle size={14} aria-hidden="true" /><span>{v.statusText}</span>
+          {r?.onRemake && v.state !== 'error' ? <button type="button" className="bae-btn bae-btn-s" onClick={r.onRemake}>주문서 다시 만들기 ({r.cost})</button> : null}
         </p>
       ) : null}
+      {r ? <ReviseLine r={r} /> : null}
+      {d ? (
+        <>
+          <div className="bae-op-opts">
+            <Pick label="크기" num value={d.tier} onPick={d.onTier} list={d.tiers.map((t) => ({ id: t.id, label: `${t.label} · ${t.size[0]}×${t.size[1]}`, note: t.note }))} />
+            <Pick label="품질" value={d.quality} onPick={d.onQuality} list={d.qualities} />
+            <Pick label="그림 모델" value={d.model} onPick={d.onModel} list={d.models} />
+          </div>
+          {d.hint ? <p className="bae-hint">{d.hint}</p> : null}
+          <button type="button" className="bae-btn bae-btn-primary bae-op-go" disabled={!d.canDraw} onClick={d.onDraw}>그림 만들기<span className="bae-op-cost">{d.cost}</span></button>
+        </>
+      ) : null}
+    </section>
+  );
+}
+function Pick({ label, value, list, onPick, num }: { label: string; value: string; list: { id: string; label: string; note?: string }[]; onPick(id: string): void; num?: boolean }) {
+  return (
+    <label className="bae-op-opt">
+      <span className="bae-label">{label}</span>
+      <span className="bw-sel">
+        <select className={`bw-select${num ? ' bae-num' : ''}`} value={value} onChange={(e) => onPick(e.target.value)}>
+          {list.map((t) => <option key={t.id} value={t.id} title={t.note || undefined}>{t.label}</option>)}
+        </select>
+        <ChevronDown size={14} aria-hidden="true" />
+      </span>
+    </label>
+  );
+}
 
-      <section className="bae-op-card" aria-labelledby="bae-op-sum-h">
-        <p className="bae-op-card-h" id="bae-op-sum-h" ref={headRef} tabIndex={-1}><Sparkles size={14} aria-hidden="true" />PD가 이렇게 이해했어요</p>
+/** 한국어로 고쳐 달라고 하기 (PD 를 한 번 부른다. 고치는 중이면 초와 '그만두기'). */
+function ReviseLine({ r }: { r: NonNullable<BaeOrderPaneView['revise']> }) {
+  const id = useId();
+  return (
+    <div className="bae-op-revise">
+      <label className="bae-op-h" htmlFor={id}>한국어로 고쳐 달라고 하기</label>
+      {r.note ? (
+        <p className={`bae-op-status is-${r.note.tone}`} role="status">
+          {r.note.tone === 'warn' ? <AlertTriangle size={14} aria-hidden="true" /> : <Info size={14} aria-hidden="true" />}<span>{r.note.text}</span>
+        </p>
+      ) : null}
+      {r.busySec != null ? (
+        <p className="bae-op-busy" role="status">
+          <Loader2 size={14} className="bae-spin" aria-hidden="true" /><span className="bae-num">PD가 고치는 중, {r.busySec}초째</span>
+          <button type="button" className="bae-btn bae-btn-s bae-push" onClick={r.onStop}>그만두기</button>
+        </p>
+      ) : (
+        <form className="bae-op-revise-row" onSubmit={(e) => { e.preventDefault(); if (!r.blocked) r.onRevise(); }}>
+          <input id={id} className="bae-input" value={r.text} placeholder="예) 소파를 조금 더 크게, 커튼은 빼줘 · {지문}" onChange={(e) => r.onText(e.target.value)} />
+          <button type="submit" className="bae-btn bae-btn-s" disabled={!r.text.trim() || !!r.blocked}><Wand2 size={14} aria-hidden="true" />주문서 고치기</button>
+        </form>
+      )}
+      {r.busySec == null ? <p className="bae-hint">{r.again ? `주문서만 먼저 고쳐요 (${r.cost}). 읽어 보고 새 그림을 그려요. 지금 그림은 기록에 남아요.` : `주문서만 고쳐요 (${r.cost})`}</p> : null}
+    </div>
+  );
+}
+
+/** 주문서 보기 (접어 둔다): 보내는 그림 순서 · 고른 예시 · 꼭 지킬 말과 뺀 고정 문장 · 고친 기록 · 영어 주문서. revise 면 여기서 주문서만 고칠 수도 있다. */
+export function OrderSheet({ v, revise }: { v: BaeOrderPaneView; revise: boolean }) {
+  return (
+    <details className="bae-sec bae-op-sheet">
+      <summary><ChevronDown size={14} aria-hidden="true" className="bae-op-chev" />주문서 보기</summary>
+      <div className="bae-op">
+        {v.state === 'ready' && v.statusText ? <p className="bae-hint">{v.statusText}</p> : null}
+        <SendList list={v.sendList} />
+        {v.style ? <p className="bae-hint">{v.style}</p> : null}
+        <Directions d={v.director} />
+        <Revisions list={v.revisions} />
+        {revise && v.revise ? <ReviseLine r={v.revise} /> : null}
+        {v.prompt ? (
+          <section aria-label="영어 주문서"><p className="bae-op-h">영어 주문서</p><pre className="bae-op-prompt-text">{v.prompt}</pre>{v.promptCount ? <p className="bae-hint bae-num">{v.promptCount}</p> : null}</section>
+        ) : null}
+      </div>
+    </details>
+  );
+}
+function SendList({ list }: { list: BaeOrderPaneView['sendList'] }) {
+  return list.length ? (
+    <section className="bae-op-send" aria-label="보내는 그림 순서">
+      <p className="bae-op-h">보내는 그림 순서<span className="bae-op-h-sub">이 순서대로 그림 모델에 들어가요</span></p>
+      <ol className="bae-op-send-list">
+        {list.map((it, i) => (
+          <li key={i} className="bae-op-send-item">
+            <span className="bae-op-send-pic"><img src={it.src} alt="" loading="lazy" decoding="async" /></span>
+            <span className="bae-op-send-label" title={it.label}>{it.label}</span>
+          </li>
+        ))}
+      </ol>
+    </section>
+  ) : null;
+}
+function Directions({ d }: { d: BaeOrderPaneView['director'] }) {
+  if (!d?.ko.length) return null;
+  const pair = d.en.length === d.ko.length;
+  return (
+    <section className="bae-op-dir" aria-label="개발자 지문">
+      <p className="bae-op-h">개발자 지문<span className="bae-op-h-sub">매뉴얼과 고정 문장보다 먼저 따라요</span></p>
+      <ol className="bae-op-dir-list">{d.ko.map((t, i) => <li key={i}><span>{t}</span>{pair ? <span className="bae-op-dir-en">{d.en[i]}</span> : null}</li>)}</ol>
+      {d.replacedKo.length ? <p className="bae-hint">지문 때문에 뺀 고정 문장: {d.replacedKo.join(' · ')}</p> : null}
+    </section>
+  );
+}
+function Revisions({ list }: { list: string[] }) {
+  return list.length ? <section className="bae-op-revs" aria-label="고친 기록"><p className="bae-op-h">고친 기록</p><ol className="bae-op-rev-list">{list.map((t, i) => <li key={i}>{t}</li>)}</ol></section> : null;
+}
+
+/** 한 건 보기의 PD 글 (보기만): 다 펼쳐 놓는다. */
+export function OrderPane({ v }: { v: BaeOrderPaneView }) {
+  return (
+    <div className="bae-op">
+      <section className="bae-op-card" aria-label="PD가 이렇게 이해했어요">
+        <p className="bae-op-card-h"><Sparkles size={14} aria-hidden="true" />PD가 이렇게 이해했어요</p>
         <p className="bae-op-card-text">{v.summary || 'PD 요약이 없어요.'}</p>
         {v.style ? <p className="bae-op-card-style">{v.style}</p> : null}
       </section>
-
-      {v.notes.length ? (
-        <ul className="bae-op-notes" aria-label="PD 메모">
-          {v.notes.map((n, i) => <li key={i}>{n}</li>)}
-        </ul>
-      ) : null}
-
-      {v.director && v.director.ko.length ? (
-        <section className="bae-op-dir" aria-labelledby="bae-op-dir-h">
-          <p className="bae-op-h" id="bae-op-dir-h">개발자 지문<span className="bae-op-h-sub">매뉴얼과 고정 문장보다 먼저 따라요</span></p>
-          <ol className="bae-op-dir-list">
-            {v.director.ko.map((t, i) => <li key={i}><span>{t}</span>{dirPair ? <span className="bae-op-dir-en">{v.director!.en[i]}</span> : null}</li>)}
-          </ol>
-          {v.director.replacedKo.length ? <p className="bae-hint">지문 때문에 뺀 고정 문장: {v.director.replacedKo.join(' · ')}</p> : null}
-        </section>
-      ) : null}
-
-      {r ? (
-        <section className="bae-op-revise" aria-labelledby="bae-op-rev-h">
-          <label className="bae-op-h" id="bae-op-rev-h" htmlFor="bae-op-rev-in">한국어로 고쳐 달라고 하기{r.again ? <span className="bae-op-h-sub">고친 주문서로 새 그림을 그려요. 지금 그림은 기록에 남아요</span> : null}</label>
-          {r.note ? (
-            <p className={`bae-op-status is-${r.note.tone}`} role="status">
-              {r.note.tone === 'warn' ? <AlertTriangle size={14} aria-hidden="true" /> : <Info size={14} aria-hidden="true" />}<span>{r.note.text}</span>
-            </p>
-          ) : null}
-          {r.busySec != null ? (
-            <p className="bae-op-busy" role="status">
-              <Loader2 size={14} className="bae-spin" aria-hidden="true" /><span className="bae-num">PD가 고치는 중, {r.busySec}초째</span>
-              <button type="button" className="bae-btn bae-btn-s bae-push" onClick={r.onStop}>그만두기</button>
-            </p>
-          ) : (
-            <form className="bae-op-revise-row" onSubmit={(e) => { e.preventDefault(); if (!r.blocked) r.onRevise(); }}>
-              <input id="bae-op-rev-in" className="bae-input" value={r.text} placeholder="예) 소파를 조금 더 크게, 커튼은 빼줘 · {지문}" onChange={(e) => r.onText(e.target.value)} />
-              <button type="submit" className="bae-btn bae-btn-s" disabled={!r.text.trim() || !!r.blocked}><Wand2 size={14} aria-hidden="true" />고치기</button>
-            </form>
-          )}
-        </section>
-      ) : null}
-
-      {v.revisions.length ? (
-        <section className="bae-op-revs" aria-label="고친 기록">
-          <p className="bae-op-h">고친 기록</p>
-          <ol className="bae-op-rev-list">{v.revisions.map((t, i) => <li key={i}>{t}</li>)}</ol>
-        </section>
-      ) : null}
-
+      <PdNotes notes={v.notes} />
+      <Directions d={v.director} />
+      <Revisions list={v.revisions} />
       {v.prompt ? (
         <details className="bae-op-prompt">
           <summary><ChevronDown size={14} aria-hidden="true" className="bae-op-chev" />영어 주문서 보기</summary>
           <pre className="bae-op-prompt-text">{v.prompt}</pre>
           {v.promptCount ? <p className="bae-hint bae-num">{v.promptCount}</p> : null}
         </details>
-      ) : null}
-
-      {d ? (
-        <section className="bae-op-draw" aria-label="그림 만들기">
-          <div className="bae-op-opts">
-            <label className="bae-op-opt">
-              <span className="bae-op-h">크기</span>
-              <span className="bw-sel">
-                <select className="bw-select bae-num" value={d.tier} onChange={(e) => d.onTier(e.target.value)}>
-                  {d.tiers.map((t) => <option key={t.id} value={t.id} title={t.note || undefined}>{t.label} · {t.size[0]}×{t.size[1]}</option>)}
-                </select>
-                <ChevronDown size={14} aria-hidden="true" />
-              </span>
-            </label>
-            <label className="bae-op-opt">
-              <span className="bae-op-h">품질</span>
-              <span className="bw-sel">
-                <select className="bw-select" value={d.quality} onChange={(e) => d.onQuality(e.target.value)}>
-                  {d.qualities.map((q) => <option key={q.id} value={q.id}>{q.label}</option>)}
-                </select>
-                <ChevronDown size={14} aria-hidden="true" />
-              </span>
-            </label>
-            <label className="bae-op-opt bae-op-opt-full">
-              <span className="bae-op-h">그림 모델</span>
-              <span className="bw-sel">
-                <select className="bw-select" value={d.model} onChange={(e) => d.onModel(e.target.value)}>
-                  {d.models.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-                </select>
-                <ChevronDown size={14} aria-hidden="true" />
-              </span>
-            </label>
-          </div>
-          {d.hint ? <p className="bae-hint">{d.hint}</p> : null}
-          <button type="button" className="bae-btn bae-btn-primary bae-btn-block bae-btn-center bae-op-go" disabled={!d.canDraw} onClick={d.onDraw}>그림 만들기</button>
-        </section>
       ) : null}
     </div>
   );

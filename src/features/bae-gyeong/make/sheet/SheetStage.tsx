@@ -23,6 +23,8 @@ export interface SheetStageProps {
   onLifted(): void;
   /** 처음 온 그림을 한 번 저절로 들춰 보여도 되나 */
   hint: boolean;
+  /** 종이가 움직일 일이 없는 그림 (기록): WebGL 없이 평평하게 */
+  still?: boolean;
   /** 그림 설명 */
   label: string;
   /** 그림과 같은 상자에 얹는 것 (번호 층). 종이를 들추는 동안 감춘다 */
@@ -36,7 +38,7 @@ export function SheetStage(p: SheetStageProps) {
   const a = 1 / (p.aspect > 0 ? p.aspect : 16 / 9); const box = sheetBox(a); const ear = sheetEar(a);
   const root = useRef<HTMLDivElement>(null); const canvas = useRef<HTMLCanvasElement>(null); const player = useRef<SheetPlayer | null>(null);
   const [lost, setLost] = useState(false); const [rest, setRest] = useState<string | null>(null); const [up, setUp] = useState(false); const [corner, setCorner] = useState(0);
-  const flat = reduce || lost;
+  const flat = reduce || lost || !!p.still;
   const bottom = p.sheets[0]; const now = p.sheets.find((s) => s.id === p.show) ?? p.sheets[p.sheets.length - 1];
   const canLift = !flat && p.liftable && !!now && now.id !== bottom.id;
 
@@ -63,6 +65,7 @@ export function SheetStage(p: SheetStageProps) {
   const spot = (e: PointerEvent): Pt => { const r = root.current!.getBoundingClientRect(); return [((e.clientX - r.left) / r.width) * box.w - SHEET.PAD.l, ((e.clientY - r.top) / r.height) * box.h - SHEET.PAD.t]; };
   const down = (e: PointerEvent, byCorner: boolean) => {
     if (e.button !== 0 || !canLift || (!byCorner && (e.target as Element).closest('[data-no-lift]'))) return;
+    if (up) { setCorner(0); player.current?.drop(); }   // 저절로 들춰 보이는 중에 누르면 내려놓는다 (그 자리에 번호가 찍힌다)
     const g = byCorner ? ear : spot(e);
     hold.current = { id: e.pointerId, x: e.clientX, y: e.clientY, grab: [Math.min(1.03, Math.max(0, g[0])), Math.min(a + 0.03, Math.max(0.03, g[1]))], moved: byCorner };
     if (byCorner) root.current!.setPointerCapture(e.pointerId);
@@ -78,7 +81,7 @@ export function SheetStage(p: SheetStageProps) {
   useEffect(() => { setCorner(0); }, [now?.id]);
 
   if (!now) return null;
-  const crisp = flat || (!p.liftable && !p.lamp && rest === now.id);
+  const crisp = flat || (now.kind === 'picture' && !p.liftable && !p.lamp && rest === now.id);   // 러프는 종이에 그린 채로 둔다
   const at: CSSProperties = { left: pct(SHEET.PAD.l / box.w), top: pct(SHEET.PAD.t / box.h), width: pct(1 / box.w), height: pct(a / box.h) };
   return (
     <div

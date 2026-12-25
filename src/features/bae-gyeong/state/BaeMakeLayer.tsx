@@ -1,10 +1,10 @@
 // 만들기 창들 (재료 창 · 그림체 기준 창 · 부품 자르기 창 · 그림 고치기 창 · 노이즈 제거 창 · 4K로 키우기 창 · 다른 각도로 창 · 레이어로 나누기 창).
 // 창은 한 번에 하나 (14d 1장). 상태는 useBaeMake · useBaeTools · useBaeUpscale · useBaeAngle, 글자는 baeViewModel.
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useBaeMake } from './useBaeMake';
 import { baeBoard, baeReswatch, BAE_STRIP_SRC } from './useBaeMake';
 import { useBaeTools } from './useBaeTools';
-import { materialProps, styleEntries, stylePlaceHint } from './baeViewModel';
+import { benchUsual, materialProps, styleEntries, stylePlaceHint } from './baeViewModel';
 import { useBaeStore } from '../useBaeStore';
 import { MaterialWindow } from '../windows/MaterialWindow';
 import { StyleWindow } from '../windows/StyleWindow';
@@ -22,6 +22,8 @@ import { unavailableLayersGateway } from '../layers/layersApi';
 import { baeModels } from '../modelAccess';
 import { BAE_LAYERS_PREVIEW_TEXT, baeToolsPreview } from '../angleAccess';
 import { useBaeAngle, baeAngleResolve, baeAngleResults } from './useBaeAngle';
+import type { BaeJob } from '@/shared/bae/jobs';
+import type { BaeUsual } from '../make/usual';
 
 /** 테스트 모드의 레이어 통로: 흉내가 없어서 일을 시키면 안내 글로 실패한다 (창은 뜬다). 창이 다시 그려져도 같은 것. */
 let layersPreviewGw: ReturnType<typeof unavailableLayersGateway> | null = null;
@@ -37,6 +39,12 @@ export function useSeconds(startedAt: number | null, on: boolean): number {
     return () => window.clearInterval(t);
   }, [on, startedAt]);
   return startedAt == null ? 0 : Math.max(0, Math.round((now - startedAt) / 1000));
+}
+
+/** 보통 걸리는 시간과 돈. 크기 · 품질 · 모델을 바꾸거나 기록이 늘 때만 다시 셈한다. */
+export function useBenchUsual(rows: readonly BaeJob[], rate: number): BaeUsual {
+  const pick = useBaeMake((s) => `${s.tier} ${s.quality} ${s.imageModel ?? ''}`);
+  return useMemo(() => benchUsual(rows, rate), [rows, rate, pick]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 export function BaeMakeLayer() {

@@ -312,7 +312,7 @@ test('stages 5 · 7: the screen opens both tools from the start row, the drop zo
   const job = readFileSync('src/features/bae-gyeong/records/JobView.tsx', 'utf8');
   assert.match(job, /onClick=\{p\.onLayers\}/); assert.match(job, /onClick=\{p\.onAngle\}/); assert.match(job, /onClick=\{p\.onShowPsd\}/);
   assert.match(job, /이어서 만들기/); assert.match(job, /PSD가 있는 폴더 열기/);
-  const bench = readFileSync('src/features/bae-gyeong/home/Workbench.tsx', 'utf8');
+  const bench = readFileSync('src/features/bae-gyeong/home/PictureCard.tsx', 'utf8');
   assert.match(bench, /bae-tool-layers" title="[^"]+" onClick=\{a\.onLayers\}/); assert.match(bench, /bae-tool-angle" title="[^"]+" onClick=\{a\.onAngle\}/);
   const layer = readFileSync('src/features/bae-gyeong/state/BaeMakeLayer.tsx', 'utf8');
   assert.match(layer, /s\.win === 'angle' && ag\.target/); assert.match(layer, /s\.win === 'layers' && ag\.layers/);

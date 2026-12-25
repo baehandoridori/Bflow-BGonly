@@ -43,8 +43,9 @@ test('the menu, the routed view and the header all know the new screen, through 
 
 test('the team never gets a model or quality picker: the screen has no select for them (14e 7장 1단계)', () => {
   const view = readFileSync(new URL('../src/features/bae-gyeong/BaeGyeongView.tsx', import.meta.url), 'utf8');
-  const bench = readFileSync(new URL('../src/features/bae-gyeong/home/Workbench.tsx', import.meta.url), 'utf8');
-  for (const src of [view, bench]) assert.doesNotMatch(src, /<select|imageModel|imageQuality/);
+  // 작업대의 뼈대와 칸들. 크기 · 품질 · 모델을 고르는 곳은 주문서(OrderPane) 하나다
+  const bench = ['Workbench', 'WorkBoard', 'TaskPane', 'PictureCard'].map((f) => readFileSync(new URL(`../src/features/bae-gyeong/home/${f}.tsx`, import.meta.url), 'utf8'));
+  for (const src of [view, ...bench]) assert.doesNotMatch(src, /<select|imageModel|imageQuality/);
   // and the tab row is the four tabs of 14e (no '만들기')
   const labels = [...view.matchAll(/\{ id: '[a-z]+', label: '([^']+)'/g)].map((m) => m[1]);
   assert.deepEqual(labels, ['작업대', '기록', '비용', '설정']);

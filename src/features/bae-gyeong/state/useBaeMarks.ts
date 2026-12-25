@@ -33,6 +33,9 @@ interface MarksState {
   books: Books;
   put(pic: string, p: Partial<Pick<BaeMarkBook, 'marks' | 'whole'>>): void;
   drop(pic: string): void;
+  /** 찍어 둔 것을 다른 작업으로 (그림이 나오기 전에 주문서를 다시 만들면 작업 번호가 바뀐다) */
+  move(from: string, to: string): void;
+  /** 초안에서 읽은 것으로 채운다. 읽는 사이에 찍은 것은 그대로 둔다 */
   restore(raw: unknown): void;
 }
 export const useBaeMarks = create<MarksState>((set) => ({
@@ -43,7 +46,11 @@ export const useBaeMarks = create<MarksState>((set) => ({
     return { books: now.marks.length || now.whole ? trimBooks({ ...rest, [pic]: now }) : rest };
   }),
   drop: (pic) => set((s) => { const { [pic]: _old, ...rest } = s.books; return { books: rest }; }),
-  restore: (raw) => set({ books: readBooks(raw) }),
+  move: (from, to) => set((s) => {
+    const { [from]: book, ...rest } = s.books;
+    return book && from !== to ? { books: { ...rest, [to]: book } } : s;
+  }),
+  restore: (raw) => set((s) => ({ books: trimBooks({ ...readBooks(raw), ...s.books }) })),
 }));
 
 const NONE: BaeMark[] = [];

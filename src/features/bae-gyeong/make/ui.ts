@@ -2,7 +2,7 @@
 // 글자(크기 안내 문장, 가이드 요약 등)도 상태 쪽이 HTML과 같은 함수로 만들어 넘긴다 — 부품이 다시 계산하지 않는다.
 import type { ReactNode } from 'react';
 import type { PerspectiveId, RatioId, TierId } from '../../../shared/bae/order/constants';
-import type { SheetItem } from './sheet/sheetPlayer';
+
 
 export type BaePlace = 'auto' | 'interior' | 'exterior';
 export interface BaeOption<T extends string = string> { id: T; label: string }
@@ -61,18 +61,3 @@ export interface MaterialWindowProps {
   onClose(): void;
 }
 
-export interface BaeStepView { name: string; text: string; state: 'ok' | 'now' | 'wait' }
-/** 만드는 화면 (크게 보기). 그림은 작화지(sheet/SheetStage.tsx). */
-export interface MakingStageProps {
-  phase: 'order' | 'draw' | 'done';
-  title: string;
-  kindLabel: string;           // "새 배경"
-  label: string;               // "주문서 쓰는 중, 12초째"
-  sheets: SheetItem[];         // 작화지에 쌓을 장들 (아래부터)
-  aspect: number;
-  steps: BaeStepView[];
-  onFold(): void;              // 작게 보기
-  onStop(): void;              // 그만두기
-  phrases: string[];           // 오려 붙인 글자로 말할 것 (waitWords)
-  onFinaleEnd?: () => void;    // phase 'done' 에서 완성 그림이 내려온 뒤
-}

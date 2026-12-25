@@ -1,0 +1,33 @@
+/** 작업대가 이 PC 에 기억하는 스위치 (설계 5.1 · 5.2). 못 읽거나 깨졌으면 처음 값. */
+import { BAE_AFTER_FIRST, type BaeAfterPick } from './afterSteps.ts';
+
+export interface BenchPrefs {
+  /** 재료 칸을 마지막에 어떻게 뒀나 (null = 아직 안 만졌다) */
+  matOpen: boolean | null;
+  /** 주문서가 오면 바로 그리기 */
+  autoDraw: boolean;
+  /** 끝나면 이어서 할 일 */
+  after: BaeAfterPick;
+  /** 종이를 손으로 들춰 봤다 (다시 저절로 들추지 않는다) */
+  lifted: boolean;
+}
+const FIRST: BenchPrefs = { matOpen: null, autoDraw: false, after: BAE_AFTER_FIRST, lifted: false };
+
+const flag = (v: unknown) => (typeof v === 'boolean' ? v : undefined);
+const READ: { [K in keyof BenchPrefs]: (v: unknown) => BenchPrefs[K] | undefined } = {
+  matOpen: flag, autoDraw: flag, lifted: flag,
+  after: (v) => {
+    const p = v as Partial<BaeAfterPick> | null;
+    return p && [p.noise, p.upscale, p.save].every((x) => typeof x === 'boolean') ? { noise: p.noise!, upscale: p.upscale!, save: p.save! } : undefined;
+  },
+};
+const key = (k: keyof BenchPrefs) => 'bae-gyeong.' + k;
+
+export const benchPrefs = {
+  get<K extends keyof BenchPrefs>(k: K): BenchPrefs[K] {
+    try { const raw = localStorage.getItem(key(k)); return (raw === null ? undefined : READ[k](JSON.parse(raw))) ?? FIRST[k]; } catch { return FIRST[k]; }
+  },
+  set<K extends keyof BenchPrefs>(k: K, v: BenchPrefs[K]): void {
+    try { localStorage.setItem(key(k), JSON.stringify(v)); } catch { /* 기억 못 해도 된다 */ }
+  },
+};

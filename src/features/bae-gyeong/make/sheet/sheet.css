@@ -14,7 +14,7 @@
 .bae-sheet-lamp.is-on { opacity: 1; }
 .bae-sheet-lamp.is-picture.is-on { opacity: 0.5; }
 .bae-sheet-over { position: absolute; inset: 0; transition: opacity var(--motion-fast, 120ms) var(--ease-std); }
-.bae-sheet.is-up .bae-sheet-over { opacity: 0; pointer-events: none; }
+.bae-sheet.is-up .bae-sheet-over { opacity: 0; }
 .bae-sheet-corner { position: absolute; right: 0; bottom: 0; width: 13%; min-width: 44px; height: 18%; min-height: 44px; padding: 0; border: 0; border-radius: 10px; background: none; cursor: grab; touch-action: none; }
 .bae-sheet-corner:active { cursor: grabbing; }
 .bae-sheet-corner:focus-visible { outline: 2px solid rgb(var(--color-accent-sub)); outline-offset: -4px; }
