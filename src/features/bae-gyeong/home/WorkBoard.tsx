@@ -11,6 +11,7 @@ import { benchPrefs } from '../state/benchPrefs';
 import { MatPane } from './MatPane';
 import { MendChain } from './MendChain';
 import { PictureCard } from './PictureCard';
+import { showTop } from './showTop';
 import { TaskPane } from './TaskPane';
 import { BOARD, boardLayout, materialsOpen, needsPicture, type BenchStage } from './benchStage';
 import type { BaeBenchActions, BaeBenchView, BaeBookView } from './benchTypes';
@@ -62,7 +63,7 @@ export function WorkBoard({ b, a, book }: { b: BaeBenchView; a: BaeBenchActions;
   const shown = useRef(key);
   useEffect(() => {
     if (shown.current === key) return; shown.current = key;
-    if (lay.stack && needsPicture(b.stage, b.by)) root.current?.scrollIntoView({ block: 'start', behavior: reduce ? 'auto' : 'smooth' });
+    if (lay.stack && needsPicture(b.stage, b.by)) showTop(root.current, reduce);
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 누른 단추가 사라지면 포커스도 갈 곳을 잃는다: 상태가 바뀔 때 지금 할 일의 첫 제목으로 옮긴다 (다른 것을 누르거나 적는 중이면 그대로 둔다)
