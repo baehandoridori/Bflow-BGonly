@@ -4,7 +4,8 @@ import { baeBaseIdOf, baeCanSetBase, baePlaceNameOf } from '@/shared/bae/lineage
 import { cleanIpcErrorMessage } from '@/utils/ipcErrorMessage';
 import { openPick } from '../pick/usePick';
 import { patchSummary, withBase } from './patchSummary';
-import { shownJobs, summaryDeps } from './placeName';
+import { summaryDeps } from './placeName';
+import { shownJobs } from './shownJobs';
 
 const oops = (e: unknown) => toast.error(cleanIpcErrorMessage(e, '기준을 정하지 못했어요. 다시 눌러 주세요.'));
 /** base = null 이면 잇지 않기 */

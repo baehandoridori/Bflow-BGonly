@@ -4,7 +4,8 @@ import { cleanIpcErrorMessage } from '@/utils/ipcErrorMessage';
 import { markedFrom } from '../make/markImage';
 import { baeGw } from '../useBaeStore';
 import { baeDataUrlBytes } from './baeBases';
-import { shownJobs, summaryDeps } from './placeName';
+import { summaryDeps } from './placeName';
+import { shownJobs } from './shownJobs';
 import { saveReview, type SaveReviewDeps } from './saveReview';
 
 const deps: SaveReviewDeps = {

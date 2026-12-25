@@ -47,6 +47,7 @@ import { createInputsCache, prepareInputs, currentList, libThumbs, orderInputsOf
 import { baeGw, useBaeStore } from '../useBaeStore';
 import { withPlace } from './patchSummary';
 import { useBaeJobs, visibleBaeJobs } from './useBaeJobs';
+import { shownJobs } from './shownJobs';
 import { useAppStore } from '@/stores/useAppStore';
 
 // ── 그림체 기준 그림 (앱 안 파일) ──
@@ -694,7 +695,7 @@ export const useBaeMake = create<MakeState>((set, get) => ({
       // 이어받은 채 손대지 않은 재료는 그 그림에 그대로 있다: 들고 있던 것을 두고 이것까지 들지는 않는다
       const was = held; const before = hasDraft() && (!was.length || baeResumeAsk()) ? await draftBox() : null; if (stop()) return;   // 여는 사이 그리기 시작했다
       const { time } = shown.summary ?? {};   // 고치면서 바꾼 시간대와 이름은 보고 있는 그림의 것이다 (이름은 기준에서 물려받은 것까지)
-      await putBox({ ...got.data, ...(time ? { time } : {}), placeName: baePlaceNameOf(jobId, byId) ?? '' }, got.images);
+      await putBox({ ...got.data, ...(time ? { time } : {}), placeName: baePlaceNameOf(jobId, shownJobs()) ?? '' }, got.images);
       draftIs(from.id); held = (before ? [...was, before] : was).slice(-HELD_MAX); set({ resumed: !!held.length }); scheduleDraftSave();
     } catch (e) { toast.error(msg(e)); } finally { set({ resuming: false }); }
   },
@@ -962,7 +963,7 @@ export const useBaeMake = create<MakeState>((set, get) => ({
     const from = baeFromOf(s.bases, s.refs, await printOf(images[0]).catch(() => ''));
     if (!onIt(j)) return;   // 보낼 그림을 준비하는 사이 이미 시작했거나(두 번 누름) 그만뒀다
     partialCut = z.tilt ? { jobId: j.id, make: async (p) => (await baeFinishPicture(p, z, null, false)).blob } : null;
-    const up = baeBaseIdOf({ id: j.id, parentJobId: as.parentJobId, summary: { from } }); const above = up && baePlaceNameOf(up, new Map(visibleBaeJobs(useBaeJobs.getState()).map((r) => [r.id, r])));
+    const up = baeBaseIdOf({ id: j.id, parentJobId: as.parentJobId, summary: { from } }); const above = up && baePlaceNameOf(up, shownJobs());
     const summary: BaeJobSummary = { request: s.request, ratio: s.ratio, tier: s.tier, size, time: s.time, timeLabel: time?.label ?? s.time, place: s.place, ...withPlace({}, s.placeName, above), persp: s.persp, perspLabel: persp?.label ?? s.persp,
       tilt: b.tilt(), refNotes: s.refs.map((x) => x.note), roughNotes: inp?.rough.notesText ?? '', styleMode: s.styleMode, picks: j.order.picks, manualVer: j.order.manualVer, fixedVer: j.order.blocksVer,
       ...(place ? { base: baePlaceRecord(place, s.bases), lockOn: s.lockOn } : {}),

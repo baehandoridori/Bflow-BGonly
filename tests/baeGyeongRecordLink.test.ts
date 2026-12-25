@@ -50,6 +50,12 @@ test('주문서로 그릴 때도 기준과 같은 이름이면 물려받은 것�
   const { app } = await open(); const g = () => app.useBaeMake.getState(); const draw = async (place: string) => { await g().openSame([{ jobId: 'a', name: '거실 낮', blob: new Blob([new Uint8Array([1])], { type: 'image/png' }), w: 0, h: 0, preview: false }]); g().setPlaceName(place); await g().submitOrder(); await g().draw(); const { placeName, placeKept } = world.lastDraw.summary; return [placeName, placeKept]; };
   assert.deepEqual(await draw('거실'), ['거실', true]); assert.deepEqual(await draw('옥상'), ['옥상', undefined]);
 });
+test('팀 그림을 기준으로 넣고 같은 이름을 적어도 물려받은 것으로 남는다. 재료를 다시 열 때도 그 그림의 지금 이름이 온다', async () => {
+  const { app } = await open(); const g = () => app.useBaeMake.getState(); const team = (placeName: string) => app.useBaeTeam.setState({ rows: [doneRecord('t', { name: '남의 카페', userId: 'u2', summary: { placeName } })] }); team('카페');
+  await g().openSame([{ jobId: 't', name: '남의 카페', blob: new Blob([new Uint8Array([1])], { type: 'image/png' }), w: 0, h: 0, preview: true }]); g().setPlaceName('카페'); await g().submitOrder(); await g().draw();
+  const { summary } = world.lastDraw; assert.deepEqual([summary.from.bases, summary.placeName, summary.placeKept], [['t'], '카페', true]);
+  world.rows.push(doneRecord('n', { kind: 'same', parentJobId: 't', summary: { ...doneRecord().summary, ...summary } })); team('할머니 카페'); await g().resumeFrom('n'); assert.equal(g().placeName, '할머니 카페');
+});
 test('다시 정한 뒤에 앞 알림의 되돌리기를 누르면, 새로 정한 것을 지우지 않고 까닭을 말한다', async () => {
   const { row, ask } = await open(); await (await ask('x')).take('a'); const first = world.act!; await (await ask('x')).take('b'); const n = world.patches.length; first.onClick(); await nap(10); assert.equal(world.patches.length, n); assert.equal(row('x').summary.from.set, 'b'); assert.match(world.toasts.at(-1)![1], /다시 정해서/);
 });
