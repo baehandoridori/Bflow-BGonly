@@ -66,6 +66,10 @@ export function editRaw(note: BaeEditNote, marks: readonly BaeEditMark[]): BaeEd
   if (note.whole.trim()) lines.push('The whole picture: ' + note.whole.trim());
   return { lines, keep: note.lines.filter((l) => l.keep).map((l) => at(l.n)).filter(Boolean).map((w) => 'the area at ' + w).join('; '), heard: '' };
 }
+/** PD 의 줄이 부탁보다 적으면 합쳤는지 빠뜨렸는지 알 수 없다: 적은 말도 자리와 함께 덧붙여, 값을 치른 부탁이 조용히 빠지지 않게 한다. */
+export function fullMemo(m: BaeEditMemo, note: BaeEditNote, marks: readonly BaeEditMark[]): BaeEditMemo {
+  const said = editRaw(note, marks).lines; return m.lines.length < said.length ? { ...m, lines: [...m.lines, ...said] } : m;
+}
 
 /** 그림 모델에 가는 글. refs = 함께 보내는 참고 그림 수, ink = 지금 그림 위에 칠한 것이 있나. */
 export function editPrompt(m: BaeEditMemo, o: { refs: number; ink: boolean }): string {

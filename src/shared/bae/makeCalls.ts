@@ -1,6 +1,6 @@
 // BAE경 만들기 통로의 모양 (화면 ↔ 메인 ↔ 테스트 모드). DOM · Electron · '@/' 없이.
 import type { OrderMaterials, OrderInputs, StyleMode, LibEntry, BaeOrder, RatioId, TierId } from './order';
-import type { BaeJobImages, BaeJobKind, BaeJobPd, BaeJobResult, BaeJobSummary, BaeUpscaleDone } from './jobs';
+import type { BaeInsetShare, BaeJobImages, BaeJobKind, BaeJobPd, BaeJobResult, BaeJobSummary, BaeUpscaleDone } from './jobs';
 
 export interface BaeOrderCall {
   jobId: string;
@@ -75,8 +75,8 @@ export interface BaeResultSetCall {
   png: Uint8Array | null;
   /** 노이즈 제거에 걸린 초 */
   sec?: number;
-  /** 표시한 곳만 끼운 그림을 처음 낼 때 (variant.alt = true): 달라진 넓이 (표시 안 · 표시 밖, %) */
-  inset?: { on: true; inside: number; outside: number };
+  /** 표시한 곳만 끼운 그림을 처음 낼 때 (variant.alt = true) */
+  inset?: { on: true } & BaeInsetShare;
 }
 export interface BaeResultSetOutcome { ok: true; jobId: string; w: number; h: number; result: BaeJobResult; images: BaeJobImages }
 /**

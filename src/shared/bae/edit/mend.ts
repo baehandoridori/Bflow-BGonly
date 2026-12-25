@@ -20,6 +20,8 @@ export interface BaeMended {
   inside: number; outside: number;
   /** 표시마다 새 그림이 들어갈 수 있던 칸 (번호는 거기 걸친 물건까지 넓힌다) */
   areas: { n: number; cells: Uint8Array }[];
+  /** 표시와 떨어진 자리에도 붙였다: 옮겨 간 물건이거나, 표시한 것은 그대로이고 곁의 다른 것이 바뀌어 왔다 */
+  apart: boolean;
   fit: MendFit;
 }
 
@@ -85,23 +87,57 @@ function follow(seeds: readonly number[], kind: Uint8Array, g: MendGrid): Uint8A
   return growCells(growCells(got, g, 3), g, -3);   // 물건 안의 작은 구멍은 메운다
 }
 
-/** 물건을 옮겨 달라는 말. 옮겨 간 자리는 표시와 떨어져 있으므로 따로 데려와야 한다 (아니면 물건이 사라지기만 한다). */
-const MOVES = /옮|이동|보내|맞바|자리를? ?바|서로 ?바|쪽으로|위로|아래로|앞으로|뒤로|가운데로|구석으로|옆으로/;
-/** 표시마다 '바뀐 물건'의 칸. 달라진 것이 없으면 null (표시한 자리만 쓴다). */
-function changedThing(m: BaeEditMark, shape: Uint8Array, kind: Uint8Array, g: MendGrid): Uint8Array | null {
+/**
+ * 물건을 옮겨 달라는 말. 옮겨 간 자리는 표시와 떨어져 있으므로 따로 데려와야 한다 (아니면 물건이 사라지기만 한다).
+ * TOWARD 는 방향일 뿐일 때가 많다('창문 위로 커튼을 달아 줘'): 사라진 물건과 색이 아주 비슷한 것이 새로 생겼을 때만 옮겨 간 것으로 본다.
+ */
+const MOVES = /옮|이동(?![식용])|맞바|자리를? ?바|서로 ?바/; const TOWARD = /보내|쪽으로|위로|아래로|앞으로|뒤로|가운데로|구석으로|옆으로/;
+
+/** 뚜렷하게 달라진 칸의 덩어리들. 달라지지 않은 칸은 GAP 칸까지 건너뛰어 잇는다. */
+function pieces(kind: Uint8Array, g: MendGrid): number[][] {
+  const near = growCells(kind.map((v) => (v === 2 ? 1 : 0)), g, MEND.GAP); const seen = new Uint8Array(kind.length); const out: number[][] = [];
+  for (let s = 0; s < kind.length; s++) if (kind[s] === 2 && !seen[s]) {
+    const line = [s]; seen[s] = 1; for (let k = 0; k < line.length; k++) around(line[k], g, (j) => { if (near[j] && !seen[j]) { seen[j] = 1; line.push(j); } });
+    out.push(line.filter((i) => kind[i] === 2));
+  }
+  return out;
+}
+/** 색 하나의 번호 (채널마다 16단에 앞뒤 한 단의 여유). palette 는 이웃한 단까지 켜서, 빛이 조금 달라도 같은 색으로 본다. */
+const hue = (p: Float32Array, i: number, r = 0, gg = 0, b = 0) => (((p[i * 3] >> 4) + 1 + r) * 18 + (p[i * 3 + 1] >> 4) + 1 + gg) * 18 + (p[i * 3 + 2] >> 4) + 1 + b;
+function palette(cells: readonly number[], p: Float32Array): Uint8Array {
+  const out = new Uint8Array(18 ** 3); for (const i of cells) for (let k = 0; k < 27; k++) out[hue(p, i, (k % 3) - 1, (Math.floor(k / 3) % 3) - 1, Math.floor(k / 9) - 1)] = 1; return out;
+}
+/** 사라진 물건(gone)이 옮겨 간 덩어리: 사라진 색들이 새로 나타난 곳 하나와, 거기 붙다시피 한 조각들. 모델이 함께 바꿔 온 다른 것까지 데려오지 않는다. */
+function wentTo(gone: readonly number[], others: readonly number[][], least: number, was: Float32Array, fresh: Float32Array, g: MendGrid): number[] {
+  const mine = palette(gone, was); let best: readonly number[] = []; let most = least;
+  for (const p of others) {
+    if (p.length < MEND.BIT) continue; const theirs = palette(p, fresh);
+    const alike = Math.min(p.filter((i) => mine[hue(fresh, i)]).length / p.length, gone.filter((i) => theirs[hue(was, i)]).length / gone.length); if (alike >= most) { most = alike; best = p; }
+  }
+  if (!best.length) return []; const on = new Uint8Array(g.w * g.h); for (const i of best) on[i] = 1; const far = distTo(on, g);
+  return others.filter((p) => p.some((i) => far[i] <= MEND.REACH)).flat();
+}
+/** 바뀐 칸이 표시를 둘러싸나 (큰 물건의 가장자리만 바뀌었다). 아니면 곁에 떨어져 있는 다른 자리다. */
+function surrounds(cells: Uint8Array, shape: Uint8Array, g: MendGrid): boolean {
+  let x = 0; let y = 0; let n = 0; shape.forEach((v, i) => { if (v) { x += i % g.w; y += Math.floor(i / g.w); n++; } });
+  const on = new Uint8Array(36); cells.forEach((v, i) => { if (v) on[Math.floor(((Math.atan2(Math.floor(i / g.w) - y / n, (i % g.w) - x / n) / Math.PI + 1) * 18) % 36)] = 1; });
+  let gap = 0; let most = 0; for (let k = 0; k < 72; k++) { gap = on[k % 36] ? 0 : gap + 1; most = Math.max(most, gap); } return most < 18;
+}
+
+/** 표시마다 '바뀐 물건'의 칸. 달라진 것이 없으면 null (표시한 자리만 쓴다). apart: 표시에 닿지 않은 자리까지 갔다. */
+function changedThing(m: BaeEditMark, shape: Uint8Array, kind: Uint8Array, was: Float32Array, fresh: Float32Array, g: MendGrid): { cells: Uint8Array; apart: boolean } | null {
   const all: number[] = []; const pale: number[] = []; let size = 0; for (let i = 0; i < kind.length; i++) { if (kind[i] === 2) all.push(i); if (shape[i]) { size++; if (kind[i] === 1) pale.push(i); } }
-  let seeds = all.filter((i) => shape[i]);
+  let seeds = all.filter((i) => shape[i]); let beside = false;
   if (seeds.length < 6) {
     if (pale.length > size * 0.3) seeds = pale;   // 벽 · 하늘처럼 넓은 곳의 색을 조금 바꿨다
     else {   // 표시 둘레는 그대로이고 큰 물건의 가장자리만 바뀌었다: 가장 가까운 변화를 따라간다
       const far = distTo(shape, g); const near = all.reduce((r, i) => Math.min(r, far[i]), Infinity); if (near > MEND.NEAR) return null;
-      seeds = all.filter((i) => far[i] <= near + 6);
+      seeds = all.filter((i) => far[i] <= near + 6); beside = true;
     }
   }
-  const got = follow(seeds, kind, g); if (!MOVES.test(m.say)) return got;
-  const seen = got.slice();
-  for (const i of all) if (!seen[i]) { const other = follow([i], kind, g); const big = other.reduce((s, v) => s + v, 0) >= MEND.BIT; other.forEach((v, k) => { if (v) { seen[k] = 1; if (big) got[k] = 1; } }); }
-  return got;
+  const cells = follow(seeds, kind, g); const apart = beside && !surrounds(cells, shape, g); const least = MOVES.test(m.say) ? 0 : TOWARD.test(m.say) ? 0.6 : null; if (least === null) return { cells, apart };
+  const gone = all.filter((i) => cells[i]); const went = gone.length ? wentTo(gone, pieces(kind, g).filter((p) => !p.some((i) => cells[i])), least, was, fresh, g) : []; if (!went.length) return { cells, apart };
+  follow(went, kind, g).forEach((v, i) => { if (v) cells[i] = 1; }); return { cells, apart: true };
 }
 function around(i: number, g: MendGrid, f: (j: number) => void) {
   const x = i % g.w; if (x) f(i - 1); if (x < g.w - 1) f(i + 1); if (i >= g.w) f(i - g.w); if (i < g.w * (g.h - 1)) f(i + g.w);
@@ -181,14 +217,16 @@ function resize(p: BaePixels, w: number, h: number): BaePixels {
 
 export function mendPicture(cur: BaePixels, next: BaePixels, marks: readonly BaeEditMark[]): BaeMended {
   const g = mendGrid(cur.w, cur.h); const pic: BaePixels = { w: cur.w, h: cur.h, data: cur.data.slice() }; const mine = marks.filter((m) => !m.keep); const areas: BaeMended['areas'] = [];
-  if (!mine.length) return { pic, inside: 0, outside: 0, areas, fit: { dx: 0, dy: 0, scale: 1 } };
+  if (!mine.length) return { pic, inside: 0, outside: 0, areas, apart: false, fit: { dx: 0, dy: 0, scale: 1 } };
   const src = next.w === cur.w && next.h === cur.h ? next : resize(next, cur.w, cur.h); const fit = findFit(cur, src, marks); const map = mapOf(fit, cur.w, cur.h);
   const base = cellColors(cur, g); const fresh = cellColors(src, g, map); const n = g.w * g.h;
   const hold = new Uint8Array(n); for (const m of marks) if (m.keep) markCells(m, g, MEND.KEEP).forEach((v, i) => { hold[i] |= v; });
   const shapes = mine.map((m) => markCells(m, g)); const all = hold.slice(); for (const s of shapes) s.forEach((v, i) => { all[i] |= v; }); const tint = allTint(all, base, fresh);
+  // 무엇이 바뀌었나는 끼우기 전의 그림으로 한 번만 잰다: 끼우면서 다시 재면, 한 물건의 둘째 표시는 이미 끼워져 달라진 데가 없는 그 물건 대신 곁의 다른 변화를 찾아간다
+  const was = base.slice(); const kind = changedKind(colorDiff(was, fresh, tint), lineShake(was, fresh, g)); let apart = false;
   mine.forEach((m, at) => {
     const skip = hold.slice(); shapes.forEach((s, k) => { if (k !== at) growCells(s, g, 2).forEach((v, i) => { skip[i] |= v; }); });
-    const mark = shapes[at]; const thing = changedThing(m, mark, changedKind(colorDiff(base, fresh, tint), lineShake(base, fresh, g)), g);
+    const mark = shapes[at]; const found = changedThing(m, mark, kind, was, fresh, g); const thing = found?.cells ?? null; if (found?.apart) apart = true;
     // 번호는 가리키는 자리일 뿐이라 물건을 찾았으면 물건만, 동그라미는 그 안쪽도 함께
     const shape = !thing ? mark : m.kind === 'pin' ? thing : mark.map((v, i) => v | thing[i]); const add = ringTint(shape, skip, base, fresh, g); const lit = fresh.map((v, i) => v + add[i]);
     const cells = growCells(shape, g, MEND.REACH); let core = growCells(shape, g, -MEND.CORE); if (thing) thing.forEach((v, i) => { core[i] |= v; }); if (!core.includes(1)) core = shape;
@@ -199,7 +237,7 @@ export function mendPicture(cur: BaePixels, next: BaePixels, marks: readonly Bae
     areas.push({ n: m.n, cells });
   });
   const open = new Uint8Array(n); for (const a of areas) a.cells.forEach((v, i) => { open[i] |= v; });
-  return { pic, inside: changedShare(cur, pic, open).inside, outside: touched(cur, pic, open, g), areas, fit };
+  return { pic, inside: changedShare(cur, pic, open).inside, outside: touched(cur, pic, open, g), areas, apart, fit };
 }
 
 /** 달라진 곳 보기: after 에서 before 와 다른 자리에만 색이 남고 나머지는 흐린 회색이다. 두 그림의 크기는 달라도 된다. */

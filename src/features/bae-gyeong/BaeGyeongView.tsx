@@ -19,7 +19,7 @@ import { useImageViewer } from './view/ImageViewer';
 import { BaeSettingsTab } from './settings/BaeSettingsTab';
 import { baeAdoptDraft, baeBoard, baeRecordEditBlock, baeWorking, readBaeDraft, useBaeMake } from './state/useBaeMake';
 import { useBaeAfter } from './state/useBaeAfter';
-import { fixTargetOfActive, fixTargetOfFile, fixTargetOfRecord, useBaeFix, type BaeFixTarget } from './state/useBaeFix';
+import { fileWaits, fixTargetOfActive, fixTargetOfFile, fixTargetOfRecord, useBaeFix } from './state/useBaeFix';
 import { marksOf, useBaeMarks } from './state/useBaeMarks';
 import { useBaeLocal, useBaeTools, type BaeToolTarget } from './state/useBaeTools';
 import { baeUpParent, baeUpRunning, useBaeUpscale } from './state/useBaeUpscale';
@@ -72,9 +72,9 @@ export default function BaeGyeongView() {
   const [drop, setDrop] = useState<{ mode: 'drag' | 'paste'; file: File | null } | null>(null);
   const importFileRef = useRef<HTMLInputElement>(null);
   const [imported, setImported] = useState<File | null>(null);   // '불러온 그림 손보기'로 고른 그림
-  const [selId, setSel] = useState<string | null>(null);
-  const [filePic, setFilePic] = useState<BaeFixTarget | null>(null);   // 고치려고 작업판에 올린 '불러온 그림' (기록에는 없다). 다른 그림을 고르거나 새로 시작하면 내려간다
-  const setSelId = useCallback((v: typeof selId | ((was: typeof selId) => typeof selId)) => { setFilePic(null); setSel(v); }, []);
+  const [selId, setSel] = useState<string | null>(null); const selNow = useRef(selId); selNow.current = selId;
+  const filePic = fixer.fileOn ? fixer.file : null;   // 작업판에 올린 '불러온 그림' (기록에는 없다). 다른 그림을 고르면 잠시 내려가고, 적어 둔 것이 있으면 위쪽 줄에서 돌아온다
+  const setSelId = useCallback((v: typeof selId | ((was: typeof selId) => typeof selId)) => { useBaeFix.getState().lookFile(false); setSel(v); }, []);
   const [recSel, setRecSel] = useState<string | null>(null);
   const [view, setView] = useState<'grid' | 'list'>('grid');
   const [query, setQuery] = useState('');
@@ -271,7 +271,7 @@ export default function BaeGyeongView() {
   };
   /** 불러온 그림을 작업판에 올려 고친다 */
   const fixFile = (file: File) => {
-    void fixTargetOfFile(file).then((t) => { setSelId(null); setFilePic(t); toTop(); }).catch(() => toast.error('이 파일은 그림으로 열 수 없어요. 다른 파일을 골라 주세요.'));
+    void fixTargetOfFile(file).then((t) => { setSelId(null); fixer.openFile(t); toTop(); }).catch(() => toast.error('이 파일은 그림으로 열 수 없어요. 다른 파일을 골라 주세요.'));
   };
   const dropView: BaeDropView | null = drop && benchFree ? { mode: drop.mode, onZone, onCancel: () => setDrop(null) } : null;
   // 결과 도구 (다듬기 · 기준 배경으로 새 컷): 지금 작업이거나 기록 한 건
@@ -419,13 +419,14 @@ export default function BaeGyeongView() {
   const activeTarget: BaeToolTarget | null = showActive && active?.result ? { jobId: active.id, variant: active.result.variant, hasLock: active.result.hasLock } : null;
   const reviewed = showActive ? activeRec : mine ? benchRecord : null;
   const now: BaeNowView | null = active && (!showActive || folded) && (working || active.phase === 'ordered' || seen !== nowKey)
-    ? { text: nowText(active), sec: working ? `${sec}초째` : '', busy: working, onBack: () => { setSelId(null); make.unfold(); }, onStop: working ? () => { void make.stop(); } : undefined } : null;
+    ? { text: nowText(active), sec: working ? `${sec}초째` : '', busy: working, onBack: () => { setSelId(null); make.unfold(); }, onStop: working ? () => { void make.stop(); } : undefined }
+    : fileWaits() ? { text: '불러온 그림에 적어 둔 것이 있어요', sec: '', busy: false, onBack: () => { fixer.lookFile(true); toTop(); } } : null;
   const big = bench && upscaleChild(bench.id, rows);
   /** 찍고 적은 것으로 고쳐 그리기 (단추 한 번) */
   const mend = () => {
     const rec = showActive ? null : benchRecord; const t = filePic ?? (rec ? fixTargetOfRecord(rec, localBench) : active?.result ? fixTargetOfActive(active) : null); if (!t) return;
     // 지금 작업으로 돌아갔다가 넘어오는 것이 비치지 않게 먼저 그린다
-    const back = () => { if (filePic) setFilePic((now) => now ?? filePic); else if (rec) setSelId((now) => now ?? rec.id); };
+    const back = () => { if (!filePic) { if (rec) setSelId((now) => now ?? rec.id); } else if (!selNow.current) fixer.lookFile(true); };
     void fixer.go(t, { onStarted: () => setSelId(null), onBack: () => flushSync(back) });
   };
   /** 바로 고칠 수 없는 그림에서 고칠 수 있는 그림으로. 4K 그림에서 왔으면 이번 한 번만, 고친 뒤 다시 키운다 */

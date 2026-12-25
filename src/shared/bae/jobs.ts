@@ -88,9 +88,11 @@ export interface BaeJobFinish {
   note?: string;
   /** 4K로 키운 작업 (kind 'upscale'): 방식 · 계산한 곳 · 그래픽카드에서 CPU 로 이어 갔나 · 키우기 전 크기 */
   upscale?: BaeUpscaleDone | null;
-  /** 표시한 곳만 끼운 그림 (kind 'edit'): 지금 보이는 것이 끼운 그림인지, 달라진 넓이 (표시 안 · 표시 밖, %) */
-  inset?: { on: boolean; inside: number; outside: number } | null;
+  /** 표시한 곳만 끼운 그림 (kind 'edit'): 지금 보이는 것이 끼운 그림인지, 끼울 때 잰 것 */
+  inset?: ({ on: boolean } & BaeInsetShare) | null;
 }
+/** 표시한 곳만 끼울 때 잰 것: 달라진 넓이 (표시 안 · 표시 밖, %). apart = 표시와 떨어진 자리에도 붙였다 (옮겨 간 물건, 곁의 다른 변화) */
+export interface BaeInsetShare { inside: number; outside: number; apart?: true }
 /** 4K로 키우기 한 번 (계획 14 5-2 '뒤에 한 일: 4K'). A = 선명하게(모델 일꾼), B = 원본 그대로(화면 쪽 일꾼). */
 export interface BaeUpscaleDone {
   mode: 'A' | 'B';
@@ -128,10 +130,12 @@ export function baeJobVariant(j: Pick<BaeJob, 'result'>): BaeVariant {
 export const baeNeedsInset = (j: Pick<BaeJob, 'status' | 'summary' | 'result'>): boolean =>
   j.status === 'done' && j.summary?.edit?.scope === 'marks' && j.summary.edit.by === 'picture' && !j.result?.finish?.inset;
 /** 받은 몫이 쓸 만한가 (0~100 인 두 숫자). */
-export function baeInsetOf(v: unknown): { on: true; inside: number; outside: number } | null {
-  const i = v as { inside?: unknown; outside?: unknown } | null; const ok = (n: unknown): n is number => typeof n === 'number' && n >= 0 && n <= 100;
-  return i && typeof i === 'object' && ok(i.inside) && ok(i.outside) ? { on: true, inside: Math.round(i.inside * 100) / 100, outside: Math.round(i.outside * 100) / 100 } : null;
+export function baeInsetOf(v: unknown): ({ on: true } & BaeInsetShare) | null {
+  const i = v as { inside?: unknown; outside?: unknown; apart?: unknown } | null; const ok = (n: unknown): n is number => typeof n === 'number' && n >= 0 && n <= 100;
+  return i && typeof i === 'object' && ok(i.inside) && ok(i.outside) ? { on: true, inside: Math.round(i.inside * 100) / 100, outside: Math.round(i.outside * 100) / 100, ...(i.apart === true ? { apart: true as const } : {}) } : null;
 }
+/** 잰 것만 골라 낸다 (그림 · 테두리와 함께 온 답에서). */
+export const baeShareOf = ({ inside, outside, apart }: BaeInsetShare): BaeInsetShare => ({ inside, outside, ...(apart ? { apart } : {}) });
 /** 색 맞춤을 켜고 끌 수 있는 작업인지 (HTML syncLockRow: altBlob 이 있을 때만). */
 export const baeJobHasLock = (j: Pick<BaeJob, 'result'>): boolean => !!j.result?.finish?.lock && (j.result.finish.lock.moved ?? 0) > 0;
 

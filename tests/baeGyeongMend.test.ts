@@ -132,6 +132,33 @@ test('옮겨 달라고 했으면 옮겨 간 자리도 함께, 아니면 표시�
   const move = mendPicture(cur, next, [{ ...pin(0.75, 0.5), say: '왼쪽으로 옮겨 줘' }]); assert.ok(isRed(pixel(move.pic, 0.25, 0.5))); assert.ok(!isRed(pixel(move.pic, 0.75, 0.5))); assert.equal(touchedOutside(cur, move), 0);
   const gone = mendPicture(cur, next, [{ ...pin(0.75, 0.5), say: '지워 줘' }]); assert.deepEqual(pixel(gone.pic, 0.25, 0.5), pixel(cur, 0.25, 0.5)); assert.ok(!isRed(pixel(gone.pic, 0.75, 0.5)));
 });
+const boxAt = (x: number, y: number, side: number, c: RGB): Paint => (u, v) => (Math.abs(u - x) < side / 2 && Math.abs(v - y) < side / 2 ? c : null);
+const all = (...list: Paint[]): Paint => (u, v) => list.reduce<RGB | null>((c, f) => f(u, v) ?? c, null);
+/** 모델이 부탁하지 않았는데 바꿔 온 곳 */
+const stray = boxAt(0.62, 0.5, 0.06, [30, 220, 60]), kept = (r: ReturnType<typeof mendPicture>, cur: BaePixels, u = 0.62, v = 0.5) => assert.deepEqual(pixel(r.pic, u, v), pixel(cur, u, v), `부탁하지 않은 ${u},${v}`);
+test('한 물건에 번호를 둘 찍거나 동그라미 안에 번호를 찍어도, 떨어진 다른 변화는 넣지 않는다', () => {
+  const next = scene(800, 450, all(redBoxAt(0.35, 0.5, 0.16), stray));
+  for (const marks of [[pin(0.33, 0.5, 1), pin(0.38, 0.5, 2)], [loop(0.35, 0.5, 0.1, 1), pin(0.35, 0.5, 2)]]) { const r = mendPicture(CUR, next, marks); assert.ok(isRed(pixel(r.pic, 0.35, 0.5))); kept(r, CUR); assert.equal(r.apart, false); }
+});
+test('표시한 것은 그대로이고 곁의 다른 것이 바뀌어 왔으면, 떨어진 곳이 바뀌었다고 알린다', () => {
+  const r = mendPicture(CUR, scene(800, 450, stray), [pin(0.45, 0.5)]); assert.deepEqual(pixel(r.pic, 0.62, 0.5), [30, 220, 60]); assert.equal(r.apart, true);
+  const ring = mendPicture(scene(800, 450, redBoxAt(0.5, 0.5, 0.44)), scene(800, 450, redBoxAt(0.5, 0.5, 0.36)), [pin(0.5, 0.5)]); assert.equal(ring.apart, false);   // 표시를 둘러싼 것은 표시한 물건의 가장자리다
+});
+test('옮겨 달라고 하면 옮겨 간 자리 하나만 데려온다: 모델이 함께 바꿔 온 다른 것은 넣지 않는다', () => {
+  const box = (x: number, dim = 0): Paint => all(boxAt(x, 0.5, 0.1, [230 - dim, 30, 30]), boxAt(x, 0.5, 0.04, [240 - dim, 220 - dim, 60]));
+  const cur = scene(800, 450, box(0.85)); for (const dim of [0, 34]) {   // 옮겨 간 자리가 조금 어두워도 같은 물건이다
+    const r = mendPicture(cur, scene(800, 450, all(box(0.2, dim), stray)), [{ ...pin(0.85, 0.5), say: '왼쪽으로 옮겨 줘' }]);
+    assert.ok(pixel(r.pic, 0.17, 0.5)[0] > 180 && pixel(r.pic, 0.17, 0.5)[1] < 70); assert.ok(!isRed(pixel(r.pic, 0.82, 0.5))); kept(r, cur); assert.equal(r.apart, true); assert.equal(touchedOutside(cur, r), 0);
+  }
+});
+test('방향을 말했을 뿐이면 그 자리만 고친다', () => {
+  const next = scene(800, 450, all(redBoxAt(0.85, 0.5, 0.1), stray));
+  for (const say of ['창문 위로 커튼을 달아 줘', '커튼을 아래로 길게 늘려 줘', '이동식 옷걸이로 바꿔 줘']) { const r = mendPicture(CUR, next, [{ ...pin(0.85, 0.5), say }]); assert.ok(isRed(pixel(r.pic, 0.85, 0.5)), say); kept(r, CUR); assert.equal(r.apart, false); }
+});
+test('잔변화가 수백 곳이어도 옮기는 말에 느려지지 않는다', () => {
+  const dots: Paint = (u, v) => { const x = (u * 25) % 1 - 0.5, y = (v * 14) % 1 - 0.5; return x * x + y * y < 0.03 ? [90, 60, 50] : null; };
+  const t = performance.now(); mendPicture(CUR, scene(800, 450, all(dots, redBoxAt(0.85, 0.5, 0.1))), [{ ...pin(0.85, 0.5), say: '옆으로 옮겨 줘' }]); const ms = performance.now() - t; assert.ok(ms < 2000, `${ms}ms`);
+});
 test('표시를 칸으로: 넓히고 좁히기, 스스로 겹친 동그라미의 안쪽도 안이다', () => {
   const p = pin(0.5, 0.5), n = (grow?: number) => markCells(p, GRID, grow).reduce((s, v) => s + v, 0), r = 0.055 * 400; assert.ok(Math.abs(n() - Math.PI * r * r) < 30); assert.ok(n(6) > n() && n() > n(-6)); assert.equal(n(-40), 0);
   const twice: BaeEditMark = { ...loop(0.5, 0.5, 0.1), pts: [...loop(0.5, 0.5, 0.1).pts!, ...loop(0.5, 0.5, 0.1).pts!.slice(0, 10)] }; assert.equal(markCells(twice, GRID)[112 * 400 + 200], 1);

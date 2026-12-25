@@ -15,7 +15,7 @@ import {
   type BaeOrder, type GuideState, type PerspectiveId, type RatioId, type TierId, type StyleMode, type PlaceId, type LibEntry,
 } from '@/shared/bae/order';
 import { BAE_BASE_MAX, BAE_PLACE_MISFIT, baePlaceKey, baePlaceMisfits, baePlaceMode, baePlaceRecord, type BaePlaceBase, type BaePlacePart, type BaePlaceSwatches } from '@/shared/bae/place';
-import type { BaeJobSummary, BaeVariant } from '@/shared/bae/jobs';
+import { baeShareOf, type BaeInsetShare, type BaeJobSummary, type BaeVariant } from '@/shared/bae/jobs';
 import { baeAutoSwatches, baeFinishPicture, baePlaceColors, type BaeFinished } from '../engines';
 import { normalizeSrc } from '../make/board/image';
 import { baeBasesFromDraft, baeBasesToDraft, baeBytesDataUrl, baeEmptySwatches, baePartsKey } from './baeBases';
@@ -59,7 +59,7 @@ export interface BaeActiveResult {
   /** 색 맞춤을 못 했을 때의 안내 (HTML finishPicture note) */
   note: string; tilt: number;
   /** 표시한 곳만 끼운 그림이 있으면 끼울 때 잰 몫 (%). 그 그림이 보이면 variant.alt 가 켜져 있다 */
-  inset: { inside: number; outside: number } | null;
+  inset: BaeInsetShare | null;
   /** 고친 그림이면 PD 가 알아들은 말 */
   heard: string;
 }
@@ -395,11 +395,11 @@ function keepKit(jobId: string, createdAt: string) {
 }
 function saveKit(jobId: string, createdAt: string) { void draftBox().then((kit) => baeGw().kitSave(jobId, createdAt, kit)).catch(() => undefined); }
 /** 지금 재료는 이 그림의 것이다. 이어받기 전으로 돌아갈 일은 없다 (resumeFrom 은 이 뒤에 다시 적는다). */
-function draftIs(jobId: string) { oldDraft = false; held = null; useBaeMake.setState({ of: { job: jobId, snap: matSnap(), rev: baeBoard().rev() }, resumed: false }); }
+function draftIs(jobId: string) { oldDraft = false; held = []; useBaeMake.setState({ of: { job: jobId, snap: matSnap(), rev: baeBoard().rev() }, resumed: false }); }
 /** 어느 그림의 재료인지 적히지 않은 예전 초안 (v1.193 까지 저장한 것) */
 let oldDraft = false; const looked = new Set<string>();
-/** 이어받기 전의 재료 한 벌 */
-let held: Awaited<ReturnType<typeof draftBox>> | null = null;
+/** 이어받기 전의 재료들, 마지막 것이 맨 뒤. 잇달아 이어받아도 그리지 않은 러프로 거슬러 올라갈 수 있다 */
+let held: Awaited<ReturnType<typeof draftBox>>[] = []; const HELD_MAX = 3;
 const hasDraft = () => { const s = useBaeMake.getState(); return baeBoard().hasContent() || !!s.request.trim() || !!s.refs.length || !!s.bases.length; };
 /** 이어받기 전에 물어야 하나: 아직 그리지 않은 것이 있다. */
 export function baeResumeAsk(): boolean { return draftNeedsAsk({ hasContent: hasDraft(), of: useBaeMake.getState().of, rev: baeBoard().rev(), now: matSnap() }); }
@@ -606,7 +606,7 @@ export const useBaeMake = create<MakeState>((set, get) => ({
   openMaterial: (kind) => {
     ensureProgress(); baeBoard();
     // '새 배경 만들기'로 열면 지금 재료는 어느 그림의 것도 아니다 (초안을 처음 읽는 중이면 다 읽은 뒤에)
-    void loadDraftOnce().then(() => { if (kind) { oldDraft = false; held = null; set({ of: null, resumed: false, basesLost: false, placeName: '' }); } });
+    void loadDraftOnce().then(() => { if (kind) { oldDraft = false; held = []; set({ of: null, resumed: false, basesLost: false, placeName: '' }); } });
     if (kind) startedNew = true;
     set({ win: 'material', winAuto: false, kind: kind ?? get().kind, message: null });
   },
@@ -688,17 +688,18 @@ export const useBaeMake = create<MakeState>((set, get) => ({
       for (const j of list) { const kit = await baeGw().kitLoad(j.id).catch(() => null); if (kit?.data) { got = { data: kit.data as Record<string, any>, images: kit.images }; from = j; break; } }
       got ??= await openRecord(from);
       if (!got) { toast.error('이 그림의 러프를 열지 못했어요. 인터넷이 되는지 보고 다시 눌러 주세요.'); return; }
-      const before = hasDraft() ? await draftBox() : null; if (stop()) return;   // 여는 사이 그리기 시작했다
+      // 이어받은 채 손대지 않은 재료는 그 그림에 그대로 있다: 들고 있던 것을 두고 이것까지 들지는 않는다
+      const was = held; const before = hasDraft() && (!was.length || baeResumeAsk()) ? await draftBox() : null; if (stop()) return;   // 여는 사이 그리기 시작했다
       const { time, placeName } = shown.summary ?? {};   // 고치면서 바꾼 시간대와 이름은 보고 있는 그림의 것이다
       await putBox({ ...got.data, ...(time ? { time } : {}), ...(placeName ? { placeName } : {}) }, got.images);
-      draftIs(from.id); held = before; set({ resumed: !!before }); scheduleDraftSave();
+      draftIs(from.id); held = (before ? [...was, before] : was).slice(-HELD_MAX); set({ resumed: !!held.length }); scheduleDraftSave();
     } catch (e) { toast.error(msg(e)); } finally { set({ resuming: false }); }
   },
   undoResume: async () => {
-    const was = held; const why = baeBusyBlock(); if (why) { toast(why); return; }
+    const was = held[held.length - 1]; const why = baeBusyBlock(); if (why) { toast(why); return; }
     if (!was || get().resuming) return;
     set({ resuming: true });
-    try { const data = was.data as Record<string, any>; await putBox(data, was.images); set({ of: ofBox(data) }); held = null; set({ resumed: false }); scheduleDraftSave(); } finally { set({ resuming: false }); }
+    try { const data = was.data as Record<string, any>; await putBox(data, was.images); held = held.slice(0, -1); set({ of: ofBox(data), resumed: !!held.length }); scheduleDraftSave(); } finally { set({ resuming: false }); }
   },
   setLockOn: (on) => {
     set({ lockOn: on }); try { localStorage.setItem(LOCK_KEY, on ? 'true' : 'false'); } catch { /* 기억 못 해도 된다 */ }
@@ -920,7 +921,7 @@ export const useBaeMake = create<MakeState>((set, get) => ({
         put({ edit: did, finishing: '이어 붙이는 중' });
         try {
           const m = await insetHere(jobId, edit); shown = m.blob;
-          result = { ...result, w: run.size[0], h: run.size[1], variant: { alt: true, noise: false }, inset: { inside: m.inside, outside: m.outside } };
+          result = { ...result, w: run.size[0], h: run.size[1], variant: { alt: true, noise: false }, inset: baeShareOf(m) };
         } catch (e) { miss = msg(e); useBaeTools.setState((t) => ({ insetFail: { ...t.insetFail, [jobId]: miss } })); }
       }
       if (!mine()) return;

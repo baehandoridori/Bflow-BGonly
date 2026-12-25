@@ -70,6 +70,15 @@ test('새 배경을 시작하면 지난 그림의 재료는 보기만 하고, �
   const open = bench(a.id).matPane; assert.equal(open.edit.request, '거실'); assert.equal(open.resume, null); assert.ok(open.onUndo);
   await g().undoResume(); assert.equal(board().lines.length, mine); assert.deepEqual([g().request, g().of], ['골목', null]); assert.equal(bench(a.id).matPane.onUndo, null); assert.deepEqual(world.toasts, []);
 });
+test('이어서 하기를 잇달아 해도 그리지 않은 러프는 남고, 되돌리기로 거슬러 올라간다', async () => {
+  const { g, board, a, bench } = await twoPictures(); board().stroke(); const mine = board().lines.length; const undo = () => bench(a.id).matPane.onUndo;
+  const b = doneRecord('22222222-2222-4222-8222-222222222222', { summary: { request: '교실', ratio: '16:9', time: 'day', refNotes: [], picks: [] }, images: { rough: 'https://x/rough.jpg' } }); world.rows.push(b);
+  await g().resumeFrom(a.id); assert.equal(bench(b.id).matPane.resume.ask, '', '손대지 않았으면 묻지 않는다'); await g().resumeFrom(b.id); assert.equal(g().request, '교실');
+  await g().undoResume(); assert.deepEqual([g().request, board().lines.length, g().of], ['골목', mine, null]); assert.equal(undo(), null);
+  // 이어받은 재료를 고친 뒤 또 이어받으면, 고친 것과 그 앞의 러프를 차례로
+  await g().resumeFrom(a.id); g().setRequest('거실에 창문'); await g().resumeFrom(b.id); await g().undoResume(); assert.equal(g().request, '거실에 창문'); assert.ok(undo());
+  await g().undoResume(); assert.deepEqual([g().request, board().lines.length], ['골목', mine]); assert.equal(g().resumed, false);
+});
 test('이어받은 재료를 바꾸면 그것만 바꾼 재료로 센다', async () => {
   const { app, g, a, bench } = await twoPictures(); await g().resumeFrom(a.id); assert.deepEqual(app.baeDraftChanges(a.id), []);
   g().setTime('night'); assert.deepEqual(app.baeDraftChanges(a.id).map((c: any) => c.text), ['시간대: 낮 → 밤']); const v = bench(a.id);

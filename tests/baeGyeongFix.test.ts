@@ -114,6 +114,26 @@ test('이어 붙이지 못하면 완성이라고 하지 않고, 0원으로 다�
   const usual = BAE_MEASURED; const look = () => app.activeBench({ rate: 1400, usual, seconds: 0, fix: null, review: null, target: null, rows: [] }).fixed; assert.equal(look().title, '아직 이어 붙이지 않은 그림이에요'); assert.match(look().why, /메모리가 모자라요/);
   world.fail.mend = undefined; world.calls.length = 0; await app.useBaeTools.getState().insetNow(job.id, job.edit); assert.deepEqual(did(), []); assert.deepEqual([make.getState().job.result.variant.alt, make.getState().job.result.inset], [true, { inside: 8.2, outside: 0 }]); assert.equal(look().title, '다 고쳤어요');
 });
+test('표시와 떨어진 자리에도 붙였으면, 표시 밖은 그대로라고 하지 않고 확인해 달라고 한다', async () => {
+  const { app, make, put, go } = await drawnApp(); put({ marks: [pin('의자를 창가로 옮겨 줘')] }); world.apart = true; await go(); const { job } = make.getState();
+  assert.deepEqual([world.sets[0].inset, job.result.inset], [{ on: true, inside: 8.2, outside: 0, apart: true }, { inside: 8.2, outside: 0, apart: true }]);
+  const text = /표시에서 떨어진 곳도 바뀌었어요/; assert.match(app.activeBench({ rate: 1400, usual: BAE_MEASURED, seconds: 0, fix: null, review: null, target: null, rows: [] }).fixed.text, text);
+  const rec = doneRecord(undefined, { kind: 'edit', summary: { edit: job.edit }, result: { finish: { inset: { on: true, ...job.result.inset } } } }); assert.match(app.recordBench(rec, 1400, 'blob:x', { mine: true, usual: BAE_MEASURED, rows: [rec], away: false }).fixed.text, text);
+});
+test('불러온 그림은 다른 그림을 보거나 다른 메뉴에 다녀와도 적은 말과 함께 남고, 고친 그림이 나오면 내려간다', async () => {
+  const app = await startApp(); const fix = () => app.useBaeFix.getState(); const file = (name: string, at = 5) => app.fixTargetOfFile(new File(['x'], name, { type: 'image/jpeg', lastModified: at }));
+  const t = await file('복도.jpg'); fix().openFile(t); assert.deepEqual([fix().file.key, fix().fileOn, app.fileWaits()], [t.key, true, false]);
+  fix().lookFile(false); assert.equal(app.fileWaits(), false, '적은 것이 없으면 알릴 것도 없다'); app.useBaeMarks.getState().put(t.key, { marks: [pin('포스터를 빼 줘')] });
+  assert.deepEqual([fix().file.key, app.fileWaits()], [t.key, true]); fix().lookFile(true); assert.equal(app.fileWaits(), false);
+  assert.equal((await file('복도.jpg')).key, t.key, '같은 파일을 다시 불러도 적어 둔 것이 그대로다'); assert.notEqual((await file('복도.jpg', 6)).key, t.key); assert.notEqual((await file('교실.jpg')).key, t.key);
+  (globalThis as any).fetch = async () => ({ ok: true, blob: async () => new Blob(['복'], { type: 'image/jpeg' }) });
+  world.fail.edit = '그림 모델이 답하지 않았어요.'; await fix().go(t, { onStarted: () => fix().lookFile(false) }); assert.deepEqual([fix().file.key, app.fileWaits()], [t.key, true]);
+  world.fail.edit = undefined; await fix().go(t); assert.equal(app.useBaeMake.getState().job.phase, 'done'); assert.deepEqual([fix().file, fix().fileOn, app.fileWaits()], [null, false, false]);
+});
+test("'그리기 전에 주문서 보기'를 켰으면, 빠르게 두 번 눌러도 읽기 전에 그리지 않는다", async () => {
+  const { was, put, go, fix } = await drawnApp(); put({ marks: [pin('화분을 빼 줘')] }); fix.getState().setReviewFirst(true);
+  await go(); await go(); assert.deepEqual([did(), fix.getState().review], [[], was.id]); await nap(500); await go(); assert.deepEqual(did(), ['edit']);
+});
 test('표시한 곳만과 새 그림 전체를 0원으로 오간다', async () => {
   const { app, make, put, go } = await drawnApp(); put({ marks: [pin('화분을 빼 줘')] }); await go(); world.calls.length = 0; world.sets.length = 0; const { job } = make.getState();
   await app.useBaeTools.getState().toggleInset({ jobId: job.id, variant: job.result.variant, hasLock: false }); assert.equal(make.getState().job.result.variant.alt, false); assert.deepEqual(make.getState().job.result.inset, { inside: 8.2, outside: 0 });
@@ -149,7 +169,7 @@ test('러프까지 바꾸면 이번 말만 보내고, 앞서 적은 말은 설�
 test('그리기 전에 보기를 켜면 0원으로 먼저 보여 주고, 다시 적거나 그대로 그린다', async () => {
   const { app, was, put, go, fix } = await drawnApp(); put({ marks: [pin('화분을 빼 줘')] }); fix.getState().setReviewFirst(true); const at = () => app.fixTargetOfActive(app.useBaeMake.getState().job); const q = { rows: [], rate: 1400, usual: BAE_MEASURED, busy: '' };
   await go(); assert.deepEqual(did(), []); assert.deepEqual(app.fixViewOf(at(), q).brief, ['1번 자리: 화분을 빼 줘']); fix.getState().rewrite(); assert.equal(app.fixViewOf(at(), q).brief, null);
-  await go(); await go(); assert.deepEqual(did(), ['edit']); assert.equal(fix.getState().review, null); assert.notEqual(app.useBaeMake.getState().job.id, was.id);
+  await go(); await nap(500); await go(); assert.deepEqual(did(), ['edit']); assert.equal(fix.getState().review, null); assert.notEqual(app.useBaeMake.getState().job.id, was.id);
 });
 test('주문서부터 고칠 때 그리기 전에 보기를 켜면 주문서에서 멈추고, 다시 적기로 앞 그림에 돌아간다', async () => {
   const { app, make, was, put, go, fix } = await drawnApp(); fix.getState().setReviewFirst(true); (world as any).board.stroke(); put({ marks: [pin('문을 크게')] }); await go();

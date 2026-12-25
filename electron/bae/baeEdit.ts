@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { imageCost, imageFields, pdCost } from '../../src/shared/bae/order';
 import { baePickModel, baePickQuality } from '../../src/shared/bae/imageChoice';
 import { baeEditCallProblem, type BaeEditDrawCall, type BaeEditDrawOutcome } from '../../src/shared/bae/edit/calls';
-import { editMemoBody, editPrompt, editRaw, readEditMemo, type BaeEditMemo } from '../../src/shared/bae/edit/order';
+import { editMemoBody, editPrompt, editRaw, fullMemo, readEditMemo, type BaeEditMemo } from '../../src/shared/bae/edit/order';
 import { isBaeJobId, type BaeJobImages, type BaeJobResult, type BaeJobSummary, type BaeJobWrite, type BaePreviewName } from '../../src/shared/bae/jobs';
 import type { BaeFailure } from '../../src/shared/bae/makeCalls';
 import { postImageEdit, postResponses, responseOutputText, type BaeImageFormField } from './openaiClient';
@@ -65,7 +65,7 @@ export function createBaeEdit(deps: BaeEditDeps) {
         // 돈이 나간 부름은 답을 읽기 전에 장부에 적는다
         memoUsd = pdCost(r.usage as Parameters<typeof pdCost>[0], pdModel, s.prices.pd);
         await usage(owner, { requestId: pdId, jobId: q.jobId, kind: 'note', model: pdModel, tokens: numbers(r.usage), usd: memoUsd ?? 0, at: pdAt });
-        memo = readEditMemo(responseOutputText(r.json));
+        memo = fullMemo(readEditMemo(responseOutputText(r.json)), q.note, q.edit.marks);
       } catch (e) {
         if ((e as { name?: string } | null)?.name === 'AbortError') throw e;
         memo = editRaw(q.note, q.edit.marks); raw = true;

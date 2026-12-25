@@ -85,6 +85,11 @@ for (const pd of [500, 'not json', '{"lines_en":[],"keep_en":"","heard_ko":""}']
   assert.deepEqual([o.ok, o.raw, o.heard, r.imageCalls.length, r.pdBodies.length], [true, true, '', 1, 1]); assert.match(r.imageCalls[0].prompt, /간판을 지워 줘/); assert.match(r.imageCalls[0].prompt, /x 47%, y 31%/);
   assert.equal(r.usage.filter((u) => u.kind === 'note').length, pd === 500 ? 0 : 1, '돈이 나간 부름은 답이 엉뚱해도 장부에 남는다'); assert.equal(r.rows.at(-1).summary.edit.heard, undefined); assert.equal(r.progress.at(-1).memo, 'raw');
 });
+test('PD 가 부탁보다 적은 줄로 답하면 적은 말도 자리와 함께 덧붙인다: 빠뜨린 부탁이 조용히 사라지지 않게', async () => {
+  const more = { n: 9, say: '의자를 빼 줘' }; const two = { ...CALL, edit: { ...CALL.edit, marks: [...CALL.edit.marks, { ...more, kind: 'pin' as const, x: 0.2, y: 0.8 }] }, note: { ...CALL.note, lines: [...CALL.note.lines, more] } };
+  const r = rig(), o = await r.edit.draw(ORIGIN, two); const { prompt } = r.imageCalls[0]; assert.deepEqual([o.ok, o.raw, o.heard], [true, false, MEMO.heard_ko]);
+  assert.ok(prompt.includes(MEMO.lines_en[0])); assert.match(prompt, /At \(x 20%, y 80%\)[^\n]*의자를 빼 줘/); assert.match(prompt, /간판을 지워 줘/);
+});
 test('그림이 실패하면 다시 부르지 않고 줄에 까닭이 남는다', async () => {
   const r = rig({ image: 500 }), o = await r.edit.draw(ORIGIN, CALL);
   assert.equal(o.ok, false); assert.equal(r.imageCalls.length, 1); const last = r.rows.at(-1); assert.equal(last.status, 'failed'); assert.match(last.result.error, /boom/); assert.ok(Math.abs(last.costUsd - PD_USD) < 1e-12, 'PD 를 부른 값은 남는다'); assert.equal(last.summary.edit.scope, 'marks');

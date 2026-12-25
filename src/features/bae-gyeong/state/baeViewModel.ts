@@ -6,7 +6,7 @@ import {
   dirNotes, dirUnclosed, guideSummaryKo, sizeChoices, promptCountText, carryList,
 } from '@/shared/bae/order';
 import { BAE_LIBRARY_DEFAULT } from '@/shared/bae/library';
-import { baeJobHasLock, baeJobVariant, type BaeJob, type BaeJobSummary, type BaeLayersDone, type BaeVariant } from '@/shared/bae/jobs';
+import { baeJobHasLock, baeJobVariant, type BaeInsetShare, type BaeJob, type BaeJobSummary, type BaeLayersDone, type BaeVariant } from '@/shared/bae/jobs';
 import type { BaeEditRecord } from '@/shared/bae/edit/marks';
 import { BAE_STAMP_LABEL, type BaeStamp, type BaeStampEvent } from '@/shared/bae/review';
 import { BAE_BASE_MAX, baeBaseFieldView, baeStyleForPlace, baePlaceMode } from '@/shared/bae/place';
@@ -201,7 +201,7 @@ function lookCost(t: BaeFixTarget, q: FixLook): string {
   return `${won} · ${aboutText(c.sec)}`;
 }
 /** 고친 그림이 어떻게 됐나. 지금 작업이든 기록이든 같은 말이다. away = 이 PC 에 원본이 없다 */
-function fixedView(o: { jobId: string; edit: BaeEditRecord | null; variant: BaeVariant; inset: { inside: number; outside: number } | null; heard: string; away: boolean; record: boolean }): BaeFixedView | null {
+function fixedView(o: { jobId: string; edit: BaeEditRecord | null; variant: BaeVariant; inset: BaeInsetShare | null; heard: string; away: boolean; record: boolean }): BaeFixedView | null {
   const { jobId, edit, variant: v, inset, heard, away } = o; if (!edit) return null;
   const { busy: doing, insetFail, insetNow, toggleInset } = useBaeTools.getState(); const busy = doing[jobId]?.what === 'inset';
   if (edit.by === 'picture' && edit.scope === 'marks' && !inset) {
@@ -209,7 +209,7 @@ function fixedView(o: { jobId: string; edit: BaeEditRecord | null; variant: BaeV
       why: busy ? '' : away ? '이 PC 에 원본이 없어요. 만든 PC 에서 열면 표시한 곳만 이어 붙여요.' : insetFail[jobId] ?? '표시한 곳만 이어 붙이기 전에 멈췄어요.', inset: away ? null : { busy, onGo: () => { void insetNow(jobId, edit); } } };
   }
   const text = !inset ? '' : !v.alt ? '새로 그린 그림 전체예요. 표시 밖도 조금 달라요.' : v.noise ? '노이즈도 지워서 표시 밖도 조금 달라요.'
-    : inset.inside < 1 ? '표시한 곳이 거의 달라지지 않았어요. 어떻게 바꿀지 더 또렷하게 적어 보세요.' : `표시 밖은 ${inset.outside}% 바뀌었어요`;
+    : inset.inside < 1 ? '표시한 곳이 거의 달라지지 않았어요. 어떻게 바꿀지 더 또렷하게 적어 보세요.' : inset.apart ? "표시에서 떨어진 곳도 바뀌었어요. '달라진 곳'에서 확인해 주세요." : `표시 밖은 ${inset.outside}% 바뀌었어요`;
   return { title: o.record ? '고친 그림이에요' : '다 고쳤어요', text, heard, why: '', inset: null, swap: inset && !away ? { on: v.alt, busy, onSwap: () => { void toggleInset({ jobId, variant: v, hasLock: false }); } } : null };
 }
 

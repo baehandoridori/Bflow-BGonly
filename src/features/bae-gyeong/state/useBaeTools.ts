@@ -7,7 +7,7 @@
  */
 import { create } from 'zustand';
 import { toast } from 'sonner';
-import { baeVariantFile, BAE_BASE_VARIANT_FILES, type BaeJob, type BaeJobImages, type BaeJobResult, type BaeVariant } from '@/shared/bae/jobs';
+import { baeShareOf, baeVariantFile, BAE_BASE_VARIANT_FILES, type BaeJob, type BaeJobImages, type BaeJobResult, type BaeVariant } from '@/shared/bae/jobs';
 import { baeDenoise } from '../engines';
 import { baeGw } from '../useBaeStore';
 import type { BaeLookFile } from '../home/looks/looks';
@@ -180,7 +180,7 @@ export const useBaeTools = create<ToolsState>((set, get) => {
       const why = (text: string | null) => set((s) => { const insetFail = { ...s.insetFail }; if (text) insetFail[jobId] = text; else delete insetFail[jobId]; return { insetFail }; });
       setBusy(jobId, 'inset', '이어 붙이는 중'); why(null);
       try {
-        const m = await insetHere(jobId, edit); const inset = { inside: m.inside, outside: m.outside }; const variant = { alt: true, noise: false };
+        const m = await insetHere(jobId, edit); const inset = baeShareOf(m); const variant = { alt: true, noise: false };
         const url = URL.createObjectURL(m.blob); useBaeLocal.getState().put(jobId, url); baeSetActiveResult(jobId, { url, variant, inset });
         const rec = recordOf(jobId); if (rec) useBaeJobs.getState().putLocal({ ...rec, result: { ...rec.result, finish: { ...rec.result?.finish, inset: { on: true, ...inset } } }, updatedAt: new Date().toISOString() });
         baeAfterInset(jobId);

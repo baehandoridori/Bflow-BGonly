@@ -50,6 +50,12 @@ test('끼운 그림이 판이 되고, 새 그림 전체와 오갈 수 있다', a
   assert.deepEqual(r.row().result.finish.inset, { on: false, inside: 6.23, outside: 0 }); assert.ok((await r.file('result.png')).equals(Buffer.from(WHOLE))); assert.equal(baeNeedsInset(r.row()), false);
   await r.jobs.setResult('u1', { jobId: ID, variant: { alt: true, noise: false }, png: null }); assert.equal(r.row().result.finish.inset.on, true); assert.ok((await r.file('result.png')).equals(Buffer.from(MENDED)));
 });
+test('표시와 떨어진 자리에도 붙였다는 것이 기록에 남는다', async () => {
+  const r = await rig(); const set = (inset: any) => r.jobs.setResult('u1', { jobId: ID, variant: { alt: true, noise: false }, png: MENDED, inset });
+  await set({ on: true, inside: 6, outside: 0, apart: true }); assert.deepEqual(r.row().result.finish.inset, { on: true, inside: 6, outside: 0, apart: true });
+  await r.jobs.setResult('u1', { jobId: ID, variant: { alt: false, noise: false }, png: null }); assert.deepEqual(r.row().result.finish.inset, { on: false, inside: 6, outside: 0, apart: true });
+  await set({ on: true, inside: 6, outside: 0, apart: 'yes' }); assert.deepEqual(r.row().result.finish.inset, { on: true, inside: 6, outside: 0 });
+});
 test('끼운 그림의 노이즈를 지워도 끼운 그림이다', async () => {
   const r = await rig(); await r.jobs.setResult('u1', { jobId: ID, variant: { alt: true, noise: false }, png: MENDED, inset: { on: true, inside: 6, outside: 0 } });
   const o = await r.jobs.setResult('u1', { jobId: ID, variant: { alt: true, noise: true }, png: CLEAN, sec: 3 }); assert.equal(o.ok, true, o.message);

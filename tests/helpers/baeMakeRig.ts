@@ -22,6 +22,8 @@ export interface MakeWorld {
   noLocal: string[]; read: string[];
   /** PD 를 못 불러서 적은 말 그대로 그린 것 */
   raw: boolean;
+  /** 끼우기가 표시와 떨어진 자리에도 붙였다 */
+  apart: boolean;
   /** 마지막으로 보낸 것 */
   lastOrder: any; lastDraw: any; lastEdit: any;
   draft: any; running: { id: string; off?: boolean } | null; prepared: number;
@@ -32,7 +34,7 @@ export interface MakeWorld {
 }
 const fresh = (): MakeWorld => ({
   toasts: [], calls: [], wait: { prepare: 0, thumbs: 0, marked: 0, order: 0, draw: 0, edit: 0, up: 0, mend: 0, draftSave: 0 }, fail: {}, listeners: new Set(), aborts: [], tools: [], saved: [], drafts: [], sets: [], kits: [],
-  rows: [], noLocal: [], read: [], raw: false, lastOrder: null, lastDraw: null, lastEdit: null,
+  rows: [], noLocal: [], read: [], raw: false, apart: false, lastOrder: null, lastDraw: null, lastEdit: null,
   draft: null, running: null, prepared: 0, drawn: true, kitBoxes: {}, patches: [],
 });
 const g = globalThis as any;
@@ -52,7 +54,7 @@ const W = 'const W=globalThis.__bae;const nap=(ms)=>new Promise((r)=>setTimeout(
 const STUB: Record<string, string> = {
   sonner: `${W}const say=(k)=>(t)=>{W.toasts.push([k,t]);};export const toast=Object.assign(say('toast'),{error:say('error'),warning:say('warning'),success:say('success'),message:say('message')});`,
   engines: `${W}export const baeAutoSwatches=async()=>[];export const baePlaceColors=async()=>[];export const baeFinishPicture=async(b)=>({blob:b,alt:null,info:null,note:''});export const baeDenoise=async(b)=>({blob:b,info:{sec:1}});
-    export const baeMend=async()=>{await nap(W.wait.mend);if(W.fail.mend)throw new Error(W.fail.mend);return {blob:new Blob(['mended'],{type:'image/png'}),inside:8.2,outside:0,areas:[]};};export const baeDiffPicture=async()=>({blob:new Blob(['diff']),inside:8,outside:0});`,
+    export const baeMend=async()=>{await nap(W.wait.mend);if(W.fail.mend)throw new Error(W.fail.mend);return {blob:new Blob(['mended'],{type:'image/png'}),inside:8.2,outside:0,...(W.apart?{apart:true}:{}),areas:[]};};export const baeDiffPicture=async()=>({blob:new Blob(['diff']),inside:8,outside:0});`,
   image: `export const normalizeSrc=async(src)=>({src,img:{naturalWidth:2048,naturalHeight:1152}});`,
   board: `const W=globalThis.__bae;export const createBoard=(o)=>{let r='16:9';let rev=1;const turn=()=>{rev++;o?.onChange?.();};
     const b={lines:[],bg:null,rev:()=>rev,guide:()=>({}),tilt:()=>0,ratio:()=>r,setRatio:(v)=>{r=v;},hasContent:()=>W.drawn,noteCount:()=>0,previewDataUrl:()=>'data:image/jpeg;base64,RR',ui:()=>({photoLike:false}),setPlaceColors(){},setGuideType(){},setGuideParam(){},
