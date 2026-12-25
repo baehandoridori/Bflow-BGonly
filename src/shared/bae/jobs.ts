@@ -88,9 +88,11 @@ export interface BaeJobFinish {
   note?: string;
   /** 4K로 키운 작업 (kind 'upscale'): 방식 · 계산한 곳 · 그래픽카드에서 CPU 로 이어 갔나 · 키우기 전 크기 */
   upscale?: BaeUpscaleDone | null;
-  /** 표시한 곳만 끼운 그림 (kind 'edit'): 지금 보이는 것이 끼운 그림인지, 달라진 넓이 (표시 안 · 표시 밖, %) */
-  inset?: { on: boolean; inside: number; outside: number } | null;
+  /** 표시한 곳만 끼운 그림 (kind 'edit'): 지금 보이는 것이 끼운 그림인지, 끼울 때 잰 것 */
+  inset?: ({ on: boolean } & BaeInsetShare) | null;
 }
+/** 표시한 곳만 끼울 때 잰 것: 달라진 넓이 (표시 안 · 표시 밖, %). apart = 표시와 떨어진 자리에도 붙였다 (옮겨 간 물건, 곁의 다른 변화) */
+export interface BaeInsetShare { inside: number; outside: number; apart?: true }
 /** 4K로 키우기 한 번 (계획 14 5-2 '뒤에 한 일: 4K'). A = 선명하게(모델 일꾼), B = 원본 그대로(화면 쪽 일꾼). */
 export interface BaeUpscaleDone {
   mode: 'A' | 'B';
@@ -119,11 +121,21 @@ export interface BaeLayersDone {
 /** 미리보기 주소. source = 도구 작업의 원래 그림 · 판을 바꾼 작업의 처음 그림, bases · sheet = 기준 배경 재료. */
 export type BaeJobImages = Partial<Record<'result' | 'thumb' | 'gpt' | 'rough' | 'roughNotes' | 'sheet' | 'source', string>> & { refs?: string[]; bases?: string[] };
 
-/** 기록의 '지금 보이는 판' (색 맞춤을 바꿨는지 · 노이즈를 지웠는지). */
+/** 기록의 '지금 보이는 판' (색 맞춤을 바꿨는지 · 표시한 곳만 끼웠는지 · 노이즈를 지웠는지). */
 export function baeJobVariant(j: Pick<BaeJob, 'result'>): BaeVariant {
   const f = j.result?.finish;
-  return { alt: !!f?.lock && f.lock.on === false, noise: !!f?.noise?.on };
+  return { alt: f?.inset ? f.inset.on === true : !!f?.lock && f.lock.on === false, noise: !!f?.noise?.on };
 }
+/** 표시한 곳만 고치기로 했는데 아직 끼우지 않은 그림 (끼우기 전에 앱이 꺼졌다). 만든 PC 에서 열면 0원으로 이어서 끼운다. */
+export const baeNeedsInset = (j: Pick<BaeJob, 'status' | 'summary' | 'result'>): boolean =>
+  j.status === 'done' && j.summary?.edit?.scope === 'marks' && j.summary.edit.by === 'picture' && !j.result?.finish?.inset;
+/** 받은 몫이 쓸 만한가 (0~100 인 두 숫자). */
+export function baeInsetOf(v: unknown): ({ on: true } & BaeInsetShare) | null {
+  const i = v as { inside?: unknown; outside?: unknown; apart?: unknown } | null; const ok = (n: unknown): n is number => typeof n === 'number' && n >= 0 && n <= 100;
+  return i && typeof i === 'object' && ok(i.inside) && ok(i.outside) ? { on: true, inside: Math.round(i.inside * 100) / 100, outside: Math.round(i.outside * 100) / 100, ...(i.apart === true ? { apart: true as const } : {}) } : null;
+}
+/** 잰 것만 골라 낸다 (그림 · 테두리와 함께 온 답에서). */
+export const baeShareOf = ({ inside, outside, apart }: BaeInsetShare): BaeInsetShare => ({ inside, outside, ...(apart ? { apart } : {}) });
 /** 색 맞춤을 켜고 끌 수 있는 작업인지 (HTML syncLockRow: altBlob 이 있을 때만). */
 export const baeJobHasLock = (j: Pick<BaeJob, 'result'>): boolean => !!j.result?.finish?.lock && (j.result.finish.lock.moved ?? 0) > 0;
 
@@ -146,6 +158,17 @@ export interface BaeUsageLine {
   requestId: string; jobId: string | null; kind: BaeUsageKind; model: string; tokens: Record<string, number>; usd: number; at: string;
 }
 export interface BaeUsageSummary { usd: number; images: number; orders: number; lines: { kind: string; model: string; n: number; usd: number }[] }
+
+/** 기록의 요약을 통째로 고쳐 적기 전에 본다 (문제면 한국어 글, 없으면 null). 서버는 보낸 칸을 통째로 바꾸므로 늘 가진 것 전체에 얹어 보낸다. */
+export function baeSummaryProblem(raw: unknown): string | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return '기록 칸이 올바르지 않아요.';
+  const s = raw as Record<string, unknown>; const ids = (v: unknown) => Array.isArray(v) && v.length <= 8 && v.every((x) => x === null || typeof x === 'string');
+  if ('placeName' in s && (typeof s.placeName !== 'string' || s.placeName.length > 40)) return '장소 이름은 40자까지 쓸 수 있어요.';
+  if ('request' in s && typeof s.request !== 'string') return '기록 칸이 올바르지 않아요.';
+  if ('from' in s) { const f = s.from as { bases?: unknown; refs?: unknown } | null; if (!f || typeof f !== 'object' || !ids(f.bases) || !ids(f.refs)) return '기록 칸이 올바르지 않아요.'; }
+  if ('edit' in s && (!s.edit || typeof s.edit !== 'object')) return '기록 칸이 올바르지 않아요.';
+  return JSON.stringify(raw).length > 60_000 ? '기록에 적을 글이 너무 길어요.' : null;
+}
 
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);

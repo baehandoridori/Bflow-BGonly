@@ -1,0 +1,59 @@
+/* 재료 칸에서 바로 고치기 (MatPane.tsx, 설계 5.3). 250px 칸에 맞춘 값이고, 한 줄로 쌓은 화면에서는 두 칸으로 나뉜다. */
+.bae-mp { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.bae-mp > .bae-op-status { margin: 0; }
+.bae-mp-say, .bae-mp-ask > .bae-hint { margin: 0; }
+.bae-mp-ask { display: flex; flex-direction: column; gap: 8px; }
+.bae-mp-ask .bae-op-status { margin: 0; }
+.bae-mp-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.bae-mp-field > .bae-hint { margin: 0; }
+.bae-mp .bae-input { width: 100%; min-width: 0; }
+.bae-mp .bae-textarea { min-height: 88px; font-family: inherit; font-size: 0.8125rem; line-height: 1.5; resize: vertical; }
+
+/* 러프: 그림 전체가 그림판을 여는 단추 */
+.bae-mp-rough { display: flex; flex-direction: column; gap: 6px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.bae-mp-rough .bae-mrough-pic { width: 100%; transition: border-color var(--motion-fast, 120ms) var(--ease-std); }
+.bae-mp-rough:focus-visible { outline: none; }
+.bae-mp-rough:focus-visible .bae-mrough-pic { outline: 2px solid rgb(var(--color-accent-sub)); outline-offset: 2px; }
+.bae-mp-cap { display: flex; align-items: center; gap: 8px; }
+.bae-mp-open { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; font-size: 0.75rem; color: rgb(var(--bae-accent-text)); }
+.bae-mp-bare { display: grid; place-items: center; min-height: 110px; font-size: 0.8125rem; color: rgb(94 91 84); }
+
+/* 참고 그림 · 기준 배경: 한 줄에 그림, 메모, 빼기 */
+.bae-mp-pics { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.bae-mp-pics:empty { display: none; }
+.bae-mp-pics .bae-op-status { margin: 0; }
+.bae-mp-pic { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; align-items: start; gap: 8px; animation: bae-in var(--motion-base, 180ms) var(--ease-out); }
+.bae-mp-thumb { width: 56px; height: 36px; }
+button.bae-mp-thumb { cursor: pointer; }
+.bae-mp-thumb:focus-visible { outline: 2px solid rgb(var(--color-accent-sub)); outline-offset: 2px; }
+.bae-mp-note { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.bae-mp-note .bae-minput { width: 100%; min-width: 0; }
+.bae-mp-tag { font-size: 0.75rem; line-height: 1.3; color: rgb(var(--bae-accent-text)); }
+
+/* 시간대: 이름 앞에 그 하늘색. 그림자 없는 시간은 색 하나로, 그림자가 지는 시간은 아래쪽이 한 단 어둡다 */
+.bae-mp-times { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 13fr); gap: 6px; }
+.bae-mp-time:nth-child(3) { grid-column: 1 / -1; }   /* 낮 · 그림자 없는 낮 / 노을 / 밤 · 그림자 없는 밤 */
+.bae-mp-time { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 32px; padding: 4px 8px; border: 1px solid rgb(var(--color-bg-border)); border-radius: 8px; background: none; color: rgb(var(--color-text-primary)); font: inherit; font-size: 0.8125rem; line-height: 1.25; text-align: start; cursor: pointer; transition: background-color var(--motion-fast, 120ms) var(--ease-std), border-color var(--motion-fast, 120ms) var(--ease-std); }
+.bae-mp-time[aria-pressed="true"] { border-color: color-mix(in srgb, rgb(var(--color-accent)) 45%, rgb(var(--color-bg-card))); background: color-mix(in srgb, rgb(var(--color-accent)) 12%, rgb(var(--color-bg-card))); color: rgb(var(--bae-accent-text)); font-weight: 600; }
+.bae-mp-time:focus-visible { outline: 2px solid rgb(var(--color-accent-sub)); outline-offset: 1px; }
+.bae-mp-sky { flex: none; width: 14px; height: 14px; border-radius: 3px; background-image: linear-gradient(to bottom, transparent 55%, rgb(20 22 40 / 0.45) 55%); box-shadow: inset 0 0 0 1px rgb(20 22 40 / 0.25); }
+.bae-mp-sky.is-flat { background-image: none; }
+
+.bae-mp-all { display: flex; flex-direction: column; gap: 8px; }
+.bae-mp-all .bae-inline-dl { gap: 4px 12px; }
+
+/* 바꾼 시간대의 색만 얹어 보기 (0원). 색만 곱한다: 빛과 그림자는 다시 그려야 바뀐다 */
+.bae-tint { position: absolute; inset: 0; mix-blend-mode: multiply; pointer-events: none; animation: bae-in var(--motion-base, 180ms) var(--ease-out); }
+.bae-tint.is-sunset { background: linear-gradient(#ff9d5c, #ffb98a 46%, #b9748f 70%, #6d5a86); }
+.bae-tint.is-night { opacity: 0.92; background: linear-gradient(#26356e, #2f3f7a 48%, #27325f 70%, #1b2345); }
+
+@media (hover: hover) {
+  .bae-mp-rough:hover .bae-mrough-pic { border-color: rgb(var(--bae-field-edge)); }
+  .bae-mp-rough:hover .bae-mp-open { text-decoration: underline; text-underline-offset: 3px; }
+  .bae-mp-time:not([aria-pressed="true"]):hover { background: color-mix(in srgb, rgb(var(--color-bg-border)) 40%, transparent); }
+}
+/* 한 줄로 쌓은 화면: 칸이 넓으니 두 줄로 나눠 선다 */
+.bae-board.is-stack .bae-mp { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 16px 24px; }
+.bae-board.is-stack .bae-mp > :is(.bae-mp-told, .bae-mp-all, .bae-mp-ask) { grid-column: 1 / -1; }
+@container (max-width: 560px) { .bae-board.is-stack .bae-mp { grid-template-columns: minmax(0, 1fr); } }
+@media (prefers-reduced-motion: reduce) { .bae-mp-pic, .bae-tint { animation: none; } .bae-mp-rough .bae-mrough-pic, .bae-mp-time { transition: none; } }

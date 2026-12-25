@@ -1,5 +1,9 @@
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { build } from 'esbuild';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import type { BaeMark } from '../src/shared/bae/edit/marks.ts';
 import { MARK_POP, QUICK_SAYS, addMark, dropBlank, markKey, markPopAt, sayQuick } from '../src/features/bae-gyeong/make/markPlace.ts';
 import { trimBooks, useBaeMarks } from '../src/features/bae-gyeong/state/useBaeMarks.ts';
@@ -61,4 +65,10 @@ test('초안에서 어긋난 표시는 버리고, 아무 말 없는 번호도 �
   S().restore({ j: { marks: [pin('좋아요'), { id: 'x', kind: 'pin', x: 4, y: 0, say: '밖' }, pin(''), { kind: 'pin' }], whole: 7, at: 'x' }, k: { marks: 'no', whole: '밤처럼', at: 5 } });
   assert.deepEqual(S().books.j.marks.map((m) => m.say), ['좋아요']); assert.equal(S().books.j.whole, '');
   assert.deepEqual([S().books.k.marks.length, S().books.k.whole], [0, '밤처럼']);
+});
+test('적는 동안에는 번호에 말풍선 글이 없다 (앱의 말풍선이 처음 글을 들고 있다가 되돌려 놓아, 적은 뒤에도 안 적었다고 하지 않게)', async () => {
+  const r = await build({ entryPoints: ['src/features/bae-gyeong/make/MarkLayer.tsx'], bundle: true, platform: 'node', format: 'cjs', write: false, outdir: 'x', jsx: 'automatic', external: ['react', 'react/jsx-runtime', 'react-dom'], alias: { '@': './src' }, loader: { '.css': 'empty' }, logLevel: 'silent' });
+  const module = { exports: {} as Record<string, any> }; new Function('require', 'module', 'exports', r.outputFiles[0].text)(createRequire(import.meta.url), module, module.exports);
+  const titles = (openId: string | null) => [...renderToStaticMarkup(createElement(module.exports.MarkLayer, { aspect: 1.78, marks: [pin(''), pin('지워 줘')], openId, onChange() {}, onOpen() {}, drag: 'loop', hotId: null, dock: null })).matchAll(/<button[^>]*?(?:title="([^"]*)")?[^>]*aria-expanded/g)].map((m) => /title="([^"]*)"/.exec(m[0])?.[1] ?? null);
+  assert.deepEqual(titles(null), ['아직 안 적었어요', '지워 줘']); assert.deepEqual(titles('m-blank'), [null, '지워 줘']);
 });

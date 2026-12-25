@@ -18,6 +18,7 @@ export function waitNow(j: BaeActiveJob, sec: number, hasLibrary: boolean, krwPe
   if (j.phase === 'ordering') return { ...n, step: 'order', reads: waitReads(j, hasLibrary) };
   if (j.phase === 'revising' || (j.phase === 'ordered' && j.fix && j.orderSec === null)) return { ...n, step: 'revise' };   // 고쳐 그리기를 막 눌러 PD 에게 보낼 것을 준비하는 동안도
   if (j.finishing) return { ...n, step: 'inset', reads: [j.finishing] };
+  if (j.edit?.by === 'picture') return { ...n, step: 'mend', reads: j.memo === 'reading' ? ['PD가 고칠 곳 보는 중'] : j.edit.scope === 'all' ? ['그림 전체를 다시 그리는 중'] : [] };
   return { ...n, step: j.angle ? (j.angle.memo === 'reading' ? 'memo' : 'angle') : 'draw' };
 }
 
@@ -30,7 +31,7 @@ export function waitWords(n: WaitNow): string[] {
     case 'draw': return ['러프 따라 구도 잡는 중', '그림체 맞추는 중'];
     case 'memo': return ['PD가 메모 읽는 중'];
     case 'angle': return ['입체 판 따라 구도 잡는 중', '원래 그림 색 맞추는 중', '새로 보이는 곳 칠하는 중'];
-    case 'mend': return ['그 자리만 다시 그리는 중'];
+    case 'mend': return n.reads.length ? [...n.reads] : ['그 자리만 다시 그리는 중'];
     case 'inset': return n.reads.length ? [...n.reads] : ['이어 붙이는 중'];
     case 'done': return ['완성!'];
   }

@@ -1,18 +1,19 @@
 /* 불러온 그림 손보기 (ImportPick.tsx): 왼쪽에 고른 그림, 오른쪽에 할 일. */
-.bae-root.bae-pop.bae-pop-import { --bae-win-w: 780px; --bae-win-h: 430px; --bae-win-top: 22vh; }
+.bae-root.bae-pop.bae-pop-import { --bae-win-w: 780px; --bae-win-h: 500px; --bae-win-top: 22vh; }
 .bae-import { display: grid; flex: 1; grid-template-columns: minmax(0, 1fr) 300px; min-height: 0; }
 .bae-import-pic { display: grid; place-items: center; min-width: 0; min-height: 0; padding: 16px; background: rgb(var(--bae-stage)); }
 .bae-import-pic img { display: block; min-width: 0; max-width: 100%; min-height: 0; max-height: 100%; border-radius: 4px; }
 .bae-import-tools { display: flex; flex-direction: column; justify-content: center; gap: 8px; padding: 16px; border-left: 1px solid rgb(var(--color-bg-border)); }
 .bae-import-tool { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 2px 12px; min-height: 64px; padding: 11px 14px; border: 1px solid rgb(var(--color-bg-border)); border-radius: 10px; background: none; color: rgb(var(--color-text-secondary)); font: inherit; text-align: left; cursor: pointer; transition: border-color var(--motion-fast) var(--ease-std), background-color var(--motion-fast) var(--ease-std); }
 .bae-import-tool > svg { grid-row: 1 / span 2; align-self: start; margin-top: 2px; color: rgb(var(--bae-tool)); }
+.bae-import-fix { --bae-tool: var(--bae-accent-text); }
 .bae-import-tool:focus-visible { outline: 2px solid rgb(var(--color-accent-sub)); outline-offset: 2px; }
 .bae-import-tool:disabled { opacity: 0.45; cursor: default; }
 @media (hover: hover) {
   .bae-import-tool:hover:enabled { border-color: color-mix(in srgb, rgb(var(--bae-tool)) 50%, rgb(var(--color-bg-border))); background: color-mix(in srgb, rgb(var(--bae-tool)) 9%, transparent); }
 }
 @media (max-width: 720px) {
-  .bae-root.bae-pop.bae-pop-import { --bae-win-h: 640px; }
+  .bae-root.bae-pop.bae-pop-import { --bae-win-h: 700px; }
   .bae-import { grid-template-rows: minmax(120px, 1fr) auto; grid-template-columns: minmax(0, 1fr); }
   .bae-import-tools { border-top: 1px solid rgb(var(--color-bg-border)); border-left: 0; }
 }

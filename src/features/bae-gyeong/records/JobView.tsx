@@ -7,6 +7,7 @@ import { AlertTriangle, ArrowLeft, CopyPlus, Download, FolderOpen, Layers, Loade
 import { isBaeCommentJobId } from '@/shared/bae/comments';
 import type { BaeJobViewProps } from '../home/benchTypes';
 import { FactsDl, InlineFacts, MaterialsBlock, OrderBlock, ResultFrame, ResultTools, ReviewPanel } from '../home/BenchParts';
+import { MarkList } from '../home/MarkList';
 import { OrderPane } from '../home/OrderPane';
 import { StampPanel } from './StampPanel';
 import { BaeJobCommentsDock } from '../comments/BaeJobCommentsDock';
@@ -88,37 +89,48 @@ export function JobView(p: BaeJobViewProps) {
               <h3 className="bae-side-title" id="bae-jv-mat-h">재료</h3>
               <MaterialsBlock mat={p.mat} full />
             </section>
-            <section className="bae-jv-sec" aria-labelledby="bae-jv-pd-h">
-              <div className="bae-jv-sec-head">
-                <h3 className="bae-side-title" id="bae-jv-pd-h">PD 글</h3>
-                {pd ? <InlineFacts facts={pd.head} /> : null}
-              </div>
-              {p.orderPane ? <OrderPane v={p.orderPane} /> : pd ? (
-                <>
-                  <OrderBlock order={pd} />
-                  {pd.director && pd.director.ko.length ? (
-                    <div className="bae-jv-dir">
-                      <p className="bae-jv-dir-h">개발자 지문 · 매뉴얼과 고정 문장보다 먼저 따랐어요</p>
-                      <ol className="bae-jv-dir-list">
-                        {pd.director.ko.map((t, i) => <li key={i}><span>{t}</span>{dirPair ? <span className="bae-jv-dir-en">{pd.director!.en[i]}</span> : null}</li>)}
-                      </ol>
-                    </div>
-                  ) : null}
-                  {pd.revisions.length ? (
-                    <div className="bae-jv-block">
-                      <p className="bae-label">고친 기록</p>
-                      <ol className="bae-jv-revs">{pd.revisions.map((t, i) => <li key={i}>{t}</li>)}</ol>
-                    </div>
-                  ) : null}
-                  {pd.prompt ? (
-                    <details className="bae-jv-prompt">
-                      <summary>영어 주문서 보기</summary>
-                      <pre className="bae-jv-prompt-text">{pd.prompt}</pre>
-                    </details>
-                  ) : null}
-                </>
-              ) : <p className="bae-empty-text">재료를 넣으면 PD가 한국어 요약과 주문서를 여기에 써요.</p>}
-            </section>
+            <div className="bae-jv-sec bae-jv-words">
+              {p.fix ? (
+                <section className="bae-jv-sec" aria-labelledby="bae-jv-fix-h">
+                  <div className="bae-jv-sec-head">
+                    <h3 className="bae-side-title" id="bae-jv-fix-h">고친 곳</h3>
+                    <span className="bae-hint">{p.fix.title}</span>
+                  </div>
+                  <MarkList marks={p.fix.marks} whole={p.fix.whole} empty="" readOnly />
+                  {p.fix.changed.length ? <p className="bae-sec-p"><b>바꾼 재료</b> {p.fix.changed.join(' · ')}</p> : null}
+                  {p.fix.heard ? <p className="bae-hint"><b>PD가 알아들은 말</b> {p.fix.heard}</p> : null}
+                  {p.orderPane ? null : <Prompt name="그림 모델에게 보낸 영어 글 보기" text={pd?.prompt} />}
+                </section>
+              ) : null}
+              {p.fix && !p.orderPane ? null : (
+                <section className="bae-jv-sec" aria-labelledby="bae-jv-pd-h">
+                  <div className="bae-jv-sec-head">
+                    <h3 className="bae-side-title" id="bae-jv-pd-h">PD 글</h3>
+                    {pd ? <InlineFacts facts={pd.head} /> : null}
+                  </div>
+                  {p.orderPane ? <OrderPane v={p.orderPane} /> : pd ? (
+                    <>
+                      <OrderBlock order={pd} />
+                      {pd.director && pd.director.ko.length ? (
+                        <div className="bae-jv-dir">
+                          <p className="bae-jv-dir-h">개발자 지문 · 매뉴얼과 고정 문장보다 먼저 따랐어요</p>
+                          <ol className="bae-jv-dir-list">
+                            {pd.director.ko.map((t, i) => <li key={i}><span>{t}</span>{dirPair ? <span className="bae-jv-dir-en">{pd.director!.en[i]}</span> : null}</li>)}
+                          </ol>
+                        </div>
+                      ) : null}
+                      {pd.revisions.length ? (
+                        <div className="bae-jv-block">
+                          <p className="bae-label">고친 기록</p>
+                          <ol className="bae-jv-revs">{pd.revisions.map((t, i) => <li key={i}>{t}</li>)}</ol>
+                        </div>
+                      ) : null}
+                      <Prompt name="영어 주문서 보기" text={pd.prompt} />
+                    </>
+                  ) : <p className="bae-empty-text">재료를 넣으면 PD가 한국어 요약과 주문서를 여기에 써요.</p>}
+                </section>
+              )}
+            </div>
           </div>
         </div>
 
@@ -146,4 +158,14 @@ export function JobView(p: BaeJobViewProps) {
       ) : null}
     </section>
   );
+}
+
+/** 그림 모델에게 보낸 영어 글 (접어 둔다) */
+function Prompt({ name, text }: { name: string; text?: string }) {
+  return text ? (
+    <details className="bae-jv-prompt">
+      <summary>{name}</summary>
+      <pre className="bae-jv-prompt-text">{text}</pre>
+    </details>
+  ) : null;
 }

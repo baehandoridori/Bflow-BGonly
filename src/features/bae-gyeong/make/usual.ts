@@ -10,7 +10,7 @@ export type BaeUsual = Record<'order' | 'draw' | 'mend' | 'angle', BaeCost>;
 export const BAE_MEASURED: BaeUsual = {
   order: { sec: [12, 22], won: [40, 40] },
   draw: { sec: [29, 42], won: [100, 135] },
-  mend: { sec: [40, 60], won: [150, 150] },
+  mend: { sec: [24, 30], won: [90, 95] },   // 지금 그림을 보고 고치기: PD 가 말을 옮기는 값까지 (모델 시험 2026-12-25, 2048×1152 높음)
   angle: { sec: [25, 31], won: [80, 115] },
 };
 
@@ -28,11 +28,20 @@ export function baeUsual(rows: readonly BaeJob[], like: { tier: string; quality:
   const angle = same.filter((r) => r.kind === 'angle');
   const span = (list: readonly BaeJob[], pick: (r: BaeJob) => number | undefined, times = 1) =>
     middleHalf(list.map(pick).filter((v): v is number => typeof v === 'number' && v > 0).map((v) => v * times));
-  const cost = (list: readonly BaeJob[], m: BaeCost): BaeCost => ({ sec: span(list, (r) => r.result.sec) ?? m.sec, won: span(list, (r) => r.result.usdImage, krwPerUsd) ?? m.won });
+  const cost = (list: readonly BaeJob[], m: BaeCost, paid = (r: BaeJob) => r.result.usdImage): BaeCost => ({ sec: span(list, (r) => r.result.sec) ?? m.sec, won: span(list, paid, krwPerUsd) ?? m.won });
   return {
     order: { sec: span(draw, (r) => r.summary.orderSec) ?? BAE_MEASURED.order.sec, won: span(draw, (r) => r.result.usdOrder, krwPerUsd) ?? BAE_MEASURED.order.won },
-    draw: cost(draw, BAE_MEASURED.draw), mend: cost(mend, BAE_MEASURED.mend), angle: cost(angle, BAE_MEASURED.angle),
+    draw: cost(draw, BAE_MEASURED.draw), angle: cost(angle, BAE_MEASURED.angle),
+    mend: cost(mend, BAE_MEASURED.mend, (r) => (r.result.usdImage ? r.result.usdImage + (r.result.usdOrder ?? 0) : undefined)),
   };
+}
+
+/** 지금 그림을 보고 고치는 값: 넓이(±10%) · 품질 · 모델이 같은 내 기록에서. 셋이 안 되면 null (재 본 값은 부르는 쪽이 쓴다). */
+export function mendUsual(rows: readonly BaeJob[], like: { area: number; quality: string; model: string }, krwPerUsd: number): BaeCost | null {
+  const same = rows.filter((r) => r.status === 'done' && r.kind === 'edit' && r.summary?.edit?.by === 'picture' && r.result?.quality === like.quality && r.result?.model === like.model
+    && !!r.result.sec && !!r.result.usdImage && Math.abs((r.result.w ?? 0) * (r.result.h ?? 0) / like.area - 1) <= 0.1);
+  const sec = middleHalf(same.map((r) => r.result.sec!)); const won = middleHalf(same.map((r) => (r.result.usdImage! + (r.result.usdOrder ?? 0)) * krwPerUsd));
+  return sec && won ? { sec, won } : null;
 }
 
 /** 이어서 하는 두 가지의 값을 더한다 (주문서를 고치고 그리기). */

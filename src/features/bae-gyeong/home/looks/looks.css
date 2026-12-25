@@ -1,0 +1,61 @@
+/* 보는 법 넷 · 더 하기 · 고친 순서 (설계 5.3). 움직임은 transform · opacity 만. */
+.bae-looks { flex-wrap: wrap; }
+
+/* 앞뒤 비교: 앞 그림을 통째로 밀고 안의 그림을 되밀어서, 가르는 줄만 움직이는 것처럼 보인다 */
+.bae-cmp { position: absolute; inset: 0; cursor: ew-resize; touch-action: pan-y; }
+.bae-cmp-was { position: absolute; inset: 0; overflow: hidden; transform: translateX(calc(var(--at) - 100%)); }
+.bae-cmp-was img { display: block; width: 100%; height: 100%; max-width: none; object-fit: fill; transform: translateX(calc(100% - var(--at))); }
+.bae-cmp-bar { position: absolute; inset: 0; transform: translateX(var(--at)); pointer-events: none; }
+.bae-cmp-bar::before { content: ""; position: absolute; top: 0; bottom: 0; left: -1px; width: 2px; background: #fff; box-shadow: 0 0 0 1px rgb(20 20 24 / 0.4); }
+.bae-cmp-knob { position: absolute; top: 50%; left: -22px; display: grid; place-items: center; width: 44px; height: 44px; margin-top: -22px; padding: 0; border: 0; background: none; color: rgb(25 27 37); cursor: ew-resize; pointer-events: auto; touch-action: none; }
+.bae-cmp-knob::before { content: ""; position: absolute; inset: 4px; z-index: -1; border-radius: 999px; background: #fff; box-shadow: 0 0 0 1px rgb(20 20 24 / 0.4), 0 2px 8px rgb(0 0 0 / 0.3); }
+.bae-cmp-knob:focus-visible { outline: none; }
+.bae-cmp-knob:focus-visible::before { outline: 3px solid rgb(var(--color-accent-sub)); outline-offset: 2px; }
+.bae-cmp-tag { position: absolute; top: 10px; left: 10px; padding: 2px 10px; border-radius: 6px; background: rgb(20 20 24 / 0.72); color: #fff; font-size: 0.8125rem; font-weight: 600; line-height: 1.5; pointer-events: none; }
+.bae-cmp-tag.is-now { right: 10px; left: auto; }
+.bae-cmp-tag[hidden] { display: none; }
+
+/* 러프 겹치기 · 달라진 곳 */
+.bae-under, .bae-diff, .bae-diff img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; max-width: none; object-fit: fill; }
+.bae-under { pointer-events: none; }
+.bae-under.is-lines { mix-blend-mode: multiply; }
+.bae-knobs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
+.bae-knob { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; font-size: 0.8125rem; }
+.bae-knob .bae-num { min-width: 4ch; color: rgb(var(--color-text-secondary)); text-align: right; }
+.bae-range[type="range"] { width: 120px; height: var(--bae-control-s, 32px); margin: 0; padding: 0; -webkit-appearance: none; appearance: none; background: transparent; cursor: pointer; }
+.bae-range[type="range"]::-webkit-slider-runnable-track { height: 4px; border-radius: 999px; background: rgb(var(--bae-field-edge)); }
+.bae-range[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 16px; height: 16px; margin-top: -6px; border: 2px solid rgb(var(--color-bg-card)); border-radius: 999px; background: rgb(var(--color-accent)); }
+.bae-range[type="range"]:focus-visible { outline: 2px solid rgb(var(--color-accent-sub)); outline-offset: 2px; border-radius: 6px; }
+
+/* 더 하기 */
+.bae-more { display: flex; flex: 1 1 100%; align-items: flex-start; gap: 4px; min-width: 0; padding: 6px; border: 1px solid rgb(var(--color-bg-border)); border-radius: 10px; background: rgb(var(--color-bg-primary)); animation: bae-op-rise var(--motion-base, 180ms) var(--ease-out, ease-out) both; }
+.bae-more ul { display: grid; flex: 1; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 4px; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.bae-more-item { display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: center; gap: 1px 8px; width: 100%; height: 100%; min-height: 52px; padding: 7px 10px; border: 1px solid transparent; border-radius: 8px; background: none; color: rgb(var(--color-text-primary)); font: inherit; text-align: left; white-space: normal; cursor: pointer; transition: background-color var(--motion-fast, 120ms) var(--ease-std); }
+.bae-more-item > svg { grid-row: 1; margin-top: 2px; }
+.bae-more-item > b { display: flex; align-items: baseline; gap: 8px; font-size: 0.875rem; font-weight: 600; line-height: 1.45; }
+.bae-more-item > b > i { color: rgb(var(--bae-accent-text)); font-size: 0.75rem; font-style: normal; font-weight: 500; }
+.bae-more-item > span { grid-column: 2; color: rgb(var(--color-text-secondary)); font-size: 0.75rem; line-height: 1.45; }
+.bae-more-item[aria-pressed="true"] { border-color: color-mix(in srgb, rgb(var(--color-accent)) 35%, transparent); background: color-mix(in srgb, rgb(var(--color-accent)) 8%, transparent); }
+.bae-more-item:disabled { cursor: default; opacity: 0.6; }
+.bae-more-item:focus-visible { outline: 2px solid rgb(var(--color-accent-sub)); outline-offset: -2px; }
+
+/* 고친 순서: 세 칸을 가로질러 한 줄 */
+.bae-chain { padding: 14px 16px 16px; border-top: 1px solid rgb(var(--color-bg-border)); }
+.bae-chain ul { display: flex; gap: 12px; overflow-x: auto; margin: 6px -4px -4px; padding: 4px; list-style: none; }
+.bae-chain li { flex: 0 0 168px; }
+.bae-chain-card { display: flex; flex-direction: column; gap: 5px; width: 100%; padding: 0; border: 0; border-radius: 8px; background: none; color: rgb(var(--color-text-primary)); font: inherit; text-align: left; cursor: pointer; }
+.bae-chain-pic { display: block; overflow: hidden; width: 100%; aspect-ratio: 16 / 9; border: 1px solid rgb(var(--color-bg-border)); border-radius: 8px; background: rgb(var(--color-bg-primary)); }
+.bae-chain-pic img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.bae-chain-say { display: -webkit-box; overflow: hidden; font-size: 0.8125rem; line-height: 1.45; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.bae-chain-say > b { margin-right: 2px; font-weight: 700; }
+.bae-chain-card[aria-current="true"] { cursor: default; }
+.bae-chain-card[aria-current="true"] .bae-chain-pic { outline: 2px solid rgb(var(--bae-accent-text)); outline-offset: 1px; }
+.bae-chain-card:focus-visible { outline: none; }
+.bae-chain-card:focus-visible .bae-chain-pic { outline: 2px solid rgb(var(--color-accent-sub)); outline-offset: 2px; }
+
+@media (hover: hover) {
+  .bae-more-item:not(:disabled):hover { background: color-mix(in srgb, rgb(var(--color-bg-border)) 45%, transparent); }
+  .bae-chain-card:not([aria-current="true"]):hover .bae-chain-pic { border-color: rgb(var(--bae-field-edge)); }
+}
+@container (max-width: 640px) { .bae-chain li { flex-basis: 132px; } .bae-pic-say { justify-content: flex-start; min-height: 0; } }
+@media (prefers-reduced-motion: reduce) { .bae-more { animation: none; } .bae-more-item { transition: none; } }

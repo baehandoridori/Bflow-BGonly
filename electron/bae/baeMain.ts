@@ -15,6 +15,7 @@ import { createBaeSettingsCache } from './baeSettingsCache';
 import { createBaeJobs, type BaeProgress } from './baeJobs';
 import { registerBaeJobsIpc } from './baeJobsIpc';
 import { registerBaeAngleIpc } from './baeAngleIpc';
+import { registerBaeEditIpc } from './baeEditIpc';
 import { registerBaeLayersIpc } from './baeLayersIpc';
 import { makeJpegPreview, uploadBaePreview, type BaeStorageLike } from './baePreviews';
 import type { BaeImageFieldName } from './openaiClient';
@@ -99,6 +100,12 @@ export function startBaeMain(deps: BaeMainDeps) {
     progress: (p) => deps.broadcast('bae:progress', p),
     imagePrefs, publicUrl, appVersion: deps.appVersion, origin,
   });
+  // 고쳐 그리기: 지금 그림을 보고 적은 말만 바꾼 새 그림 (기록 kind 'edit', 장부 'note' · 'image'). 표시한 곳만 끼우는 것은 화면 쪽 일꾼이 한다.
+  const edit = registerBaeEditIpc({
+    ipc: deps.ipc, getSessionOriginOrThrow: deps.getSessionOriginOrThrow, canUse, settings, keyFor, local, outbox,
+    progress: (p) => deps.broadcast('bae:progress', p),
+    imagePrefs, publicUrl, appVersion: deps.appVersion, origin,
+  });
   // 5단계 '레이어로 나누기': 엔진은 화면 쪽 일꾼, 여기는 GPT · 기록 kind 'layers' · PSD 저장과 폴더 열기.
   const layers = registerBaeLayersIpc({
     ipc: deps.ipc, getSessionOriginOrThrow: deps.getSessionOriginOrThrow, canUse, settings, keyFor, local, outbox, imagePrefs, publicUrl,
@@ -110,8 +117,8 @@ export function startBaeMain(deps: BaeMainDeps) {
     ipc: deps.ipc,
     getSessionOriginOrThrow: deps.getSessionOriginOrThrow,
     canUse,
-    // '지금 진행 중'에 다른 각도로 그리는 것도 넣는다
-    jobs: { ...jobs, active: (owner: string) => [...jobs.active(owner), ...angle.active(owner)] },
+    // '지금 진행 중'에 다른 각도로 그리는 것 · 고쳐 그리는 것도 넣는다
+    jobs: { ...jobs, active: (owner: string) => [...jobs.active(owner), ...angle.active(owner), ...edit.active(owner)] },
     local,
     folders: createBaeSaveFolders({
       file: path.join(root, 'save-folders.json'),
@@ -164,6 +171,6 @@ export function startBaeMain(deps: BaeMainDeps) {
     /** 'settings' 신호: 매뉴얼 · 모델 · 가격을 다음 호출 때 다시 읽는다. */
     settingsChanged() { settings.forget(); },
     flush() { void outbox.flush({ all: true }); },
-    stop() { jobs.abortAll(); angle.abortAll(); layers.abortAll(); outbox.stop(); models.stop(); },
+    stop() { jobs.abortAll(); angle.abortAll(); edit.abortAll(); layers.abortAll(); outbox.stop(); models.stop(); },
   };
 }

@@ -1,0 +1,45 @@
+/** 보는 법 넷 (설계 5.3): 무엇과 견주고 무엇을 겹쳐 보나. 셈만 한다 (화면 · '@/' 없음). */
+import type { BaeJob } from '../../../../shared/bae/jobs';
+
+/** 고치기(찍기) · 앞뒤 비교 · 러프 겹치기 · 달라진 곳 */
+export type BaeLook = 'fix' | 'compare' | 'rough' | 'diff';
+/** 이 PC 의 작업 폴더에 있는 그림: source = 그 작업에 넣은 그림, result = 보이는 판 */
+export interface BaeLookFile { jobId: string; name: 'source' | 'result' }
+type Job = Pick<BaeJob, 'id' | 'kind' | 'parentJobId' | 'summary'>;
+const byPicture = (j: Job) => j.summary?.edit?.by === 'picture';
+
+/** before = 한 일 앞의 그림 (null = 고친 적이 없다), under = 밑에 깔려 있던 것 (null = 없는 그림) */
+export function lookSources(j: Job): { before: BaeLookFile | null; under: 'rough' | 'underlay' | null } {
+  const own: BaeLookFile = { jobId: j.id, name: 'source' }; const parent: BaeLookFile | null = j.parentJobId ? { jobId: j.parentJobId, name: 'result' } : null;
+  switch (j.kind) {
+    // 주문서부터 다시 쓴 그림은 앞 그림을 폴더에 담지 않는다: 앞 그림의 작업에서 읽는다
+    case 'edit': return { before: byPicture(j) ? own : parent, under: 'rough' };
+    case 'upscale': return { before: parent ?? own, under: 'rough' };
+    case 'denoise': return { before: own, under: 'rough' };
+    case 'angle': return { before: null, under: 'underlay' };
+    case 'new': case 'same': return { before: null, under: 'rough' };
+    default: return { before: null, under: null };
+  }
+}
+
+/** 밑에 깔 러프(다른 각도면 밑그림)를 들고 있는 작업: 그림을 보고 고친 것 · 키운 것 · 노이즈를 뺀 것은 부모를 따라 올라간다. */
+export function roughOwner<T extends Job>(id: string, byId: ReadonlyMap<string, T>): T | null {
+  const seen = new Set<string>();
+  for (let j = byId.get(id); j && !seen.has(j.id); j = byId.get(j.parentJobId ?? '')) {
+    seen.add(j.id); if (!lookSources(j).under) return null;
+    if (j.kind !== 'upscale' && j.kind !== 'denoise' && !byPicture(j)) return j;
+  }
+  return null;
+}
+
+/** 앞뒤를 가르는 자리(0~100)를 키로 옮긴다. 모르는 키면 null */
+export function compareKey(at: number, key: string): number | null {
+  const to = { ArrowLeft: at - 5, ArrowDown: at - 5, ArrowRight: at + 5, ArrowUp: at + 5, Home: 0, End: 100 }[key];
+  return to === undefined ? null : Math.min(100, Math.max(0, to));
+}
+
+const pct = (v: number) => (v >= 1 ? String(Math.round(v)) : String(Number(v.toFixed(1))));
+/** '달라진 곳' 아래의 말. 표시가 있으면 안과 밖을 갈라 말한다. */
+export function diffSay(r: { inside: number; outside: number }, marks: number): string {
+  return marks ? `표시 안은 ${pct(r.inside)}%, 표시 밖은 ${pct(r.outside)}% 달라졌어요.` : `그림의 ${pct(r.outside)}%가 달라졌어요.`;
+}

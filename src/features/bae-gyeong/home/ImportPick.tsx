@@ -1,6 +1,6 @@
-/** 불러온 그림 손보기 (설계 5.1): 고른 그림을 보여 주고 무엇을 할지 묻는 작은 창. 하는 일은 놓는 자리(DropZones)의 도구 넷과 같다. */
+/** 불러온 그림 손보기 (설계 5.1): 고른 그림을 보여 주고 무엇을 할지 묻는 작은 창. 고치기는 작업판에 올리고, 나머지 넷은 놓는 자리(DropZones)의 도구와 같다. */
 import { useEffect, useState } from 'react';
-import { FolderOpen } from 'lucide-react';
+import { FolderOpen, Wrench } from 'lucide-react';
 import { BaeWindow } from '../windows/BaeWindow';
 import { ZONES } from './DropZones';
 import './import-pick.css';
@@ -22,6 +22,9 @@ export function ImportPick({ file, onTool, onClose }: { file: File; onTool(t: Im
             : pic ? <img src={pic.url} alt="고른 그림" draggable={false} onLoad={(e) => { const { naturalWidth: w, naturalHeight: h } = e.currentTarget; setPic((p) => p && { ...p, size: `${w}×${h}` }); }} onError={() => setPic((p) => p && { ...p, bad: true })} /> : null}
         </div>
         <div className="bae-import-tools">
+          <button type="button" className="bae-import-tool bae-import-fix bae-tool" disabled={pic?.bad} onClick={() => onTool('fix')}>
+            <Wrench size={18} aria-hidden="true" /><span className="bae-zone-name">고치기</span><span className="bae-zone-text">바꿀 곳을 찍고 적으면 그 자리만 다시 그려요</span>
+          </button>
           {TOOLS.map((t) => (
             <button key={t} type="button" className={`bae-import-tool bae-tool ${ZONES[t].tool}`} disabled={pic?.bad} onClick={() => onTool(t)}>
               {ZONES[t].icon}<span className="bae-zone-name">{ZONES[t].name}</span><span className="bae-zone-text">{ZONES[t].text}</span>

@@ -1,6 +1,6 @@
 // BAE경 만들기 통로의 모양 (화면 ↔ 메인 ↔ 테스트 모드). DOM · Electron · '@/' 없이.
 import type { OrderMaterials, OrderInputs, StyleMode, LibEntry, BaeOrder, RatioId, TierId } from './order';
-import type { BaeJobImages, BaeJobKind, BaeJobPd, BaeJobResult, BaeJobSummary, BaeUpscaleDone } from './jobs';
+import type { BaeInsetShare, BaeJobImages, BaeJobKind, BaeJobPd, BaeJobResult, BaeJobSummary, BaeUpscaleDone } from './jobs';
 
 export interface BaeOrderCall {
   jobId: string;
@@ -68,13 +68,15 @@ export interface BaeDrawFinishCall {
 export interface BaeDrawFinishOutcome {
   ok: true; jobId: string; w: number; h: number; sec: number; costUsd: number | null; imageUsd: number | null; model: string;
 }
-/** 결과 판 바꾸기 (색 맞춤 켜고 끄기 · 노이즈 제거와 되돌리기). png 는 아직 이 PC 에 없는 판을 처음 만들 때만. */
+/** 결과 판 바꾸기 (색 맞춤 켜고 끄기 · 표시한 곳만 ↔ 새 그림 전체 · 노이즈 제거와 되돌리기). png 는 아직 이 PC 에 없는 판을 처음 만들 때만. */
 export interface BaeResultSetCall {
   jobId: string;
   variant: { alt: boolean; noise: boolean };
   png: Uint8Array | null;
   /** 노이즈 제거에 걸린 초 */
   sec?: number;
+  /** 표시한 곳만 끼운 그림을 처음 낼 때 (variant.alt = true) */
+  inset?: { on: true } & BaeInsetShare;
 }
 export interface BaeResultSetOutcome { ok: true; jobId: string; w: number; h: number; result: BaeJobResult; images: BaeJobImages }
 /**
@@ -100,5 +102,6 @@ export interface BaeToolJobCall {
 }
 export interface BaeToolJobOutcome { ok: true; jobId: string; w: number; h: number }
 export interface BaeFailure { ok: false; aborted: boolean; message: string; code: string | null }
-export interface BaeProgress { jobId: string; phase: 'order' | 'draw'; partial?: { index: number | null; dataUrl: string } }
+/** memo: PD 가 적은 말을 읽는 중 · 다 읽음 · 못 읽어서 그대로 보냄 (다른 각도로 · 고쳐 그리기) */
+export interface BaeProgress { jobId: string; phase: 'order' | 'draw'; partial?: { index: number | null; dataUrl: string }; memo?: 'reading' | 'done' | 'raw' }
 

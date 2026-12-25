@@ -4,6 +4,7 @@
  *   그림:   작업 줄 '그리는 중' → 중간 그림 두 장 → 가짜 완성 그림(러프를 바탕으로 그림) → 장부 줄 → 작업 줄 '완성'
  *   마무리: 기울기 · 기준 배경이 있으면 앱처럼 작업을 끝내지 않고 GPT 그림을 돌려준 뒤, 화면이 마무리한 그림(drawFinish)으로 끝낸다
  *   결과 판: 색 맞춤 켜고 끄기 · 노이즈 제거(resultSet), 노이즈 제거 창의 도구 작업(toolJob) — 판 파일은 이 탭의 메모리에
+ *   고쳐 그리기: previewEdit.ts
  *   다른 각도로(7단계): previewAngle 의 흉내 그림 + 앱(electron/bae/baeAngle.ts)과 같은 작업 줄 · 장부 줄('note' · 'angle') · 판 파일 (0원)
  * 을 흉내 낸다. 그만두기 · 화면 떠나기 · 기록이 앱과 같게 움직이는지 보려는 것이다.
  */
@@ -17,37 +18,19 @@ import type {
   BaeDrawCall, BaeDrawOutcome, BaeFailure, BaeOrderCall, BaeOrderOutcome, BaeProgress,
   BaeDrawFinishCall, BaeDrawFinishOutcome, BaeResultSetCall, BaeResultSetOutcome, BaeToolJobCall, BaeToolJobOutcome,
 } from '@/shared/bae/makeCalls';
-import { baeVariantFile, BAE_BASE_VARIANT_FILES, type BaeJobFinish, type BaeJobImages, type BaeJobResult, type BaeJobWrite } from '@/shared/bae/jobs';
+import { baeInsetOf, baeSummaryProblem, baeVariantFile, BAE_BASE_VARIANT_FILES, type BaeJobFinish, type BaeJobImages, type BaeJobResult, type BaeJobWrite } from '@/shared/bae/jobs';
 import { BAE_UPSCALE_MAX_PIXELS, BAE_UPSCALE_MODES, BAE_UPSCALE_PREVIEW_NOTE as UPSCALE_PREVIEW_NOTE } from '@/shared/bae/upscaleView';
 import { baeAngleCallProblem, type BaeAngleDrawCall, type BaeAngleDrawOutcome, type BaeAngleSummary } from '@/shared/bae/angle/calls';
 import { PREVIEW_DEFAULT_TEXTS, type PreviewMakeContext, type PreviewMakeMethods } from './previewGateway';
 import type { BaeDraftData } from './types';
 import { createPreviewAngleGateway } from './angle/previewAngle';
 import type { BaeAngleGateway } from './angle/gateway';
+import { createPreviewEdit } from './previewEdit';
+import { fail, knob, pngSize, same, shrinkJpeg, sleep, smallOf, toDataUrl, uuid } from './previewKit';
 
 /** 테스트 모드의 '다른 각도로' 통로 (테스트 모드 저장소가 선 뒤에 있다 — angleAccess.ts 의 baeAngleGw 가 쓴다). */
 let previewAngle: BaeAngleGateway | null = null;
 export const previewAngleNow = (): BaeAngleGateway | null => previewAngle;
-
-const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
-  if (signal.aborted) { reject(new DOMException('그만뒀어요', 'AbortError')); return; }
-  const t = window.setTimeout(resolve, ms);
-  signal.addEventListener('abort', () => { window.clearTimeout(t); reject(new DOMException('그만뒀어요', 'AbortError')); }, { once: true });
-});
-const fail = (e: unknown, drawing = false): BaeFailure => {
-  const aborted = !!e && (e as { name?: string }).name === 'AbortError';
-  return { ok: false, aborted, message: aborted ? (drawing ? '그만뒀어요. 이미 보낸 요청은 비용이 들 수 있어요.' : '그만뒀어요.') : (e instanceof Error ? e.message : String(e)), code: null };
-};
-const uuid = () => crypto.randomUUID();
-/**
- * 확인용 손잡이 (테스트 모드만): localStorage 의 bflow:preview:bae-make 에 적은 대로 중간 그림 수 · 빠르기(2 = 두 배 빠르게) · 어디서 실패할지.
- * 없으면 중간 그림 두 장, 제 빠르기, 실패 없음.
- */
-function knob(): { partials: number; speed: number; fail: string | null } {
-  let v: { partials?: unknown; speed?: unknown; fail?: unknown } = {};
-  try { v = JSON.parse(localStorage.getItem('bflow:preview:bae-make') ?? '{}') ?? {}; } catch { /* 잘못 적었으면 없는 것으로 */ }
-  return { partials: v.partials === 0 || v.partials === 1 ? v.partials : 2, speed: Number(v.speed) > 0 ? Number(v.speed) : 1, fail: typeof v.fail === 'string' ? v.fail : null };
-}
 
 async function fakePicture(first: Uint8Array | undefined, w: number, h: number, scale: number, room?: Uint8Array): Promise<Uint8Array> {
   const c = document.createElement('canvas'); c.width = Math.round(w * scale); c.height = Math.round(h * scale);
@@ -73,24 +56,6 @@ async function fakePicture(first: Uint8Array | undefined, w: number, h: number, 
   const blob = await new Promise<Blob>((r, j) => c.toBlob((b) => (b ? r(b) : j(new Error('그림을 만들지 못했어요'))), 'image/png'));
   return new Uint8Array(await blob.arrayBuffer());
 }
-const toDataUrl = (bytes: Uint8Array, type = 'image/png') => new Promise<string>((resolve) => {
-  const fr = new FileReader(); fr.onload = () => resolve(String(fr.result)); fr.readAsDataURL(new Blob([bytes as BlobPart], { type }));
-});
-async function shrinkJpeg(bytes: Uint8Array | Blob, max: number): Promise<string> {
-  const bmp = await createImageBitmap(bytes instanceof Blob ? bytes : new Blob([bytes as BlobPart]));
-  const s = Math.min(1, max / Math.max(bmp.width, bmp.height)); const c = document.createElement('canvas');
-  c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s); c.getContext('2d')!.drawImage(bmp, 0, 0, c.width, c.height); bmp.close();
-  return c.toDataURL('image/jpeg', 0.8);
-}
-
-const pngSize = (b: Uint8Array) => (b.length > 24 ? { w: new DataView(b.buffer, b.byteOffset).getUint32(16), h: new DataView(b.buffer, b.byteOffset).getUint32(20) } : { w: 0, h: 0 });
-const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
-/** 재료 미리보기를 작게 (테스트 모드는 localStorage 에 담으니 320 으로). */
-async function smallOf(dataUrl: string | null | undefined): Promise<string | null> {
-  if (!dataUrl) return null;
-  try { const blob = await (await fetch(dataUrl)).blob(); return await shrinkJpeg(blob, 320); } catch { return null; }
-}
-
 interface PreviewPending { base: BaeJobWrite; t0: number; gpt: Uint8Array; model: string; quality: string; imageUsd: number | null; orderUsd: number | null; images: BaeJobImages }
 
 export function createPreviewMake(ctx: PreviewMakeContext): PreviewMakeMethods {
@@ -103,8 +68,9 @@ export function createPreviewMake(ctx: PreviewMakeContext): PreviewMakeMethods {
   async function materialImages(q: BaeDrawCall): Promise<BaeJobImages> {
     const out: BaeJobImages = {};
     const rough = q.previews.rough; if (rough) out.rough = rough;
-    const bases = (await Promise.all((q.previews.bases ?? []).slice(0, 3).map(smallOf))).filter((x): x is string => !!x);
-    if (bases.length) out.bases = bases;
+    const list = async (a: readonly string[]) => (await Promise.all(a.map(smallOf))).filter((x): x is string => !!x);
+    const refs = await list(q.previews.refs.slice(0, 4)); if (refs.length) out.refs = refs;
+    const bases = await list((q.previews.bases ?? []).slice(0, 3)); if (bases.length) out.bases = bases;
     const sheet = await smallOf(q.previews.sheet); if (sheet) out.sheet = sheet;
     return out;
   }
@@ -225,7 +191,8 @@ export function createPreviewMake(ctx: PreviewMakeContext): PreviewMakeMethods {
       const v = { alt: c.variant.alt === true, noise: c.variant.noise === true };
       const prev: BaeJobFinish = meta.result.finish ?? {};
       const lockPrev = prev.lock && prev.lock.moved > 0 ? prev.lock : null;
-      if (v.alt && !lockPrev) throw new Error('색 맞춤을 한 그림이 아니에요.');
+      const inset = c.inset !== undefined ? baeInsetOf(c.inset) : prev.inset ?? null; if (c.inset !== undefined && !inset) throw new Error('끼운 그림의 값이 올바르지 않아요.');
+      if (v.alt && !lockPrev && !inset) throw new Error('색 맞춤을 한 그림이 아니에요.');
       const named = baeVariantFile(v); let bytes: Uint8Array | null = null;
       if (named) { if (c.png) { f[named] = c.png; bytes = c.png; } else bytes = f[named] ?? null; }
       else { if (c.png) throw new Error('처음 그림은 바꿀 수 없어요.'); for (const n of BAE_BASE_VARIANT_FILES) if (f[n]) { bytes = f[n]; break; } }
@@ -234,7 +201,7 @@ export function createPreviewMake(ctx: PreviewMakeContext): PreviewMakeMethods {
       const { w, h } = pngSize(bytes); const thumb = await shrinkJpeg(bytes, 320);
       const sec = typeof c.sec === 'number' ? Math.round(c.sec) : prev.noise?.sec;
       const finish: BaeJobFinish = { ...prev, lock: lockPrev ? { moved: lockPrev.moved, on: !v.alt } : (prev.lock ?? null),
-        noise: v.noise ? { on: true, ...(sec != null ? { sec } : {}) } : prev.noise ? { ...prev.noise, on: false } : null };
+        noise: v.noise ? { on: true, ...(sec != null ? { sec } : {}) } : prev.noise ? { ...prev.noise, on: false } : null, ...(inset ? { inset: { ...inset, on: v.alt } } : {}) };
       const result: BaeJobResult = { ...meta.result, w, h, finish };
       const images: BaeJobImages = { ...meta.images, result: thumb, thumb };
       metas.set(c.jobId, { result, images });
@@ -308,17 +275,19 @@ export function createPreviewMake(ctx: PreviewMakeContext): PreviewMakeMethods {
     return { ...r, model };
   }
   previewAngle = { draw: angleDraw, abort: (jobId) => angleFake.abort(jobId) };
+  const edit = createPreviewEdit(ctx, { emit: (p) => { for (const l of [...listeners]) l(p); }, keep: (jobId, f, meta) => { files.set(jobId, f); metas.set(jobId, meta); } });
 
   return {
-    order, draw, drawFinish, resultSet, toolJob,
+    order, draw, drawFinish, resultSet, toolJob, editDraw: edit.draw, editAbort: edit.abort,
     abort: async (jobId) => { const e = running.get(jobId); if (!e) return false; e.ctl.abort(); return true; },
     jobPatch: async (jobId, status, p) => {
       const w: BaeJobWrite = { id: jobId, status };
       if ('name' in p) { const n = (p.name ?? '').trim(); if (n.length > 80) throw new Error('그림 이름은 80자까지 쓸 수 있어요.'); w.name = n || null; }
       if ('selfReview' in p) w.selfReview = p.selfReview ?? null;
+      if ('summary' in p) { const why = baeSummaryProblem(p.summary); if (why) throw new Error(why); w.summary = p.summary; }
       ctx.writeJob(w); return true;
     },
-    active: async () => [...running.entries()].map(([jobId, e]) => ({ jobId, phase: e.phase, startedAt: e.startedAt })),
+    active: async () => [...[...running.entries()].map(([jobId, e]) => ({ jobId, phase: e.phase, startedAt: e.startedAt })), ...edit.active()],
     localFile: async (jobId, name) => files.get(jobId)?.[name] ?? null,
     saveAs: async () => null,
     saveFolder: async (action) => (action === 'pick' ? (folder = '시험용 폴더') : folder),

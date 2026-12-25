@@ -249,7 +249,11 @@ export function GlobalTooltipProvider() {
 
     const handleMouseOver = (e: MouseEvent) => {
       const target = (e.target as HTMLElement)?.closest?.('[title]') as HTMLElement | null;
-      if (!target) return;
+      if (!target) {
+        // 가리키던 요소가 화면에서 사라졌으면 mouseout 이 오지 않는다: 마우스 밑에 새로 드러난 것이 오면 그때 숨긴다
+        if (currentEl.current && !currentEl.current.isConnected) hide();
+        return;
+      }
 
       const title = target.getAttribute('title');
       if (!title?.trim()) return;

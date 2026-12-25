@@ -7,28 +7,33 @@
  */
 import { create } from 'zustand';
 import { toast } from 'sonner';
-import { baeVariantFile, BAE_BASE_VARIANT_FILES, type BaeJob, type BaeJobImages, type BaeJobResult, type BaeVariant } from '@/shared/bae/jobs';
+import { baeShareOf, baeVariantFile, BAE_BASE_VARIANT_FILES, type BaeJob, type BaeJobImages, type BaeJobResult, type BaeVariant } from '@/shared/bae/jobs';
 import { baeDenoise } from '../engines';
 import { baeGw } from '../useBaeStore';
+import type { BaeLookFile } from '../home/looks/looks';
 import { useBaeJobs, visibleBaeJobs } from './useBaeJobs';
-import { baeSetActiveResult, useBaeMake } from './useBaeMake';
+import type { BaeEditRecord } from '@/shared/bae/edit/marks';
+import { baeAfterInset, baeSetActiveResult, useBaeMake } from './useBaeMake';
 import { baeLockNext, baeLockToast, baeNoiseNext } from './baeBases';
+import { insetHere } from './insetHere';
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const png = (b: Uint8Array) => new Blob([b as BlobPart], { type: 'image/png' });
 const bytesOf = async (b: Blob) => new Uint8Array(await b.arrayBuffer());
 
 /* ── 이 PC 원본 주소 ── */
-interface LocalState { urls: Record<string, string | null>; ensure(jobId: string): void; put(jobId: string, url: string | null): void }
+interface LocalState { urls: Record<string, string | null>; ensure(jobId: string, name?: BaeLookFile['name']): void; put(jobId: string, url: string | null): void }
 const asking = new Set<string>();
+/** urls 의 열쇠: 보이는 판은 작업 번호 그대로, 그 작업에 넣은 그림은 '번호/source' */
+export const baeLocalKey = (f: BaeLookFile): string => (f.name === 'result' ? f.jobId : `${f.jobId}/${f.name}`);
 export const useBaeLocal = create<LocalState>((set, get) => ({
   urls: {},
   // 이미 주소가 있으면 그대로. 없었던 작업(아직 그리는 중이었거나 다른 PC 것)은 그 줄이 바뀔 때마다 다시 묻는다.
-  ensure: (jobId) => {
-    if (typeof get().urls[jobId] === 'string' || asking.has(jobId)) return;
-    asking.add(jobId);
-    void baeGw().localFile(jobId, 'result.png').then((b) => b ? URL.createObjectURL(png(b)) : null, () => null)
-      .then((u) => { asking.delete(jobId); if (typeof get().urls[jobId] !== 'string') set((s) => ({ urls: { ...s.urls, [jobId]: u } })); });
+  ensure: (jobId, name = 'result') => {
+    const key = baeLocalKey({ jobId, name }); if (typeof get().urls[key] === 'string' || asking.has(key)) return;
+    asking.add(key);
+    void baeGw().localFile(jobId, `${name}.png`).then((b) => b ? URL.createObjectURL(png(b)) : null, () => null)
+      .then((u) => { asking.delete(key); if (typeof get().urls[key] !== 'string') set((s) => ({ urls: { ...s.urls, [key]: u } })); });
   },
   put: (jobId, url) => set((s) => ({ urls: { ...s.urls, [jobId]: url } })),
 }));
@@ -45,7 +50,7 @@ async function readVariant(jobId: string, v: BaeVariant): Promise<Blob | null> {
 const recordOf = (jobId: string): BaeJob | null => visibleBaeJobs(useBaeJobs.getState()).find((j) => j.id === jobId) ?? null;
 function finishWith(result: BaeJobResult | undefined, v: BaeVariant, sec: number | null): BaeJobResult {
   const r = result ?? {}; const f = r.finish ?? {};
-  return { ...r, finish: { ...f, lock: f.lock ? { ...f.lock, on: !v.alt } : f.lock ?? null, noise: v.noise ? { on: true, ...(sec != null ? { sec } : f.noise?.sec != null ? { sec: f.noise.sec } : {}) } : f.noise ? { ...f.noise, on: false } : null } };
+  return { ...r, finish: { ...f, lock: f.lock ? { ...f.lock, on: !v.alt } : f.lock ?? null, ...(f.inset ? { inset: { ...f.inset, on: v.alt } } : {}), noise: v.noise ? { on: true, ...(sec != null ? { sec } : f.noise?.sec != null ? { sec: f.noise.sec } : {}) } : f.noise ? { ...f.noise, on: false } : null } };
 }
 
 interface DenoiseWin {
@@ -53,14 +58,21 @@ interface DenoiseWin {
   source: Blob; sourceUrl: string; cleanUrl: string | null;
   jobId: string | null; on: boolean; busy: boolean; step: string; sec: number | null;
 }
+type Doing = 'noise' | 'lock' | 'inset';
 interface ToolsState {
   /** 작업마다 지금 하는 일 */
-  busy: Record<string, { what: 'noise' | 'lock'; step: string }>;
+  busy: Record<string, { what: Doing; step: string }>;
+  /** 표시한 곳만 이어 붙이지 못한 까닭 (작업마다) */
+  insetFail: Record<string, string>;
   dn: DenoiseWin | null;
   toggleNoise(t: BaeToolTarget): Promise<void>;
   /** 노이즈 제거를 켠다 ('끝나면 이어서'). 알림 없이, 못 하면 던진다 */
   noiseOn(t: BaeToolTarget): Promise<void>;
   toggleLock(t: BaeToolTarget): Promise<void>;
+  /** 고친 그림에서 '표시한 곳만' ↔ '새로 그린 그림 전체' (0원) */
+  toggleInset(t: BaeToolTarget): Promise<void>;
+  /** 끼우지 못한 채 남은 그림을 지금 끼운다 (0원) */
+  insetNow(jobId: string, edit: BaeEditRecord): Promise<void>;
   openDenoise(input: { blob: Blob; label: string; parentJobId?: string | null }): Promise<void>;
   toggleDenoise(): Promise<void>;
   closeDenoise(): void;
@@ -80,7 +92,7 @@ async function toPng(blob: Blob): Promise<{ blob: Blob; w: number; h: number }> 
 }
 
 export const useBaeTools = create<ToolsState>((set, get) => {
-  const setBusy = (jobId: string, what: 'noise' | 'lock' | null, step = '') => set((s) => {
+  const setBusy = (jobId: string, what: Doing | null, step = '') => set((s) => {
     const busy = { ...s.busy }; if (what) busy[jobId] = { what, step }; else delete busy[jobId]; return { busy };
   });
   /**
@@ -118,9 +130,23 @@ export const useBaeTools = create<ToolsState>((set, get) => {
     return { blob: r.blob, made: true, sec: r.info.sec };
   }
   const busyToast = () => toast('지금 하던 작업이 끝나면 다시 눌러 주세요');
+  /** 두 판(색 맞춤 켬 ↔ 끔, 표시한 곳만 ↔ 새 그림 전체)을 바꾼다. HTML lockSw: 노이즈 제거가 켜져 있으면 다른 판에도 한다 (만든 적 있으면 그것을). */
+  async function swapAlt(t: BaeToolTarget, what: Doing, said: (v: BaeVariant) => string): Promise<void> {
+    if (get().busy[t.jobId]) { busyToast(); return; }
+    const next = baeLockNext(t.variant);
+    setBusy(t.jobId, what, next.noise ? '노이즈 제거도 다시 하는 중' : '');
+    try {
+      let shown: Blob | null; let made: Blob | null = null; let sec: number | null = null;
+      if (next.noise) { const n = await makeNoise(t.jobId, next); shown = n.blob; if (n.made) { made = n.blob; sec = n.sec; } }
+      else shown = await readVariant(t.jobId, next);
+      if (!shown) throw new Error('그림이 이 PC 에 없어요.');
+      if (await apply(t.jobId, next, shown, made, sec)) toast(said(next));
+    } catch (e) { toast.error(msg(e)); }
+    finally { setBusy(t.jobId, null); }
+  }
 
   return {
-    busy: {}, dn: null,
+    busy: {}, insetFail: {}, dn: null,
 
     toggleNoise: async (t) => {
       if (get().busy[t.jobId]) { busyToast(); return; }
@@ -147,20 +173,19 @@ export const useBaeTools = create<ToolsState>((set, get) => {
       finally { setBusy(t.jobId, null); }
     },
 
-    toggleLock: async (t) => {
-      if (!t.hasLock) return;
-      if (get().busy[t.jobId]) { busyToast(); return; }
-      // HTML lockSw: 노이즈 제거가 켜져 있으면 다른 그림에도 노이즈 제거를 다시 한다 (만든 적 있으면 그것을)
-      const next = baeLockNext(t.variant);
-      setBusy(t.jobId, 'lock', next.noise ? '노이즈 제거도 다시 하는 중' : '');
+    toggleLock: async (t) => { if (t.hasLock) await swapAlt(t, 'lock', (v) => baeLockToast(!v.alt, v.noise)); },
+    toggleInset: (t) => swapAlt(t, 'inset', (v) => (v.alt ? '표시한 곳만 고친 그림이에요' : '새로 그린 그림 전체예요. 표시 밖도 조금 달라요')),
+    insetNow: async (jobId, edit) => {
+      const live = useBaeMake.getState().job; if (get().busy[jobId] || (live?.id === jobId && live.phase !== 'done')) return;   // 고쳐 그리는 쪽이 이어서 붙인다
+      const why = (text: string | null) => set((s) => { const insetFail = { ...s.insetFail }; if (text) insetFail[jobId] = text; else delete insetFail[jobId]; return { insetFail }; });
+      setBusy(jobId, 'inset', '이어 붙이는 중'); why(null);
       try {
-        let shown: Blob | null; let made: Blob | null = null; let sec: number | null = null;
-        if (next.noise) { const n = await makeNoise(t.jobId, next); shown = n.blob; if (n.made) { made = n.blob; sec = n.sec; } }
-        else shown = await readVariant(t.jobId, next);
-        if (!shown) throw new Error('그림이 이 PC 에 없어요.');
-        if (await apply(t.jobId, next, shown, made, sec)) toast(baeLockToast(!next.alt, next.noise));
-      } catch (e) { toast.error(msg(e)); }
-      finally { setBusy(t.jobId, null); }
+        const m = await insetHere(jobId, edit); const inset = baeShareOf(m); const variant = { alt: true, noise: false };
+        const url = URL.createObjectURL(m.blob); useBaeLocal.getState().put(jobId, url); baeSetActiveResult(jobId, { url, variant, inset });
+        const rec = recordOf(jobId); if (rec) useBaeJobs.getState().putLocal({ ...rec, result: { ...rec.result, finish: { ...rec.result?.finish, inset: { on: true, ...inset } } }, updatedAt: new Date().toISOString() });
+        baeAfterInset(jobId);
+      } catch (e) { why(msg(e)); }
+      finally { setBusy(jobId, null); }
     },
 
     openDenoise: async ({ blob, label, parentJobId = null }) => {

@@ -44,7 +44,7 @@ export function MaterialsBlock({ mat, onOpenStyle, full, big }: { mat: BaeMateri
           </li>
         </ul>
       ) : null}
-      <section className="bae-mgroup" aria-label={mat.refsLabel ?? '레퍼런스'}>
+      {!mat.refMax ? null : <section className="bae-mgroup" aria-label={mat.refsLabel ?? '레퍼런스'}>
         <div className="bae-mhead"><p className="bae-mhead-name">{mat.refsLabel ?? '레퍼런스'}</p>{mat.refsLabel ? <span className="bae-mcount bae-num">{mat.refs.length}장</span> : <span className="bae-mcount bae-num">{mat.refs.length}/{mat.refMax}</span>}</div>
         {mat.refs.length ? (
           <ul className="bae-mats">
@@ -56,7 +56,7 @@ export function MaterialsBlock({ mat, onOpenStyle, full, big }: { mat: BaeMateri
             ))}
           </ul>
         ) : null}
-      </section>
+      </section>}
       {mat.bases.length || mat.sheet ? (
         <section className="bae-mgroup" aria-label="기준 배경">
           <div className="bae-mhead"><p className="bae-mhead-name">기준 배경</p>{mat.bases.length ? <span className="bae-mcount bae-num">{mat.bases.length}/{mat.baseMax}</span> : null}</div>

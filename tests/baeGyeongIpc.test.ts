@@ -284,6 +284,14 @@ test('stages 5 · 7: the new channels check the session epoch and the BAE경 rig
   await assert.rejects(lo.invoke('bae:layers-show-psd', J1, 7), /권한/);
 });
 
+test('고쳐 그리기 통로는 preload 의 baeGyeongAPI 에서 세션 번호와 함께 열리고, 메인에 같은 이름이 있다', async () => {
+  const { registerBaeEditIpc, BAE_EDIT_CHANNELS } = await load('electron/bae/baeEditIpc.ts');
+  const h = channelHarness(); registerBaeEditIpc(h.deps); assert.deepEqual([...h.handlers.keys()].sort(), ['bae:edit-abort', 'bae:edit-draw']); assert.deepEqual([...BAE_EDIT_CHANNELS].sort(), ['bae:edit-abort', 'bae:edit-draw']);
+  const api = preloadApi(readFileSync('electron/preload.ts', 'utf8'), 'baeGyeongAPI');
+  for (const [name, ch, args] of [['editDraw', 'draw', 'call'], ['editAbort', 'abort', 'jobId']] as const) assert.match(api, new RegExp(`${name}: \\([^)]*\\) => ipcRenderer\\.invoke\\('bae:edit-${ch}', ${args}, canonicalSessionEpoch\\)`), name);
+  assert.match(readFileSync('electron/bae/baeMain.ts', 'utf8'), /const edit = registerBaeEditIpc\(\{/);
+});
+
 test('stages 5 · 7: baeMain registers both (same session · right · key · store · outbox as the make flow) and stops them on logout', () => {
   const src = readFileSync('electron/bae/baeMain.ts', 'utf8');
   assert.match(src, /const angle = registerBaeAngleIpc\(\{[\s\S]{0,400}progress: \(p\) => deps\.broadcast\('bae:progress', p\)/);
@@ -293,8 +301,8 @@ test('stages 5 · 7: baeMain registers both (same session · right · key · sto
     assert.match(src, new RegExp(`registerBaeLayersIpc\\(\\{[\\s\\S]{0,400}\\b${dep}\\b`), 'layers ' + dep);
   }
   assert.match(src, /const keyFor = async \(o: \{ userId: string; epoch: number \}\) => \(await deps\.keyring\.keyFor\(o\)\)\.key;/);
-  assert.match(src, /active: \(owner: string\) => \[\.\.\.jobs\.active\(owner\), \.\.\.angle\.active\(owner\)\]/, "'bae:active' lists angle drawings too");
-  assert.match(src, /stop\(\) \{[^}]*angle\.abortAll\(\);[^}]*layers\.abortAll\(\);/);
+  assert.match(src, /active: \(owner: string\) => \[\.\.\.jobs\.active\(owner\), \.\.\.angle\.active\(owner\), \.\.\.edit\.active\(owner\)\]/, "'bae:active' lists angle and edit drawings too");
+  assert.match(src, /stop\(\) \{[^}]*angle\.abortAll\(\);[^}]*edit\.abortAll\(\);[^}]*layers\.abortAll\(\);/);
 });
 
 test('stages 5 · 7: the screen opens both tools from the start row, the drop zones, the bench result and the job view (no more "N단계에서 열려요")', () => {
@@ -305,7 +313,7 @@ test('stages 5 · 7: the screen opens both tools from the start row, the drop zo
   assert.deepEqual([...start.matchAll(/onStart\('([a-z]+)'\)[^\n]*\/>([^<]+)</g)].map((m) => [m[1], m[2]]), [['new', '새 배경 만들기'], ['same', '같은 장소 다른 컷'], ['import', '불러온 그림 손보기']]);
   const pick = readFileSync('src/features/bae-gyeong/home/ImportPick.tsx', 'utf8');
   assert.match(pick, /\['upscale', 'denoise', 'layers', 'angle'\]/); assert.match(pick, /onClick=\{\(\) => onTool\(t\)\}/);
-  assert.match(view, /<ImportPick file=\{imported\} onTool=\{\(t\) => \{ setImported\(null\); if \(t !== 'fix'\) onZone\(t, imported\); \}\}/);
+  assert.match(view, /<ImportPick file=\{imported\} onTool=\{\(t\) => \{ setImported\(null\); if \(t === 'fix'\) fixFile\(imported\); else onZone\(t, imported\); \}\}/);
   assert.match(view, /zone === 'layers'\) void useBaeAngle\.getState\(\)\.openLayersFile\(file\)/);
   assert.match(view, /else void useBaeAngle\.getState\(\)\.openAngleFile\(file\)/);
   assert.equal((view.match(/onLayers:/g) ?? []).length, 3, 'bench result, my record, my team record');
@@ -315,8 +323,8 @@ test('stages 5 · 7: the screen opens both tools from the start row, the drop zo
   const job = readFileSync('src/features/bae-gyeong/records/JobView.tsx', 'utf8');
   assert.match(job, /onClick=\{p\.onLayers\}/); assert.match(job, /onClick=\{p\.onAngle\}/); assert.match(job, /onClick=\{p\.onShowPsd\}/);
   assert.match(job, /이어서 만들기/); assert.match(job, /PSD가 있는 폴더 열기/);
-  const bench = readFileSync('src/features/bae-gyeong/home/PictureCard.tsx', 'utf8');
-  assert.match(bench, /bae-tool-layers" title="[^"]+" onClick=\{a\.onLayers\}/); assert.match(bench, /bae-tool-angle" title="[^"]+" onClick=\{a\.onAngle\}/);
+  // 작업대에서는 그림 아래 '더 하기'에 있다 (무엇이 들었고 누르면 무엇을 하는지는 baeGyeongLooks.test.ts)
+  assert.match(readFileSync('src/features/bae-gyeong/home/PictureCard.tsx', 'utf8'), /moreItems\(tools, a, /);
   const layer = readFileSync('src/features/bae-gyeong/state/BaeMakeLayer.tsx', 'utf8');
   assert.match(layer, /s\.win === 'angle' && ag\.target/); assert.match(layer, /s\.win === 'layers' && ag\.layers/);
   assert.match(layer, /depth: previewAngleDepth/, 'test mode: fake depth');

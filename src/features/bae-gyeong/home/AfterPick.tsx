@@ -5,6 +5,7 @@ import { useEffect } from 'react';
 import { AlertTriangle, Check, Circle, FolderOpen, Loader2 } from 'lucide-react';
 import { afterFailText, type BaeAfterStep } from '../state/afterSteps';
 import { useBaeAfter } from '../state/useBaeAfter';
+import { useBaeMake } from '../state/useBaeMake';
 import { useBaeTools } from '../state/useBaeTools';
 import { baeUpParent, baeUpRunning, useBaeUpscale } from '../state/useBaeUpscale';
 import '../windows/bae-windows.css';
@@ -14,7 +15,10 @@ const NAME: Record<BaeAfterStep, string> = { noise: '노이즈 제거', upscale:
 
 /** scope 'marks' = 표시한 곳만 고치는 중: 끼울 조각이 지금 그림을 따라가므로 노이즈 제거를 따로 고르지 않는다. */
 export function AfterPick({ scope }: { scope: 'marks' | 'all' | null }) {
-  const pick = useBaeAfter((s) => s.pick); const folder = useBaeAfter((s) => s.folder); const { setPick, askFolder, changeFolder } = useBaeAfter.getState();
+  const { pick, folder, again } = useBaeAfter(); const { setPick, askAgain, askFolder, changeFolder } = useBaeAfter.getState();
+  const once = useBaeMake((s) => !!again && s.job?.fix?.from === again);   // 4K 그림에서 고치러 왔다: 이번 한 번만 켜져 있다
+  const isOn = (s: BaeAfterStep) => pick[s] || (s === 'upscale' && once);
+  const turn = (s: BaeAfterStep) => { if (s === 'upscale' && once) askAgain(null); if (s !== 'upscale' || !once || pick[s]) void setPick(s, !isOn(s)); };
   useEffect(() => { void askFolder(); }, [askFolder]);
   return (
     <section className="bae-sec" aria-label="끝나면 이어서">
@@ -22,7 +26,7 @@ export function AfterPick({ scope }: { scope: 'marks' | 'all' | null }) {
       <div className="bae-after">
         {STEPS.filter((s) => !(s === 'noise' && scope === 'marks')).map((s) => (
           <div key={s} className="bae-after-row">
-            <button type="button" className="bw-switch" role="switch" aria-checked={pick[s]} onClick={() => void setPick(s, !pick[s])}><span className="bw-switch-track" />{NAME[s]}</button>
+            <button type="button" className="bw-switch" role="switch" aria-checked={isOn(s)} onClick={() => turn(s)}><span className="bw-switch-track" />{NAME[s]}</button>
             {s !== 'save' ? <span className="bae-hint bae-num">0원</span> : pick.save && folder ? (
               <span className="bae-after-dir"><span className="bae-hint" title={`'${folder}' 폴더에 저장해요`}>{folder}</span><button type="button" className="bae-link" onClick={() => void changeFolder()}>바꾸기</button></span>
             ) : null}

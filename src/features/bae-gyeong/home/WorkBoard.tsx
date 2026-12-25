@@ -3,12 +3,13 @@
  * 그림의 오른쪽 끝과 위쪽 끝은 늘 같은 자리다. 그림의 크기는 창과 재료 칸만 보고 정하고(benchStage.boardLayout), 칸에 든 글은 보지 않는다.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ChevronsLeft, Minimize2, Pencil, Square } from 'lucide-react';
+import { ChevronsLeft, Minimize2, Square } from 'lucide-react';
 import { useMotionPref } from '@/hooks/useMotionPref';
 import { MOTION_MS, animateEl } from '@/utils/motion';
 import { sheetBox } from '../make/sheet/sheetMath';
 import { benchPrefs } from '../state/benchPrefs';
-import { MaterialsBlock } from './BenchParts';
+import { MatPane } from './MatPane';
+import { MendChain } from './MendChain';
 import { PictureCard } from './PictureCard';
 import { TaskPane } from './TaskPane';
 import { BOARD, boardLayout, materialsOpen, type BenchStage } from './benchStage';
@@ -26,7 +27,10 @@ export function WorkBoard({ b, a, book }: { b: BaeBenchView; a: BaeBenchActions;
   const key = `${b.id}:${b.stage}`; const [mat, setMat] = useState({ key: '', open: false });
   const open = mat.key === key ? mat.open : materialsOpen(mat.open, b.stage, b.by, benchPrefs.get('matOpen'));
   if (mat.key !== key) setMat({ key, open });
-  const turn = () => { setMat({ key, open: !open }); if (KEPT.includes(b.stage)) benchPrefs.set('matOpen', !open); };
+  const turned = useRef(false);
+  const turn = () => { turned.current = true; setMat({ key, open: !open }); if (KEPT.includes(b.stage)) benchPrefs.set('matOpen', !open); };
+  // 누른 단추가 다른 단추로 바뀐다: 포커스를 그리로 옮긴다
+  useEffect(() => { if (!turned.current) return; turned.current = false; root.current?.querySelector<HTMLElement>('.bae-pane-mat [aria-expanded]')?.focus({ preventScroll: true }); }, [open]);
 
   // ── 자리: 화면에서 스크롤 없이 아래 줄까지 보이는 높이 ──
   // 숫자 둘로 둔다: 물건 하나({ w, h })로 두면, 크기 알림으로 온 갱신이 밀려 있는 사이에 같은 값도 새 물건이 되어 '다시 재기'가 끝나지 않는다 (화면이 통째로 멈춘다)
@@ -82,8 +86,7 @@ export function WorkBoard({ b, a, book }: { b: BaeBenchView; a: BaeBenchActions;
             <h4 className="bae-sec-h">재료</h4>
             <button type="button" className="bae-btn bae-btn-ghost bae-btn-s bae-push" aria-expanded onClick={turn}><ChevronsLeft size={14} aria-hidden="true" />접기</button>
           </div>
-          {b.matAct && a.onEditMat ? <button type="button" className="bae-btn bae-btn-s bae-btn-block bae-btn-center" onClick={a.onEditMat}><Pencil size={14} aria-hidden="true" />{b.matAct}</button> : null}
-          <MaterialsBlock mat={b.mat} onOpenStyle={a.onOpenStyle} big />
+          <MatPane b={b} a={a} />
         </>
       ) : <button type="button" className="bae-mat-fold" aria-expanded={false} title="재료 펼치기" onClick={turn}>재료</button>}
     </aside>
@@ -95,7 +98,8 @@ export function WorkBoard({ b, a, book }: { b: BaeBenchView; a: BaeBenchActions;
   );
   const picture = (
     <section key="pic" className="bae-pane bae-pane-pic" aria-label="그림">
-      <PictureCard key={b.pic.id} p={b.pic} box={lay.box} boxRef={pic} book={book} fixed={fixed} openId={openId} hotId={hotId} onOpen={setOpenId} tools={b.tools} save={b.stage !== 'done'} a={a} />
+      <PictureCard key={b.pic.id} p={b.pic} looks={b.looks} stage={b.stage} box={lay.box} boxRef={pic} book={book} fixed={fixed} openId={openId} hotId={hotId} onOpen={setOpenId} tools={b.tools} a={a}
+        onAsk={b.gate?.again ? () => { const ask = task.current?.querySelector<HTMLElement>('.bae-gate button'); ask?.focus(); ask?.scrollIntoView({ block: 'nearest' }); } : undefined} />
     </section>
   );
   const busy = b.stage === 'ordering' || b.stage === 'revising' || b.stage === 'drawing' || b.stage === 'mending';
@@ -114,6 +118,7 @@ export function WorkBoard({ b, a, book }: { b: BaeBenchView; a: BaeBenchActions;
       <div className="bae-board-cols" style={lay.stack ? undefined : { gridTemplateColumns: `${open ? BOARD.MAT : BOARD.FOLD}px ${lay.task}px minmax(0, 1fr)` }}>
         {lay.stack ? [picture, todo, materials] : [materials, todo, picture]}
       </div>
+      {b.chain.length && a.onPick ? <MendChain cards={b.chain} onPick={a.onPick} /> : null}
     </div>
   );
 }

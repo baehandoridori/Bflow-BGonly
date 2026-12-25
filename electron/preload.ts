@@ -1160,6 +1160,8 @@ contextBridge.exposeInMainWorld('baeGyeongAPI', {
   resultSet: (call: unknown) => ipcRenderer.invoke('bae:result-set', call, canonicalSessionEpoch),
   toolJob: (call: unknown) => ipcRenderer.invoke('bae:tool-job', call, canonicalSessionEpoch),
   abort: (jobId: string) => ipcRenderer.invoke('bae:abort', jobId, canonicalSessionEpoch),
+  editDraw: (call: unknown) => ipcRenderer.invoke('bae:edit-draw', call, canonicalSessionEpoch),
+  editAbort: (jobId: string) => ipcRenderer.invoke('bae:edit-abort', jobId, canonicalSessionEpoch),
   jobPatch: (jobId: string, status: string, patch: unknown) => ipcRenderer.invoke('bae:job-patch', jobId, status, patch, canonicalSessionEpoch),
   active: () => ipcRenderer.invoke('bae:active', canonicalSessionEpoch),
   localFile: (jobId: string, name: string) => ipcRenderer.invoke('bae:local-file', jobId, name, canonicalSessionEpoch),

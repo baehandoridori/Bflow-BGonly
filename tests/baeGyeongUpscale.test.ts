@@ -157,8 +157,7 @@ test('wiring: the 4K window opens from the start row, the drop zone and the resu
   assert.equal((view.match(/onUpscale:/g) ?? []).length, 3, 'bench result, my record, my team record');
   const job = readFileSync('src/features/bae-gyeong/records/JobView.tsx', 'utf8');
   assert.match(job, /onUpscale=\{p\.onUpscale\}/); assert.doesNotMatch(job, /onLater!\('upscale'\)/);
-  const bench = readFileSync('src/features/bae-gyeong/home/PictureCard.tsx', 'utf8');
-  assert.match(bench, /onUpscale=\{a\.onUpscale\}/);
+
   const layer = readFileSync('src/features/bae-gyeong/state/BaeMakeLayer.tsx', 'utf8');
   assert.match(layer, /s\.win === 'upscale' && upscale\.up/);
   const win = readFileSync('src/features/bae-gyeong/windows/UpscaleWindow.tsx', 'utf8');

@@ -28,6 +28,8 @@ test('같은 크기 · 품질 · 모델의 끝난 기록만, 종류마다 따로
   // 돈은 5원 단위로 말하고, 주문서의 시간과 돈도 기록에서
   const paid = baeUsual([0.07, 0.08, 0.09].map((usdImage, i) => done({ sec: 30, ...LIKE, usdImage, usdOrder: 0.03, orderSec: 14 + i })), LIKE, 1400);
   assert.deepEqual([wonText(paid.draw.won), wonText(paid.order.won), paid.order.sec], ['약 100~125원', '약 40원', [14, 16]]);
+  // 그림을 보고 고칠 때는 PD 가 말을 옮기는 값까지 한 번에 든다
+  const mended = baeUsual([0.06, 0.062, 0.064].map((usdImage) => done({ sec: 26, ...LIKE, kind: 'edit', by: 'picture', usdImage, usdOrder: 0.005 })), LIKE, 1400); assert.equal(wonText(mended.mend.won), '약 90~95원');
 });
 
 test('주문서를 고치고 이어서 그리면 둘을 더한 값을 말한다', () => {
@@ -73,7 +75,7 @@ test('시계에는 퍼센트가 없다', () => {
   const c = (n: Partial<WaitNow>) => clockText({ ...N, ...n }, BAE_MEASURED);
   assert.equal(c({ step: 'order', sec: 9 }), '주문서 9초째 · 보통 12~22초'); assert.equal(c({ step: 'draw', sec: 18 }), '그림 18초째 · 보통 29~42초');
   assert.equal(c({ step: 'revise', sec: 4 }), '주문서 4초째 · 보통 12~22초'); assert.equal(c({ step: 'angle', sec: 7 }), '그림 7초째 · 보통 25~31초');
-  assert.equal(c({ step: 'mend', sec: 18 }), '고치는 중 18초째 · 보통 40~60초'); assert.equal(c({ step: 'memo', sec: 5 }), '메모 5초째'); assert.equal(c({ step: 'inset' }), '');
+  assert.equal(c({ step: 'mend', sec: 18 }), '고치는 중 18초째 · 보통 24~30초'); assert.equal(c({ step: 'memo', sec: 5 }), '메모 5초째'); assert.equal(c({ step: 'inset' }), '');
   assert.equal(c({ step: 'done', orderSec: 20, drawSec: 35, won: 146 }), '주문서 20초 · 그림 35초 · 146원'); assert.equal(c({ step: 'done', drawSec: 28, won: 95 }), '그림 28초 · 95원');
 });
 

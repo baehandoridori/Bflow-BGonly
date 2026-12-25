@@ -1,9 +1,9 @@
 /**
- * 그림 칸 (설계 5.1 · 5.2): 그림 상자(작화지 또는 완성 그림 + 번호 층) → 문구와 시계 → 여기까지 온 그림 → 러프 비춰 보기와 결과 도구.
- * 상자의 크기는 WorkBoard 가 정한다. 그림 위에는 번호 말고 아무것도 얹지 않는다 (문구 · 시계 · 크게 보기는 그림 밖).
+ * 그림 칸 (설계 5.1 · 5.2 · 5.3): 그림 상자(작화지 또는 완성 그림 + 번호 층이나 보는 법) → 문구와 시계, 다 그린 뒤에는 보는 법 넷 → 여기까지 온 그림과 그 보는 법의 말 · 더 하기.
+ * 상자의 크기는 WorkBoard 가 정한다. 그림 위에는 번호와 고른 보는 법 말고 아무것도 얹지 않는다 (문구 · 시계 · 크게 보기는 그림 밖).
  */
-import { useState, type Ref } from 'react';
-import { CopyPlus, Download, Layers, Maximize2, Rotate3d, ScanEye, Scaling } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type Ref } from 'react';
+import { ChevronDown, Download, Maximize2, ScanEye } from 'lucide-react';
 import { useMotionPref } from '@/hooks/useMotionPref';
 import type { BaeMark } from '@/shared/bae/edit/marks';
 import { WaitWords } from '../make/CutPaper';
@@ -12,11 +12,23 @@ import { SHEET, sheetBox } from '../make/sheet/sheetMath';
 import { SheetStage } from '../make/sheet/SheetStage';
 import type { StripCell } from '../make/strip';
 import { benchPrefs } from '../state/benchPrefs';
-import { InlineFacts, ResultTools } from './BenchParts';
-import type { BaeBenchActions, BaeBookView, BaePictureView, BaeResultToolsView } from './benchTypes';
+import { InlineFacts } from './BenchParts';
+import type { BenchStage } from './benchStage';
+import type { BaeBenchActions, BaeBookView, BaeLooksView, BaePictureView, BaeResultToolsView } from './benchTypes';
+import { HoldButton } from './HoldButton';
+import { LookBar } from './LookBar';
+import { CompareView } from './looks/CompareView';
+import { DiffView, useDiff } from './looks/DiffView';
+import type { BaeLook } from './looks/looks';
+import { ROUGH_PEN, RoughKnobs, RoughView } from './looks/RoughView';
+import { moreItems } from './menuItems';
+import { PictureMenu } from './PictureMenu';
+import './looks/looks.css';
 
 export interface PictureCardProps {
   p: BaePictureView;
+  looks: BaeLooksView;
+  stage: BenchStage;
   box: { w: number; h: number };
   boxRef: Ref<HTMLDivElement>;
   book: BaeBookView;
@@ -24,12 +36,14 @@ export interface PictureCardProps {
   fixed: BaeMark[] | null;
   openId: string | null; hotId: string | null; onOpen(id: string | null): void;
   tools: BaeResultToolsView | null;
-  /** PNG 저장을 여기에 두나 (다 그린 직후에는 지금 할 일 칸에 있다) */
-  save: boolean;
+  /** 바로 고칠 수 없는 그림을 눌렀을 때 (4K 그림: 키우기 전 그림을 고칠지 묻는 자리로). 없으면 크게 보기 */
+  onAsk?: () => void;
   a: BaeBenchActions;
 }
+/** 다 고친 그림은 종이가 내려앉고 조금 뒤에 앞뒤 비교로 넘어간다 */
+const COMPARE_AFTER_MS = SHEET.DROP_MS + 280;
 
-export function PictureCard({ p, box, boxRef, book, fixed, openId, hotId, onOpen, tools, save, a }: PictureCardProps) {
+export function PictureCard({ p, looks, stage, box, boxRef, book, fixed, openId, hotId, onOpen, tools, onAsk, a }: PictureCardProps) {
   const { reduce } = useMotionPref();
   const [still] = useState(p.still);   // 그리는 동안 들어온 화면은 다 그린 뒤에도 작화지 그대로 (마지막 장이 내려오게)
   const [hint] = useState(() => !benchPrefs.get('lifted'));
@@ -40,6 +54,24 @@ export function PictureCard({ p, box, boxRef, book, fixed, openId, hotId, onOpen
   const top = p.sheets[p.sheets.length - 1]; const picked = show?.n === p.sheets.length ? p.sheets.find((s) => s.id === show.id) : undefined; const now = picked ?? top;
   const idOf = (c: StripCell) => p.sheets.find((s) => s.src === c.src)?.id;
   const below = !!now && now.id !== p.sheets[0].id;   // 밑에 비춰 볼 그림이 있다
+
+  // ── 보는 법: 막 고친 그림은 앞뒤 비교로 열리고, 고치기로 넘어가면 다시 그림으로 ──
+  const bar = !!tools && !p.waiting; const [look, setLook] = useState<BaeLook>(() => (still && stage === 'done' && looks.before ? 'compare' : 'fix'));
+  const at: BaeLook = !bar || (look === 'rough' ? !looks.under : look !== 'fix' && !looks.before) ? 'fix' : look;
+  const mended = bar && !still && stage === 'done' && !!looks.before; const touched = useRef(false);
+  useEffect(() => {
+    if (!mended || touched.current) return undefined;
+    const t = window.setTimeout(() => { touched.current = true; setLook('compare'); }, reduce ? 0 : COMPARE_AFTER_MS);
+    return () => window.clearTimeout(t);
+  }, [mended, reduce]);
+  useEffect(() => { if (stage === 'fixing') { touched.current = true; setLook('fix'); } }, [stage]);
+  useEffect(() => { if (p.tint) { touched.current = true; setLook('fix'); } }, [p.tint]);   // 바꾼 시간대의 색은 '고치기'에서만 얹힌다
+  const turn = (l: BaeLook) => { touched.current = true; setLook(l); setShow(null); if (l !== 'fix') onOpen(null); };
+  const [pen, setPen] = useState(ROUGH_PEN); const diff = useDiff(at === 'diff', looks, top?.src ?? null, p.id);
+  const [more, setMore] = useState(false); const moreId = useId(); const moreBtn = useRef<HTMLButtonElement>(null);
+  const items = bar && tools ? moreItems(tools, a, !!looks.share) : []; const open = more && !!items.length;
+  const shut = () => { setMore(false); moreBtn.current?.focus({ preventScroll: true }); };
+
   const band = box.w * (SHEET.PAD.t / sheetBox(1 / p.aspect).w); const tight = band < 30; const zoomH = Math.min(32, band - 6);
   // 그림 위쪽 여백에 두고, 그림이 작아 여백이 모자라면 그림 아래 줄로 내린다
   const zoom = now && a.onZoom ? (
@@ -56,10 +88,13 @@ export function PictureCard({ p, box, boxRef, book, fixed, openId, hotId, onOpen
             aspect={p.aspect} sheets={p.sheets} show={now.id} lamp={lamp && below} liftable={p.waiting} still={still} hint={hint} label={p.alt}
             onLifted={() => benchPrefs.set('lifted', true)}
           >
-            {fixed ? <MarkLayer aspect={p.aspect} marks={fixed} onChange={() => undefined} drag="lift" readOnly openId={null} onOpen={() => undefined} hotId={hotId} dock={null} />
+            {p.tint && at === 'fix' && now.id === top?.id ? <div className={`bae-tint is-${p.tint}`} aria-hidden="true" /> : null}
+            {at === 'compare' ? <CompareView was={looks.before!} /> : at === 'rough' ? <RoughView v={looks.under!} pen={pen} /> : at === 'diff' ? <DiffView d={diff} />
+              : fixed ? <MarkLayer aspect={p.aspect} marks={fixed} onChange={() => undefined} drag="lift" readOnly openId={null} onOpen={() => undefined} hotId={hotId} dock={null} />
               : p.canMark && a.onBook ? (
                 <MarkLayer aspect={p.aspect} marks={book.marks} onChange={(marks) => a.onBook!({ marks }, marks.length > book.marks.length)} drag={p.waiting ? 'lift' : 'loop'} openId={openId} onOpen={onOpen} hotId={hotId} dock={dock} />
-              ) : a.onZoom && !p.waiting ? <button type="button" className="bae-hit" aria-label="그림 크게 보기" onClick={() => a.onZoom!(now.src)} /> : null}
+              ) : onAsk ? <button type="button" className="bae-hit" aria-label="이 그림 고치기" onClick={onAsk} />
+              : a.onZoom && !p.waiting ? <button type="button" className="bae-hit" aria-label="그림 크게 보기" onClick={() => a.onZoom!(now.src)} /> : null}
           </SheetStage>
         ) : <div className="bae-pic-none"><p className="bae-empty-text">주문서대로 그린 그림이 여기에 와요.</p></div>}
         {tight ? null : zoom}
@@ -67,48 +102,32 @@ export function PictureCard({ p, box, boxRef, book, fixed, openId, hotId, onOpen
       <div ref={setDock} />
 
       <div className="bae-pic-line">
-        {p.words.length ? <WaitWords words={p.words} calm={reduce} /> : <InlineFacts facts={p.facts} />}
-        {p.clock ? <span className="bae-pic-clock bae-num">{p.clock}</span> : null}
-        {a.onBig ? <button type="button" className="bae-btn bae-btn-s bae-tool bae-tool-upscale" title="이 그림을 4K로 키운 그림을 작업판에 올려요" onClick={a.onBig}><Scaling size={14} aria-hidden="true" />4K 그림 열기</button> : null}
-        {p.sheets.length > 1 ? <LampButton name={p.under} on={lamp} off={!below} onHold={setLamp} /> : null}
+        {bar ? <LookBar look={at} onLook={turn} v={looks} canMark={p.canMark && !!a.onBook} /> : p.words.length ? <WaitWords words={p.words} calm={reduce} /> : <InlineFacts facts={p.facts} />}
+        {bar || !p.clock ? null : <span className="bae-pic-clock bae-num">{p.clock}</span>}
+        {!bar && p.sheets.length > 1 ? <HoldButton on={lamp} off={!below} title="누르고 있는 동안만 비쳐 보여요" onHold={setLamp}><ScanEye size={14} aria-hidden="true" />{p.under} 비춰 보기</HoldButton> : null}
         {tight ? zoom : null}
+        {bar && a.onSave && stage !== 'done' ? <button type="button" className="bae-btn bae-btn-s" title="원래 크기 그대로 저장해요" onClick={a.onSave}><Download size={14} aria-hidden="true" />PNG 저장</button> : null}
+        {items.length ? <button ref={moreBtn} type="button" className="bae-btn bae-btn-s bae-more-btn" aria-expanded={open} aria-controls={moreId} onClick={() => setMore(!open)}>더 하기<ChevronDown size={14} aria-hidden="true" /></button> : null}
       </div>
       <div className="bae-pic-low">
-        {p.strip.length ? (
+        {open ? <PictureMenu id={moreId} items={items} onClose={shut} /> : p.strip.length ? (
           <div className="bae-strip" role="group" aria-label="여기까지 온 그림">
             {p.strip.map((c) => (c.src ? (
-              <button key={c.id} type="button" className="bae-strip-cell" aria-pressed={idOf(c) === now?.id} onClick={() => { const id = idOf(c); setShow(!id || id === top?.id ? null : { n: p.sheets.length, id }); }}>
+              <button key={c.id} type="button" className="bae-strip-cell" aria-pressed={idOf(c) === now?.id} onClick={() => { const id = idOf(c); if (bar) turn('fix'); setShow(!id || id === top?.id ? null : { n: p.sheets.length, id }); }}>
                 <span className="bae-strip-pic"><img src={c.src} alt="" draggable={false} /></span><span>{c.label}</span>
               </button>
             ) : <span key={c.id} className="bae-strip-cell is-none"><span className="bae-strip-pic">{c.note}</span><span>{c.label}</span></span>))}
           </div>
         ) : null}
-        <div className="bae-pic-acts">
-          {tools ? (
-            <>
-              <ResultTools tools={tools} onNoise={a.onNoise} onLock={a.onLock} onUpscale={a.onUpscale} />
-              {a.onLayers ? <button type="button" className="bae-btn bae-btn-s bae-tool bae-tool-layers" title="물건을 찾아 레이어 세 층으로 나누고 PSD로 저장해요" onClick={a.onLayers}><Layers size={14} aria-hidden="true" />레이어로 나누기</button> : null}
-              {a.onAngle ? <button type="button" className="bae-btn bae-btn-s bae-tool bae-tool-angle" title="같은 곳을 다른 카메라에서 다시 그려요" onClick={a.onAngle}><Rotate3d size={14} aria-hidden="true" />다른 각도로</button> : null}
-              {a.onUseBase ? <button type="button" className="bae-btn bae-btn-s bae-tool bae-tool-same" title="이 그림을 기준 배경 칸에 넣어서, 같은 장소의 다른 컷을 그려요" onClick={a.onUseBase}><CopyPlus size={14} aria-hidden="true" />기준 배경으로 새 컷</button> : null}
-              {save && a.onSave ? <button type="button" className="bae-btn bae-btn-s" onClick={a.onSave}><Download size={14} aria-hidden="true" />PNG 저장</button> : null}
-            </>
-          ) : null}
-        </div>
+        {bar && !open ? (
+          <div className="bae-pic-say">
+            {at === 'compare' ? <p className="bae-hint">그림을 좌우로 끌어요. 왼쪽이 앞 그림이에요.</p> : at === 'rough' ? <RoughKnobs v={looks.under!} pen={pen} onPen={setPen} />
+              : at === 'diff' ? <p className="bae-hint bae-num" role="status">{diff.say}</p>
+              : <>{p.words.length ? <WaitWords words={p.words} calm={reduce} /> : null}<InlineFacts facts={p.facts} />{p.clock ? <span className="bae-pic-clock bae-num">{p.clock}</span> : null}</>}
+          </div>
+        ) : null}
       </div>
       {tools?.note ? <p className="bae-res-note" role="note">{tools.note}</p> : null}
     </div>
-  );
-}
-
-/** 누르고 있는 동안만 맨 아래 러프가 비친다 (키보드는 Space 를 누르는 동안). */
-function LampButton({ name, on, off, onHold }: { name: string; on: boolean; off: boolean; onHold(on: boolean): void }) {
-  return (
-    <button
-      type="button" className="bae-btn bae-btn-s bae-lamp" aria-pressed={on} disabled={off} title="누르고 있는 동안만 비쳐 보여요"
-      onPointerDown={(e) => { if (e.button !== 0) return; e.currentTarget.setPointerCapture(e.pointerId); onHold(true); }}
-      onPointerUp={() => onHold(false)} onPointerCancel={() => onHold(false)} onLostPointerCapture={() => onHold(false)} onBlur={() => onHold(false)}
-      onKeyDown={(e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); if (!e.repeat) onHold(true); } }}
-      onKeyUp={(e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); onHold(false); } }}
-    ><ScanEye size={14} aria-hidden="true" />{name} 비춰 보기</button>
   );
 }
