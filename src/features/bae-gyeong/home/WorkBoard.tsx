@@ -29,19 +29,19 @@ export function WorkBoard({ b, a, book }: { b: BaeBenchView; a: BaeBenchActions;
   const turn = () => { setMat({ key, open: !open }); if (KEPT.includes(b.stage)) benchPrefs.set('matOpen', !open); };
 
   // ── 자리: 화면에서 스크롤 없이 아래 줄까지 보이는 높이 ──
-  const [room, setRoom] = useState({ w: 1200, h: 480 });
+  // 숫자 둘로 둔다: 물건 하나({ w, h })로 두면, 크기 알림으로 온 갱신이 밀려 있는 사이에 같은 값도 새 물건이 되어 '다시 재기'가 끝나지 않는다 (화면이 통째로 멈춘다)
+  const [roomW, setRoomW] = useState(1200); const [roomH, setRoomH] = useState(480);
   const read = () => {
     const el = root.current!; const main = el.closest('main') ?? document.documentElement;
     const r = el.getBoundingClientRect(); const top = r.top - main.getBoundingClientRect().top + main.scrollTop;
-    const h = Math.floor(main.clientHeight - top - BOARD.HEAD - BOARD.PAD - BOARD.UNDER); const w = Math.floor(r.width);
-    setRoom((p) => (p.w === w && p.h === h ? p : { w, h }));
+    setRoomW(Math.floor(r.width)); setRoomH(Math.floor(main.clientHeight - top - BOARD.HEAD - BOARD.PAD - BOARD.UNDER));
   };
   useLayoutEffect(read);   // 위에 한 줄이 생기거나 없어져도 맞춘다
   useEffect(() => {
     const el = root.current!; const ro = new ResizeObserver(read); ro.observe(el); const main = el.closest('main'); if (main) ro.observe(main);
     return () => ro.disconnect();
   }, []);
-  const paper = sheetBox(1 / b.pic.aspect); const lay = boardLayout({ w: room.w, h: room.h, open, aspect: paper.w / paper.h });
+  const paper = sheetBox(1 / b.pic.aspect); const lay = boardLayout({ w: roomW, h: roomH, open, aspect: paper.w / paper.h });
 
   // ── 재료 칸이 펼쳐지고 접힐 때: 새 자리로 바로 놓고, 옛 자리에서부터 옮긴다 (오른쪽 위는 움직이지 않는다) ──
   const was = useRef<{ open: boolean; pic: number; task: number } | null>(null);
