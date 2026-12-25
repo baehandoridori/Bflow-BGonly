@@ -11,14 +11,14 @@
 import { create } from 'zustand';
 import { toast } from 'sonner';
 import {
-  RATIOS, TIERS, PERSPECTIVES, TIMES_BUILTIN, GUIDE_INITIAL, currentPickIds, dirNotes, shownLibrary, carryList, effRatio, drawSizes,
+  RATIOS, TIERS, PERSPECTIVES, TIMES_BUILTIN, GUIDE_INITIAL, cameraSentence, currentPickIds, dirNotes, shownLibrary, carryList, effRatio, drawSizes,
   type BaeOrder, type GuideState, type PerspectiveId, type RatioId, type TierId, type StyleMode, type PlaceId, type LibEntry,
 } from '@/shared/bae/order';
 import { BAE_BASE_MAX, BAE_PLACE_MISFIT, baePlaceKey, baePlaceMisfits, baePlaceMode, baePlaceRecord, type BaePlaceBase, type BaePlacePart, type BaePlaceSwatches } from '@/shared/bae/place';
 import { baeShareOf, type BaeInsetShare, type BaeJobSummary, type BaeVariant } from '@/shared/bae/jobs';
 import { baeAutoSwatches, baeFinishPicture, baePlaceColors, type BaeFinished } from '../engines';
 import { normalizeSrc } from '../make/board/image';
-import { baeBasesFromDraft, baeBasesToDraft, baeBytesDataUrl, baeEmptySwatches, baePartsKey } from './baeBases';
+import { baeBaseSays, baeBasesFromDraft, baeBasesToDraft, baeBytesDataUrl, baeEmptySwatches, baePartsKey } from './baeBases';
 import { baeCallKind, baeDrawKind, baeEditOf, baeFromOf, baeLabelOf, baeTitleOf, shouldAutoDraw } from './drawRecord';
 import { benchPrefs } from './benchPrefs';
 import { useBaeAfter } from './useBaeAfter';
@@ -369,10 +369,12 @@ export function scheduleDraftSave(delay = 1500) {
   window.clearTimeout(draftTimer);
   draftTimer = window.setTimeout(() => { void saveDraftNow(); }, delay);
 }
-/** 지금 재료의 모양 (무엇을 바꿨는지 견줄 때: 그림은 번호로만). */
+/** 지금 재료의 모양 (무엇을 바꿨는지 견줄 때: 그림은 번호와 그 그림에 적은 말로). */
 function matSnap(): BaeMatSnap {
   const s = useBaeMake.getState();
-  return { place: s.place, placeName: s.placeName.trim(), time: s.time, request: s.request, refs: s.refs.map((r) => String(r.id)), bases: s.bases.map((b) => String(b.id)) };
+  return { place: s.place, placeName: s.placeName.trim(), time: s.time, request: s.request, refs: s.refs.map((r) => String(r.id)), bases: s.bases.map((b) => String(b.id)),
+    refSays: s.refs.map((r) => r.note.trim()), baseSays: s.bases.map(baeBaseSays),
+    persp: cameraSentence({ persp: s.persp, guide: baeBoard().guide(), calib: 0, place: 'auto' }), style: s.styleMode === 'manual' ? s.manualPicks.join(' ') : 'auto' };
 }
 /** 지금 재료 한 벌: 초안으로도, 그림마다 남기는 재료 한 벌(kitSave)로도 이 모양 그대로 적는다. */
 export async function draftBox(): Promise<{ data: unknown; images: Record<string, Uint8Array> }> {
@@ -549,9 +551,10 @@ export function baeDraftFollows(jobId: string): boolean { const { of } = useBaeM
 export function baeDraftChanges(jobId: string): BaeMatChange[] {
   const { of } = useBaeMake.getState(); return of && baeDraftFollows(jobId) ? baeMatChanges(of.snap, matSnap(), baeBoard().rev() !== of.rev) : [];
 }
-/** 이 그림을 그린 뒤로 새로 넣은 참고 그림. */
+/** 이 그림을 그린 뒤로 새로 넣었거나 적은 말을 고친 참고 그림. 말을 지우기만 한 것은 다시 보낼 까닭이 없다. */
 export function baeNewRefs(jobId: string): BaeRef[] {
-  const { of, refs } = useBaeMake.getState(); return of && baeDraftFollows(jobId) ? refs.filter((r) => !of.snap.refs.includes(String(r.id))) : [];
+  const { of, refs } = useBaeMake.getState(); if (!of || !baeDraftFollows(jobId)) return []; const { refs: had, refSays } = of.snap;
+  return refs.filter((r) => { const i = had.indexOf(String(r.id)); const say = r.note.trim(); return i < 0 || (!!say && !!refSays && refSays[i] !== say); });
 }
 const uuid = () => crypto.randomUUID();
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -931,7 +934,7 @@ export const useBaeMake = create<MakeState>((set, get) => ({
       result.url = URL.createObjectURL(shown); useBaeLocal.getState().put(jobId, result.url);
       put({ phase: 'done', finishing: null, edit: did, result, doneAt: Date.now() });
       // 지금 재료는 이제 이 그림의 것이다. 표시한 곳만이면 쓰지 않은 것(시간대 · 러프 …)은 여전히 '바꾼 재료'다
-      if (then && get().of?.job === of!.job) set({ of: part ? { job: jobId, snap: { ...of!.snap, refs: then.snap.refs }, rev: of!.rev } : { job: jobId, ...then } });
+      if (then && get().of?.job === of!.job) set({ of: part ? { job: jobId, snap: { ...of!.snap, refs: then.snap.refs, refSays: then.snap.refSays }, rev: of!.rev } : { job: jobId, ...then } });
       useBaeMarks.getState().spend(run.from, run.sent);
       if (miss) { notifyDone('이어 붙이지 못했어요', miss); scheduleDraftSave(); void useBaeJobs.getState().load(); }
       else drawn(jobId, call.label, '다 고쳤어요', (call.summary.ratio as RatioId | undefined) ?? null, did, result);

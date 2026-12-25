@@ -80,6 +80,9 @@ export function baeBytesDataUrl(bytes: Uint8Array, ext: 'png' | 'jpg'): string {
   for (let i = 0; i < bytes.length; i += step) bin += String.fromCharCode(...bytes.subarray(i, i + step));
   return `data:image/${ext === 'png' ? 'png' : 'jpeg'};base64,${btoa(bin)}`;
 }
+/** 기준 배경 한 장에 사람이 정한 것: 적은 말 · 자른 자리와 이름 · 끄고 더한 색. 저절로 고른 색(auto)은 나중에 채워지므로 넣지 않는다. 초안에서 되살린 것과 글자까지 같다. */
+export const baeBaseSays = (b: Pick<BaePlaceBase, 'note' | 'parts' | 'sw'>): string =>
+  JSON.stringify([b.note.slice(0, 200).trim(), b.parts.map((p) => [p.x0, p.y0, p.x1, p.y1, (p.name || '').slice(0, 40)]), b.sw.off, b.sw.add]);
 export interface BaeBaseDraft { id: number; file: string; w: number; h: number; note: string; parts: BaePlacePart[]; sw: BaePlaceSwatches; jobId?: string | null; name?: string }
 /** 초안에 남길 기준 배경: 글은 data 에, 그림은 base_N.png/jpg 파일로 (보관함이 받는 이름). 그림을 못 읽으면 뺀다. */
 export function baeBasesToDraft(bases: readonly BaePlaceBase[]): { list: BaeBaseDraft[]; images: Record<string, Uint8Array> } {

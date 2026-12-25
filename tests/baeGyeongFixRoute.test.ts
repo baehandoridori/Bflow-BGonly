@@ -7,9 +7,10 @@ import { baeMatChanges, baeMatSentence, type BaeMatField, type BaeMatSnap } from
 import type { BaeEditRecord, BaeMark } from '../src/shared/bae/edit/marks.ts';
 
 for (const [pic, scope, ink, changed, by, carry] of [
-  // 주문서로 그린 그림: 재료(러프 · 설명 · 기준 배경 · 실내/실외)를 바꿨을 때만 주문서부터
+  // 주문서로 그린 그림: 재료(러프 · 설명 · 기준 배경 · 실내/실외 · 투시 · 그림체 기준)를 바꿨을 때만 주문서부터
   ['order', 'marks', false, [], 'picture', null], ['order', 'marks', false, ['rough'], 'picture', null], ['order', 'all', false, [], 'picture', null], ['order', 'all', false, ['time'], 'picture', null], ['order', 'all', true, ['time'], 'picture', null],
   ['order', 'all', false, ['refs'], 'picture', null], ['order', 'all', false, ['rough'], 'order', null], ['order', 'all', false, ['request', 'time'], 'order', null], ['order', 'all', false, ['bases'], 'order', null], ['order', 'all', true, ['place'], 'order', null],
+  ['order', 'all', false, ['persp'], 'order', null], ['order', 'all', false, ['style'], 'order', null], ['mended', 'all', false, ['persp', 'style'], 'order', 'orders'],
   // 이어 고친 그림: 주문서로 돌아가면 앞서 고친 것이 사라지므로 적은 말을 이어 보낸다
   ['mended', 'marks', false, ['rough'], 'picture', null], ['mended', 'all', false, [], 'picture', null], ['mended', 'all', false, ['time'], 'picture', null],
   ['mended', 'all', false, ['request'], 'order', 'orders'], ['mended', 'all', false, ['bases'], 'order', 'orders'], ['mended', 'all', false, ['place'], 'order', 'orders'], ['mended', 'all', false, ['rough', 'time'], 'order', 'request'],
@@ -33,6 +34,12 @@ test('무엇을 바꿨나: 이름만 바꾼 것과 빈칸은 바꾼 것이 아�
   assert.deepEqual(f({ time: 'night', place: 'interior' }, true), [['rough', '러프'], ['time', '시간대: 낮 → 밤'], ['place', '장소: 자동 → 실내']]);
   assert.deepEqual(f({ request: '학교 운동장', refs: ['1', '2'], bases: [] }), [['request', '설명'], ['bases', '기준 배경'], ['refs', '참고 그림']]);
   assert.equal(baeMatChanges(THEN, { ...THEN, time: 'u7' }, false, (id) => (id === 'u7' ? '새벽' : id))[0].text, '시간대: 낮 → 새벽');
+});
+test('그림은 그대로인데 적은 말이나 자른 자리, 투시, 그림체 기준을 바꾼 것도 바꾼 재료다. 그 칸이 없는 예전 초안은 그림의 번호로만 견준다', () => {
+  const full: BaeMatSnap = { ...THEN, refSays: ['창문만'], baseSays: ['소파 쪽'], persp: '', style: 'auto' }; const f = (now: Partial<BaeMatSnap>, was = full) => baeMatChanges(was, { ...full, ...now }, false).map((c) => c.text);
+  assert.deepEqual(f({}), []); assert.deepEqual(f({ baseSays: ['창문 쪽'] }), ['기준 배경']); assert.deepEqual(f({ refSays: ['조명만'] }), ['참고 그림']); assert.deepEqual(f({ persp: 'Camera: one-point' }), ['투시']);
+  assert.deepEqual(f({ style: '["a"]' }), [], '기준 배경이 있으면 그림체 예시는 보내지 않는다'); assert.deepEqual(f({ style: '["a"]', bases: [], baseSays: [] }, { ...full, bases: [], baseSays: [] }), ['그림체 기준']);
+  assert.deepEqual(f({ baseSays: ['창문 쪽'], refSays: ['조명만'], persp: 'Camera: one-point' }, THEN), []);
 });
 test('바꾼 재료를 부탁하는 말로', () => {
   const s = (now: Partial<BaeMatSnap>, moved = false) => baeMatSentence(baeMatChanges(THEN, { ...THEN, ...now }, moved));

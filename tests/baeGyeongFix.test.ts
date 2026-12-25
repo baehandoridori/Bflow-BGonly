@@ -144,6 +144,22 @@ test('새로 더한 참고 그림만 보내고, 한 번 보낸 것은 다시 보
   assert.equal(world.lastEdit.images.length, 2); assert.equal(world.lastEdit.previews.refs.length, 1); assert.match(world.lastEdit.note.whole, /참고 그림 1: 이 소파처럼/); assert.equal(world.lastEdit.edit.whole, ''); assert.deepEqual(world.lastEdit.summary.from.refs, ['r1']);
   put({ marks: [pin('창문을 크게')] }, make.getState().job.id); await go(); assert.equal(world.lastEdit.images.length, 1);
 });
+test('참고 그림에 적은 말을 고치면 그 그림을 고친 말과 함께 한 번 더 보낸다. 지우기만 했으면 보내지 않는다', async () => {
+  const app = await startApp(); const make = app.useBaeMake; const g = () => make.getState(); g().set('request', '거실'); make.setState({ refs: [{ id: 7, src: 'data:x', note: '이 소파처럼', img: {}, jobId: 'r1' }, { id: 8, src: 'data:y', note: '이 색으로', img: {} }] });
+  await g().submitOrder(); await g().draw(); const was = g().job; const fresh = (id: string) => app.baeNewRefs(id).map((r: any) => r.id); assert.deepEqual(fresh(was.id), []);
+  g().setRefNote(7, '이 소파의 천만'); g().setRefNote(8, ''); assert.deepEqual([fresh(was.id), app.baeDraftChanges(was.id).map((c: any) => c.text)], [[7], ['참고 그림']]);
+  app.useBaeMarks.getState().put(was.id, { marks: [pin('소파를 바꿔 줘')] }); await app.useBaeFix.getState().go(app.fixTargetOfActive(was)); assert.equal(world.lastEdit.images.length, 2); assert.match(world.lastEdit.note.whole, /참고 그림 1: 이 소파의 천만/);
+  assert.deepEqual([fresh(g().job.id), app.baeDraftChanges(g().job.id)], [[], []], '한 번 보낸 말은 다시 보내지 않는다');
+});
+test('기준 배경에 적은 말이나 자른 자리, 투시, 그림체 기준만 바꿔도 바꾼 재료로 세고 주문서부터 다시 쓴다', async () => {
+  const app = await startApp(); const make = app.useBaeMake; const g = () => make.getState(); const sw = { auto: null, off: [], add: [] }; const base = { id: 3, src: 'data:b', w: 2048, h: 1152, note: '소파 쪽', parts: [], sw };
+  g().set('request', '거실'); make.setState({ bases: [base], kind: 'same' }); await g().submitOrder(); await g().draw(); const was = g().job; const told = () => app.baeDraftChanges(was.id).map((c: any) => c.text); const now = (p: object) => make.setState({ bases: [{ ...base, ...p }] });
+  now({ sw: { ...sw, auto: ['#ffffff'] } }); assert.deepEqual(told(), [], '색 견본은 나중에 저절로 골라진다');
+  for (const p of [{ note: '창문 쪽' }, { parts: [{ x0: 0.1, y0: 0.1, x1: 0.4, y1: 0.5, name: '소파' }] }, { sw: { ...sw, add: ['#AA0000'] } }]) { now(p); assert.deepEqual(told(), ['기준 배경'], JSON.stringify(p)); } now({}); assert.deepEqual(told(), []);
+  g().setPersp('1p'); assert.deepEqual(told(), ['투시']); g().setPersp('auto'); assert.deepEqual(told(), []);
+  now({ note: '창문 쪽' }); world.calls.length = 0; const t = app.fixTargetOfActive(was); assert.deepEqual([app.fixViewOf(t, { rows: [], rate: 1400, usual: BAE_MEASURED, busy: '' }).go.ok, app.fixPlanOf(t).scope], [true, 'all']); await app.useBaeFix.getState().go(t);
+  assert.deepEqual(did(), ['order', 'draw']); assert.deepEqual(g().job.edit.changed, ['기준 배경']); assert.deepEqual(app.baeDraftChanges(g().job.id), []);
+});
 test('시간대만 바꾸면 지금 그림을 보고 전체를 다시 그리고, 그 재료는 새 그림의 것이 된다', async () => {
   const { app, make, was, go } = await drawnApp(); make.getState().setTime('night'); await go(); const { job } = make.getState();
   assert.deepEqual(did(), ['edit']); assert.deepEqual([world.lastEdit.edit.scope, world.lastEdit.edit.changed], ['all', ['시간대: 낮 → 밤']]); assert.match(world.lastEdit.note.whole, /시간대를 낮에서 밤으로 바꿔 줘/); assert.equal(world.lastEdit.summary.timeLabel, '밤');
