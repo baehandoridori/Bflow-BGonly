@@ -4,9 +4,9 @@ import { build } from 'esbuild';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { marksForRecord, reviewToMarks, type BaeMark } from '../src/shared/bae/edit/marks.ts';
+import { marksForRecord, type BaeMark } from '../src/shared/bae/edit/marks.ts';
 import { benchStage, materialsOpen, needsPicture } from '../src/features/bae-gyeong/home/benchStage.ts';
-import { reviewFixes, reviewRecord, useBaeReviews } from '../src/features/bae-gyeong/state/useBaeReviews.ts';
+import { readReview, reviewFixes, reviewRecord, useBaeReviews } from '../src/features/bae-gyeong/state/useBaeReviews.ts';
 
 // 그림에 표시하며 검수하기 (설계 5.8): 적던 검수, 기록에 남는 모양, 고칠 곳으로 옮기기, 내보내는 글, 표시한 그림.
 let nonce = 0;
@@ -26,9 +26,9 @@ test('예전 검수는 앞과 같다', () => {
   assert.deepEqual([baeFeedbackReviewOf({ rate: '좋음', marks: 3 }).marks, baeFeedbackReviewOf({ rate: '좋음', marks: 3 }).notes], [3, []]);
   assert.equal(baeFeedbackReviewOf({}), null); assert.equal(baeFeedbackReviewOf({ strokes: [1, 2] }).marks, 2);
 });
-test('검수 표시를 고칠 곳으로 옮긴다', () => {
-  assert.deepEqual(reviewToMarks({ marks: [{ n: 1, kind: 'pin', x: 0.5, y: 0.5, say: '문을 줄여 줘' }] }, () => 'k'), [{ id: 'k', kind: 'pin', x: 0.5, y: 0.5, say: '문을 줄여 줘' }]);
-  assert.deepEqual(reviewToMarks({ marks: 3 }, () => 'k'), []); assert.deepEqual(reviewToMarks(null, () => 'k'), []);
+test('검수에 찍은 표시를 다시 읽는다. 예전 검수의 숫자는 표시가 아니다', () => {
+  assert.deepEqual(readReview({ marks: [{ n: 1, kind: 'pin', x: 0.5, y: 0.5, say: '문을 줄여 줘' }] }, () => 'k').marks, [{ id: 'k', kind: 'pin', x: 0.5, y: 0.5, say: '문을 줄여 줘' }]);
+  assert.deepEqual(readReview({ marks: 3 }).marks, []); assert.deepEqual(readReview(null).marks, []);
 });
 
 const R = () => useBaeReviews.getState();

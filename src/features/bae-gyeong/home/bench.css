@@ -15,7 +15,6 @@
 
 /* ── 한 건 보기의 머리 줄 ── */
 .bae-job { display: flex; gap: 12px; overflow: hidden; min-width: 0; margin: 0 0 0 auto; font-size: 0.75rem; color: rgb(var(--color-text-secondary)); white-space: nowrap; }
-.bae-job-name { overflow: hidden; font-weight: 500; color: rgb(var(--color-text-primary)); text-overflow: ellipsis; }
 
 /* ── 재료 (작업판의 재료 칸 · 한 건 보기) ── */
 :is(.bae-pane, .bae-jv) .bae-mats { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
