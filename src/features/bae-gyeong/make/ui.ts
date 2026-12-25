@@ -36,6 +36,7 @@ export interface MaterialWindowProps {
   refs: BaeRefView[];
   refMax: number;              // 4
   onAddRefs(files: File[]): void;
+  onPickRefs(): void;          // 고르는 창에서
   onRefNote(id: string, note: string): void;
   onRemoveRef(id: string): void;
   /** 작은 그림을 누르면 그림 고치기 창 (자르기 · 돌리기 · 뒤집기 · 칠하기, 2026-11-27) */
@@ -45,6 +46,7 @@ export interface MaterialWindowProps {
   bases: BaeBaseView[];
   baseMax: number;             // 3
   onAddBases(files: File[]): void;
+  onPickBases(): void;
   onBaseNote(id: string, note: string): void;
   onRemoveBase(id: string): void;
   baseHint: string;            // HTML baseHint ('지금은 기준 배경을 통째로 보내요 …')
@@ -52,6 +54,7 @@ export interface MaterialWindowProps {
   onOpenParts(): void;
   lockOn: boolean;             // 그린 뒤 색 맞춤
   onLockOn(on: boolean): void;
+  sentence: string;            // 넣은 그림을 한 문장으로 ('“편의점 앞 저녁”을 기준으로, “골목”을 참고해서 그려요', '' = 없음)
   stripSrc: string;            // 그림체 기준 띠 그림 (기준 배경이 있으면 첫 기준 배경)
   styleRow: string;            // "스타일 띠, PD가 골라요" · "기준 배경 2장이 기준이에요"
   onOpenStyle(): void;

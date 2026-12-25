@@ -11,12 +11,14 @@ import { useAuthStore } from '@/stores/useAuthStore';
 import { baeJobHasLock, baeJobVariant, baeNeedsInset, type BaeJob, type BaeUsageSummary } from '@/shared/bae/jobs';
 import { BAE_MARK } from '@/shared/bae/edit/marks';
 import { useBaeStore, baeGw, type BaeTab } from './useBaeStore';
-import { ImportPick } from './home/ImportPick';
+import { ImportPick, type ImportTool } from './home/ImportPick';
 import { InkBoard } from './home/InkBoard';
 import { Workbench, type BaeStartKind } from './home/Workbench';
 import { filterBaeRecordRows, type BaeDropView, type BaeDropZone, type BaeNowView, type BaeRecordListProps, type BaeReviewView } from './home/benchTypes';
 import { RecordList } from './records/RecordList';
 import { JobView } from './records/JobView';
+import { closePick, usePick, type PickedPicture } from './pick/usePick';
+import { fileOfPick, pickImport, pickSame } from './state/pickFor';
 import { useImageViewer } from './view/ImageViewer';
 import { BaeSettingsTab } from './settings/BaeSettingsTab';
 import { baeAdoptDraft, baeBoard, baeRecordEditBlock, baeWorking, readBaeDraft, useBaeMake } from './state/useBaeMake';
@@ -57,7 +59,7 @@ function useInsetOnOpen(rec: BaeJob | null, local: string | null, me: string | u
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 /** 그림 주소 → Blob (이 PC 원본 · 미리보기). */
-async function blobOf(src: string): Promise<Blob> { const r = await fetch(src); if (!r.ok) throw new Error('그림을 불러오지 못했어요.'); return r.blob(); }
+async function blobOf(src: string | Blob): Promise<Blob> { if (typeof src !== 'string') return src; const r = await fetch(src); if (!r.ok) throw new Error('그림을 불러오지 못했어요.'); return r.blob(); }
 const toTop = () => document.querySelector('.bae-root')?.closest('main')?.scrollTo({ top: 0 });   // 작업판은 목록 위에 있다
 const imageOf = (list: Iterable<File> | null | undefined) => Array.from(list ?? []).find((f) => f.type.startsWith('image/')) ?? null;
 
@@ -72,8 +74,8 @@ export default function BaeGyeongView() {
   /** 4K로 키우는 중인 그림이 나온 기록 (그 기록의 4K 버튼이 '키우는 중') */
   const upParent = baeUpParent(upscale);
   const [drop, setDrop] = useState<{ mode: 'drag' | 'paste'; file: File | null } | null>(null);
-  const importFileRef = useRef<HTMLInputElement>(null);
-  const [imported, setImported] = useState<File | null>(null);   // '불러온 그림 손보기'로 고른 그림
+  const [imported, setImported] = useState<PickedPicture | null>(null);   // '불러온 그림 손보기'로 고른 그림
+  const picking = usePick((s) => !!s.open);
   const [inkOn, setInkOn] = useState<BaeFixTarget | null>(null);   // 그려서 알려 주는 중인 그림
   const [selId, setSel] = useState<string | null>(null); const selNow = useRef(selId); selNow.current = selId;
   const filePic = fixer.fileOn ? fixer.file : null;   // 작업판에 올린 '불러온 그림' (기록에는 없다). 다른 그림을 고르면 잠시 내려가고, 적어 둔 것이 있으면 위쪽 줄에서 돌아온다
@@ -107,7 +109,7 @@ export default function BaeGyeongView() {
   // 이 화면이 보이는 동안: 만드는 창이 저절로 뜰 수 있고, 기록은 신호가 올 때만 '바뀐 것만' 다시 받는다.
   useEffect(() => {
     useBaeMake.setState({ viewVisible: true });
-    return () => useBaeMake.setState({ viewVisible: false });
+    return () => { useBaeMake.setState({ viewVisible: false }); closePick(); };
   }, []);
   useEffect(() => {
     if (!access.canUse) return;
@@ -237,11 +239,11 @@ export default function BaeGyeongView() {
   const activeTab = tabs.find((t) => t.id === tab && t.show)?.id ?? 'bench';
   const onStart = (kind: BaeStartKind) => {
     if (kind === 'new') { setSelId(null); make.openMaterial('new'); }
-    else if (kind === 'same') { setSelId(null); void make.openSame(); }
-    else importFileRef.current?.click();   // 먼저 그림을 고르고, 고르면 무엇을 할지 묻는 창 (14d 8장 6번)
+    else if (kind === 'same') void pickSame(() => setSelId(null), bench?.id);
+    else void pickImport().then(setImported);   // 먼저 그림을 고르고, 고르면 무엇을 할지 묻는 창 (14d 8장 6번)
   };
   // 그림 파일을 끌고 오거나(Ctrl+V 로 붙여 넣으면) 작업판이 '놓는 자리' 여섯 칸으로 (14b 10-2). 창이 떠 있으면 그 창이 받는다.
-  const benchFree = tab === 'bench' && !make.win && !imported && !inkOn;
+  const benchFree = tab === 'bench' && !make.win && !imported && !inkOn && !picking;
   useEffect(() => {
     if (!benchFree || !access.canUse) { setDrop(null); return; }
     const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
@@ -294,13 +296,13 @@ export default function BaeGyeongView() {
     return true;
   };
   /** 결과 도구의 4K로 키우기: 이 PC 원본(없으면 서버 미리보기)으로 4K 창 (14d 2장 '결과 크게 보기의 4K로 키우기'). */
-  const upscaleFrom = (src: string | null, a: { jobId: string; label: string; ratio: string | null; fromPreview: boolean }) => {
+  const upscaleFrom = (src: string | Blob | null, a: { jobId: string; label: string; ratio: string | null; fromPreview: boolean }) => {
     if (upscaleBusyShown(a.jobId)) return;
     if (!src) { toast('이 그림의 원본도 미리보기도 없어요'); return; }
     void blobOf(src).then((b) => upscale.open({ blob: b, label: a.label, parentJobId: a.jobId, ratio: a.ratio, fromPreview: a.fromPreview }))
       .catch((e) => toast.error(e instanceof Error ? e.message : String(e)));
   };
-  const upscaleRecord = (j: BaeJob, local: string | null, title: string) => {
+  const upscaleRecord = (j: BaeJob, local: string | Blob | null, title: string) => {
     const desc = (j.summary.request ?? '').replace(/[{｛][^}｝]*[}｝]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
     upscaleFrom(local ?? j.images.result ?? null, { jobId: j.id, label: title || j.name || desc || j.summary.source || KIND_LABEL[j.kind] || '그림', ratio: j.summary.ratio ?? null, fromPreview: !local });
   };
@@ -452,6 +454,20 @@ export default function BaeGyeongView() {
     toTop();
   };
 
+  /** 불러온 그림 손보기: 내 그림이면 작업판에 올리고 그 기록에서 잇는다 (고친 그림 · 다른 각도가 그 그림에서 나온 것으로 남는다). 파일이면 새 그림처럼 */
+  const onImport = (t: ImportTool, p: PickedPicture) => {
+    const j = p.jobId ? rows.find((r) => r.id === p.jobId) : null;
+    if (!j) { const file = fileOfPick(p); if (t === 'fix') fixFile(file); else onZone(t, file); return; }
+    pickRecord(j.id); const title = baeRecordTitle(j);
+    if (t === 'fix') { if (j.id === active?.id) setFix({ id: j.id, by: 'button' }); }
+    else if (t === 'upscale') upscaleRecord(j, p.preview ? null : p.blob, title);
+    else if (t === 'layers') layersRecord(j, title);
+    else if (t === 'angle') angleRecord(j, title);
+    else if (baeJobVariant(j).noise) toast('노이즈를 이미 지운 그림이에요');
+    else if (p.preview) void tools.openDenoise({ blob: p.blob, label: title, parentJobId: j.id });
+    else void tools.toggleNoise(targetOf(j)!);
+  };
+
   return (
     <div className="bae-root" data-bae-tab={activeTab}>
       <nav className="bae-tabs" aria-label="BAE경 안의 화면">
@@ -531,9 +547,7 @@ export default function BaeGyeongView() {
         : <RecordList {...log((id) => setRecSel(id), '자세히 보기')} title="내 기록" onAll={undefined} scope={scopeSeg} />)}
       {activeTab === 'costs' && access.canReview && <CostTab rate={rate} />}
       {activeTab === 'settings' && <BaeSettingsTab />}
-      <input ref={importFileRef} data-pick="import" className="bae-vh" type="file" accept="image/*" tabIndex={-1} aria-hidden="true"
-        onChange={(e) => { const f = imageOf(e.target.files ? Array.from(e.target.files) : null); e.target.value = ''; if (f) setImported(f); }} />
-      {imported ? <ImportPick file={imported} onTool={(t) => { setImported(null); if (t === 'fix') fixFile(imported); else onZone(t, imported); }} onClose={() => setImported(null)} /> : null}
+      {imported ? <ImportPick pic={imported} onTool={(t) => { setImported(null); onImport(t, imported); }} onClose={() => setImported(null)} /> : null}
       <BaeMakeLayer />
       {inkOn ? <InkBoard pic={inkOn} start={books[inkOn.key]?.ink ?? null} onDone={(r) => { useBaeMarks.getState().putInk(inkOn.key, r); setInkOn(null); }} onClose={() => setInkOn(null)} /> : null}
       {zoom.viewer}

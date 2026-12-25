@@ -27,6 +27,8 @@ import { useBaeMarks, type BaeInk, type BaeMarksSent } from './useBaeMarks';
 import { editRecord, marksText, type BaeEditRecord, type BaeMark } from '@/shared/bae/edit/marks';
 import { baeMatChanges, baeMatSentence, type BaeMatChange, type BaeMatSnap } from '@/shared/bae/edit/materials';
 import type { BaeEditDrawCall } from '@/shared/bae/edit/calls';
+import { pictureName } from '../pick/pickModel';
+import type { PickedPicture } from '../pick/usePick';
 import { matJobOf, type FixJob } from './fixPlan';
 import { draftNeedsAsk, matOwners, recordBox } from './matSource';
 import { insetHere } from './insetHere';
@@ -50,7 +52,7 @@ export const baeLibSrc = (file: string) => LIB_URLS[`../assets/library/${file}`]
 export const BAE_STRIP_SRC = baeLibSrc('strip.jpg');
 
 export type BaeMakePhase = 'ordering' | 'order-failed' | 'ordered' | 'revising' | 'drawing' | 'done' | 'failed' | 'stopped';
-export interface BaeRef { id: number; src: string; note: string; img: HTMLImageElement; /** 만든 그림에서 고른 것이면 그 기록의 번호 */ jobId?: string | null }
+export interface BaeRef { id: number; src: string; note: string; img: HTMLImageElement; /** 만든 그림에서 고른 것이면 그 기록의 번호 */ jobId?: string | null; /** 파일이나 고른 그림의 이름 */ name?: string }
 /** 결과 한 장 (지금 작업): 판(색 맞춤 · 노이즈 제거)을 바꾸면 url · variant 가 바뀐다. */
 export interface BaeActiveResult {
   url: string; w: number; h: number; sec: number; costUsd: number | null; model: string;
@@ -186,10 +188,10 @@ interface MakeState {
   setImageModel(m: string): void;
   setStyleMode(m: StyleMode): void;
   togglePick(id: string): void;
-  addRefs(files: File[]): Promise<void>;
+  addRefs(list: readonly (File | PickedPicture)[]): Promise<void>;
   setRefNote(id: number, note: string): void;
   removeRef(id: number): void;
-  addBases(files: Array<File | Blob>): Promise<void>;
+  addBases(list: readonly (File | Blob | PickedPicture)[]): Promise<void>;
   /** 결과 그림 · 불러온 그림을 기준 배경으로 (HTML btnUseBase). jobId = 만든 그림이면 그 기록. 넣었으면 참. */
   addBaseFrom(src: string | Blob, jobId?: string | null): Promise<boolean>;
   setBaseNote(id: number, note: string): void;
@@ -328,8 +330,10 @@ function autoSwatches(id: number) {
   };
   void baeAutoSwatches(b).then((auto) => apply(auto), () => apply(null));
 }
-async function pushBase(src: string, img: HTMLImageElement, note = '', jobId: string | null = null): Promise<BaePlaceBase> {
-  const b: BaePlaceBase = { id: ++baseSeq + Date.now(), src, w: img.naturalWidth || img.width, h: img.naturalHeight || img.height, note, parts: [], sw: baeEmptySwatches(), ...(jobId ? { jobId } : {}) };
+/** 파일이든 고르는 창에서 온 그림이든 같은 모양으로 */
+const pictureOf = (v: Blob | PickedPicture) => ('blob' in v ? { blob: v.blob, from: { ...(v.jobId ? { jobId: v.jobId } : {}), ...(v.name ? { name: v.name } : {}) } } : { blob: v, from: { name: pictureName(v) } });
+function pushBase(src: string, img: HTMLImageElement, from: { jobId?: string; name?: string }): BaePlaceBase {
+  const b: BaePlaceBase = { id: ++baseSeq + Date.now(), src, w: img.naturalWidth || img.width, h: img.naturalHeight || img.height, note: '', parts: [], sw: baeEmptySwatches(), ...from };
   useBaeMake.setState((s) => ({ bases: [...s.bases, b], basesLost: false }));
   autoSwatches(b.id);
   return b;
@@ -376,7 +380,7 @@ export async function draftBox(): Promise<{ data: unknown; images: Record<string
   if (d.paint) images['board_paint.png'] = new Uint8Array(await d.paint.arrayBuffer());
   const bd = baeBasesToDraft(s.bases); Object.assign(images, bd.images);
   const data = { v: 1, board: { ...d, paint: d.paint ? 'board_paint.png' : null }, kind: s.kind, ratio: s.ratio, place: s.place, placeName: s.placeName, time: s.time, persp: s.persp, request: s.request,
-    refs: s.refs.map((r) => ({ id: r.id, src: r.src, note: r.note, ...(r.jobId ? { jobId: r.jobId } : {}) })), styleMode: s.styleMode, manualPicks: s.manualPicks, bases: bd.list, ...(s.basesLost ? { basesLost: true } : {}),
+    refs: s.refs.map((r) => ({ id: r.id, src: r.src, note: r.note, ...(r.jobId ? { jobId: r.jobId } : {}), ...(r.name ? { name: r.name } : {}) })), styleMode: s.styleMode, manualPicks: s.manualPicks, bases: bd.list, ...(s.basesLost ? { basesLost: true } : {}),
     of: s.of && { job: s.of.job, snap: s.of.snap, moved: rev !== s.of.rev } };
   return { data, images };
 }
@@ -416,7 +420,7 @@ async function putBox(data: Record<string, any>, images: Record<string, Uint8Arr
   const refs: BaeRef[] = [];
   for (const r of (Array.isArray(data.refs) ? data.refs : []).slice(0, 4)) {
     if (typeof r?.src !== 'string') continue; const img = new Image(); img.src = r.src; await img.decode().catch(() => undefined);
-    refs.push({ id: Number.isSafeInteger(r.id) ? r.id : ++refSeq + Date.now(), src: r.src, note: typeof r.note === 'string' ? r.note : '', img, ...(typeof r.jobId === 'string' ? { jobId: r.jobId } : {}) });
+    refs.push({ id: Number.isSafeInteger(r.id) ? r.id : ++refSeq + Date.now(), src: r.src, note: typeof r.note === 'string' ? r.note : '', img, ...(typeof r.jobId === 'string' ? { jobId: r.jobId } : {}), ...(typeof r.name === 'string' ? { name: r.name } : {}) });
   }
   const bases = baeBasesFromDraft(data.bases, images);
   useBaeMake.setState({ kind: data.kind === 'same' ? 'same' : 'new', ratio: RATIOS[data.ratio as RatioId] ? data.ratio : useBaeMake.getState().ratio,
@@ -647,27 +651,25 @@ export const useBaeMake = create<MakeState>((set, get) => ({
     const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id].slice(-2);   // 세 번째를 고르면 먼저 고른 것이 빠짐
     set({ manualPicks: next, styleMode: 'manual' }); markStale();
   },
-  addRefs: async (files) => {
-    const room = 4 - get().refs.length;
-    const picked = files.filter((f) => /^image\/(png|jpeg|webp|gif|bmp)$/.test(f.type)).slice(0, Math.max(0, room));
+  addRefs: async (list) => {
+    await loadDraftOnce(); const room = 4 - get().refs.length;
+    const picked = list.map(pictureOf).filter((p) => /^image\/(png|jpeg|webp|gif|bmp)$/.test(p.blob.type)).slice(0, Math.max(0, room));
     if (!picked.length) { if (room <= 0) toast('참고 그림은 4장까지 넣을 수 있어요'); return; }
     const added: BaeRef[] = [];
-    for (const f of picked) {
-      const src = await new Promise<string>((resolve, reject) => { const fr = new FileReader(); fr.onload = () => resolve(String(fr.result)); fr.onerror = () => reject(fr.error); fr.readAsDataURL(f); });
-      const img = new Image(); img.src = src; await img.decode().catch(() => undefined);
-      added.push({ id: ++refSeq + Date.now(), src, note: '', img });
+    for (const p of picked) {
+      try { const { src, img } = await normalizeSrc(asFile(p.blob)); added.push({ id: ++refSeq + Date.now(), src, note: '', img, ...p.from }); } catch (e) { toast(msg(e)); }
     }
-    set((s) => ({ refs: [...s.refs, ...added] })); markStale();
+    set((s) => ({ refs: [...s.refs, ...added].slice(0, 4) })); markStale();
   },
   setRefNote: (id, note) => { set((s) => ({ refs: s.refs.map((r) => (r.id === id ? { ...r, note } : r)) })); markStale(); },
   removeRef: (id) => { set((s) => ({ refs: s.refs.filter((r) => r.id !== id) })); markStale(); },
 
-  addBases: async (files) => {
+  addBases: async (list) => {
     await loadDraftOnce();
-    for (const f of files) {
+    for (const { blob: f, from } of list.map(pictureOf)) {
       if (get().bases.length >= BAE_BASE_MAX) { toast(`기준 배경은 ${BAE_BASE_MAX}장까지 넣을 수 있어요`); break; }
       if (f.type && !/^image\//.test(f.type)) continue;
-      try { const { src, img } = await normalizeSrc(asFile(f)); await pushBase(src, img, ''); } catch (e) { toast(msg(e)); }
+      try { const { src, img } = await normalizeSrc(asFile(f)); pushBase(src, img, from); } catch (e) { toast(msg(e)); }
     }
     baseChanged();
   },
@@ -677,7 +679,7 @@ export const useBaeMake = create<MakeState>((set, get) => ({
     try {
       const blob = typeof src === 'string' ? await (await fetch(src)).blob() : src;
       const { src: url, img } = await normalizeSrc(asFile(blob, 'result.png'));
-      await pushBase(url, img, '', jobId); baseChanged();
+      pushBase(url, img, { ...(jobId ? { jobId } : {}), ...(typeof src === 'string' ? {} : { name: pictureName(src) }) }); baseChanged();
       toast('기준 배경에 넣었어요. 어느 쪽인지 적어 주세요');
       return true;
     } catch (e) { toast(msg(e) || '넣지 못했어요'); return false; }

@@ -6,7 +6,7 @@ import { create } from 'zustand';
 import { pickToggle, pictureName } from './pickModel.ts';
 
 export type PickTab = 'mine' | 'team' | 'file';
-export interface PickOptions { title: string; go: string; max: number; here?: string | null; exclude?: string[]; tab?: PickTab }
+export interface PickOptions { title: string; go: string; max: number; here?: string | null; exclude?: string[]; tab?: PickTab; /** 내 그림과 파일만 (다른 사람의 그림에는 할 수 없는 일) */ own?: boolean }
 /** jobId = 어느 기록의 그림인가 (파일이면 null), preview = 원본이 이 PC 에 없어 미리보기로 들어간다 */
 export interface PickedPicture { jobId: string | null; name: string; blob: Blob; w: number; h: number; preview: boolean }
 export interface PickDeps { read(id: string): Promise<{ blob: Blob; preview: boolean }>; measure(b: Blob): Promise<{ w: number; h: number }> }
@@ -34,7 +34,7 @@ function read(id: string): ReturnType<PickDeps['read']> {
 }
 /** 앱이 켜질 때 한 번: 원본을 읽고 크기를 재는 길 */
 export const setPickDeps = (d: PickDeps) => { deps = d; };
-export const pickTabs = (s: { canReview: boolean }): PickTab[] => (s.canReview ? ['mine', 'team', 'file'] : ['mine', 'file']);
+export const pickTabs = (s: { canReview: boolean }, own = false): PickTab[] => (s.canReview && !own ? ['mine', 'team', 'file'] : ['mine', 'file']);
 
 function end(v: PickedPicture[]): void {
   const done = answer; answer = null; turn++; reads.clear();

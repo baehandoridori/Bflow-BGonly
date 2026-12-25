@@ -4,16 +4,40 @@
  */
 import { toast } from 'sonner';
 import { baePlaceNameOf } from '@/shared/bae/lineage';
+import { BAE_BASE_MAX } from '@/shared/bae/place';
 import { nearRatio } from '../make/board/guideMath';
 import { openPick, type PickedPicture } from '../pick/usePick';
 import { useBaeJobs, visibleBaeJobs } from './useBaeJobs';
-import { baeBoard, useBaeMake } from './useBaeMake';
+import { baeBoard, baeResumeAsk, useBaeMake } from './useBaeMake';
 
+const placeOf = (id: string | null | undefined) => (id ? baePlaceNameOf(id, new Map(visibleBaeJobs(useBaeJobs.getState()).map((j) => [j.id, j]))) : null);
 /** 지금 재료의 장소: 적어 둔 이름, 없으면 기준 배경의 장소 */
-function hereNow(): string | null {
-  const { placeName, bases } = useBaeMake.getState(); const from = bases.find((b) => b.jobId)?.jobId;
-  return placeName.trim() || (from ? baePlaceNameOf(from, new Map(visibleBaeJobs(useBaeJobs.getState()).map((j) => [j.id, j]))) : null);
+const hereNow = (): string | null => { const { placeName, bases } = useBaeMake.getState(); return placeName.trim() || placeOf(bases.find((b) => b.jobId)?.jobId); };
+const idsOf = (list: readonly { jobId?: string | null }[]) => list.flatMap((x) => (x.jobId ? [x.jobId] : []));
+
+const BASE = { title: '어느 배경과 같은 장소인가요', go: '기준으로 넣기' };
+export async function pickBases(): Promise<void> {
+  const { bases } = useBaeMake.getState(); const got = await openPick({ ...BASE, max: BAE_BASE_MAX - bases.length, here: hereNow(), exclude: idsOf(bases) });
+  if (got.length) await useBaeMake.getState().addBases(got);
 }
+export async function pickRefs(): Promise<void> {
+  const { refs } = useBaeMake.getState(); const got = await openPick({ title: '무엇을 참고할까요', go: '참고로 넣기', max: 4 - refs.length, here: hereNow(), exclude: idsOf(refs) });
+  if (got.length) await useBaeMake.getState().addRefs(got);
+}
+/**
+ * 같은 장소 다른 컷: 어느 배경인지부터 고르고, 고르면 재료 창이 그 기준 배경이 든 채로 열린다. seen = 작업판에서 보고 있는 그림.
+ * 앞의 재료가 이미 그림이 됐으면 새로 고른 것이 앞의 기준 배경을 대신한다 (두 장소가 섞이지 않게). 아직 그리지 않은 기준 배경이 있으면 재료 창에서 이어 한다.
+ */
+export async function pickSame(onOpen: () => void, seen?: string | null): Promise<void> {
+  const s = useBaeMake.getState();
+  if (s.bases.length && baeResumeAsk()) { onOpen(); s.openMaterial(); toast('고르던 기준 배경이 있어요. 다른 장소를 그리려면 빼고 다시 골라 주세요'); return; }
+  const got = await openPick({ ...BASE, max: BAE_BASE_MAX, here: placeOf(seen) ?? hereNow() }); if (!got.length) return;
+  onOpen(); s.openMaterial('same'); const was = useBaeMake.getState().bases; const same = (b: { jobId?: string | null }, p: PickedPicture) => !!p.jobId && b.jobId === p.jobId;
+  for (const b of was) if (!got.some((p) => same(b, p))) s.removeBase(b.id);
+  await s.addBases(got.filter((p) => !was.some((b) => same(b, p))));
+}
+/** 불러온 그림 손보기: 내 그림이든 파일이든 한 장. 그만두면 null */
+export const pickImport = (): Promise<PickedPicture | null> => openPick({ title: '어느 그림을 손볼까요', go: '이 그림 고르기', max: 1, own: true }).then(([p]) => p ?? null);
 /** 고른 그림을 파일로 (파일에서 골랐으면 그 파일 그대로) */
 export const fileOfPick = (p: PickedPicture): File => (p.blob instanceof File ? p.blob : new File([p.blob], `${p.name || '그림'}.png`, { type: p.blob.type || 'image/png' }));
 

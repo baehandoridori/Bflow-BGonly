@@ -3,7 +3,8 @@
  * 보여 주기만 한다: 값과 동작은 matView 가 만든다. 가끔 쓰는 것(비율 · 투시 · 부품 자르기 · 그림체 기준)은 '모두 보기'로 재료 창에서.
  */
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { AlertTriangle, Info, Loader2, PenLine, Pencil, Plus, X } from 'lucide-react';
+import { AlertTriangle, Info, Loader2, PenLine, Pencil, X } from 'lucide-react';
+import { PickButtons } from '../pick/PickButtons';
 import '../windows/bae-windows.css';
 import { InlineFacts, MaterialsBlock } from './BenchParts';
 import type { BaeBenchActions, BaeBenchView, BaeMatEditView, BaeMatPaneView, BaeMatPicView } from './benchTypes';
@@ -64,7 +65,7 @@ function MatEdit({ v, onUndo }: { v: BaeMatEditView; onUndo: (() => void) | null
         <span className="bae-mp-cap"><span className="bae-mname">러프</span>{v.rough.sub ? <span className="bae-msub">{v.rough.sub}</span> : null}<span className="bae-mp-open"><PenLine size={12} aria-hidden="true" />{v.rough.src ? '고치기' : '그리기'}</span></span>
       </button>
 
-      <Group name="참고 그림" count={`${v.refs.length}/${v.refMax}`} full={v.refs.length >= v.refMax} onFiles={v.onAddRefs}>
+      <Group name="참고 그림" count={`${v.refs.length}/${v.refMax}`} full={v.refs.length >= v.refMax} onPick={v.onPickRefs} onFiles={v.onAddRefs}>
         {v.refs.map((r) => (
           <Pic key={r.id} r={r} hint="참고할 점" onNote={(t) => v.onRefNote(r.id, t)} onRemove={() => v.onRemoveRef(r.id)} onOpen={() => v.onEditRef(r.id)}>
             {r.fresh ? <span className="bae-mp-tag">이번에 보내요</span> : null}
@@ -73,7 +74,7 @@ function MatEdit({ v, onUndo }: { v: BaeMatEditView; onUndo: (() => void) | null
       </Group>
 
       {v.bases.length || v.lost ? (
-        <Group name="기준 배경" count={`${v.bases.length}/${v.baseMax}`} full={v.bases.length >= v.baseMax} onFiles={v.onAddBases} label={v.lost ? '고르기' : undefined}
+        <Group name="기준 배경" count={`${v.bases.length}/${v.baseMax}`} full={v.bases.length >= v.baseMax} onPick={v.onPickBases} onFiles={v.onAddBases}
           extra={v.lost ? <button type="button" className="bae-btn bae-btn-ghost bae-btn-s" onClick={v.onDropLost}>빼기</button> : null}>
           {v.lost ? <li><p className="bae-op-status is-warn" role="status"><AlertTriangle size={14} aria-hidden="true" /><span>기준 배경을 다시 골라 주세요. 부품으로 잘라 쓴 것은 되살릴 수 없어요.</span></p></li> : null}
           {v.bases.map((r) => (
@@ -116,18 +117,16 @@ function MatEdit({ v, onUndo }: { v: BaeMatEditView; onUndo: (() => void) | null
   );
 }
 
-/** 그림 묶음 한 토막: 이름 · 장수 · 넣기, 그 아래 그림마다 한 줄 */
-function Group({ name, count, full, onFiles, label = '넣기', extra, children }: { name: string; count: string; full: boolean; onFiles(files: File[]): void; label?: string; extra?: ReactNode; children: ReactNode }) {
-  const file = useRef<HTMLInputElement>(null);
+/** 그림 묶음 한 토막: 이름 · 장수, 그림마다 한 줄, 그 아래 넣는 단추 둘 */
+function Group({ name, count, full, onPick, onFiles, extra, children }: { name: string; count: string; full: boolean; onPick(): void; onFiles(files: File[]): void; extra?: ReactNode; children: ReactNode }) {
   return (
     <section className="bae-mgroup" aria-label={name}>
       <div className="bae-mhead">
         <p className="bae-mhead-name">{name}</p><span className="bae-mcount bae-num">{count}</span>
-        <button type="button" className="bae-btn bae-btn-ghost bae-btn-s bae-push" disabled={full} aria-label={`${name} ${label}`} onClick={() => file.current?.click()}><Plus size={14} aria-hidden="true" />{label}</button>
-        {extra}
-        <input ref={file} className="bae-vh" type="file" accept="image/*" multiple tabIndex={-1} aria-hidden="true" onChange={(e) => { const files = Array.from(e.target.files ?? []).filter((f) => f.type.startsWith('image/')); e.target.value = ''; if (files.length) onFiles(files); }} />
+        {extra ? <span className="bae-push">{extra}</span> : null}
       </div>
       <ul className="bae-mp-pics">{children}</ul>
+      {full ? null : <PickButtons narrow label={name} onPick={onPick} onFiles={onFiles} />}
     </section>
   );
 }

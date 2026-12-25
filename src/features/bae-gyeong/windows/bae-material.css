@@ -14,6 +14,8 @@
 
 /* 장소 · 시간대 (투시는 아래 '투시 가이드' 묶음으로 옮겼다) */
 .bae-mt-row2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+/* 넣은 그림을 한 문장으로 (설계 5.5) */
+.bae-mt-say { margin: 0; padding: 10px 12px; border-radius: 8px; background: rgb(var(--color-bg-border) / 0.35); font-size: 0.8125rem; line-height: 1.55; color: rgb(var(--color-text-primary)); overflow-wrap: anywhere; }
 /* 그림판이 '투시 가이드' 묶음을 그려 넣기 전에는 빈자리 간격을 만들지 않는다 */
 .bae-mt-guideslot:empty { display: none; }
 

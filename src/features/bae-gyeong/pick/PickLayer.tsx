@@ -31,14 +31,14 @@ function rowsOf(jobs: readonly BaeJob[], team: boolean): PickRow[] {
 
 export function PickLayer() { return usePick((s) => !!s.open) ? <Open /> : null; }
 function Open() {
-  const canReview = useBaeStore((s) => s.access.canReview); const tab = usePick((s) => s.tab);
+  const canReview = useBaeStore((s) => s.access.canReview); const tab = usePick((s) => s.tab); const own = usePick((s) => !!s.open?.own);
   const { rows, local, loading, loaded } = useBaeJobs(); const t = useBaeTeam();
   const mine = useMemo(() => rowsOf(visibleBaeJobs({ rows, local }), false), [rows, local]); const team = useMemo(() => rowsOf(t.rows, true), [t.rows]);
   useEffect(() => { const s = useBaeTeam.getState(); if (tab === 'team' && !s.loaded && !s.loading) void s.load(); }, [tab]);
   const f = t.filter; const cut = !!(f.userId || f.kind || f.unstamped || f.period !== 'all' || f.q.trim());
   return (
     <PickWindow
-      tabs={pickTabs({ canReview })} mine={{ rows: mine, loading: loading && !loaded, onMore: null }}
+      tabs={pickTabs({ canReview }, own)} mine={{ rows: mine, loading: loading && !loaded, onMore: null }}
       team={{ rows: team, loading: t.loading || t.loadingMore, onMore: t.more ? () => { void t.loadMore(); } : null, note: cut ? { text: '팀 기록에서 거른 그림만 보여요.', act: '모두 보기', onAct: () => t.setFilter(BAE_TEAM_FILTER_START) } : null }}
     />
   );

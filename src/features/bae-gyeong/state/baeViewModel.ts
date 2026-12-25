@@ -34,6 +34,9 @@ import { BAE_MEASURED, aboutText, baeUsual, bothCost, mendUsual, secText, wonTex
 import { roughShown, stripCells } from '../make/strip';
 import type { SheetItem } from '../make/sheet/sheetPlayer';
 import type { BoardPerspLink } from '../make/board/boardWindow';
+import { materialSentence } from '../pick/pickModel';
+import { pickBases, pickRefs } from './pickFor';
+import { useBaeJobs, visibleBaeJobs } from './useBaeJobs';
 
 export const KIND_LABEL: Record<string, string> = { new: '새 배경', same: '같은 장소', edit: '고친 그림', angle: '다른 각도', layers: '레이어', import: '불러온 그림', upscale: '4K', denoise: '노이즈 제거' };
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -101,6 +104,11 @@ export function toolsView(q: {
   };
 }
 
+/** 넣은 그림의 이름: 고른 그림이면 그 기록의 제목, 파일이면 파일 이름 */
+function calledOf(x: { jobId?: string | null; name?: string }, other: string): string {
+  const j = x.jobId ? visibleBaeJobs(useBaeJobs.getState()).find((r) => r.id === x.jobId) : null; const name = (j ? recordTitle(j) : x.name) || other;
+  return name.length > 24 ? `${name.slice(0, 24)}…` : name;
+}
 /** '투시 가이드' 묶음에 건네는 것 (재료 창 · 그림판 창) */
 export function perspLink(): BoardPerspLink {
   const s = useBaeMake.getState();
@@ -124,11 +132,12 @@ export function materialProps(a: { onAddRefs(files: File[]): void; isAdmin: bool
     persp: link.value, persps: link.options, onPersp: link.onPick, perspHint: link.hint,
     guideUse: s.persp === 'auto' ? null : g.placed, onGuideUse: link.onUse, guideUseText: link.useText,
     refs: s.refs.map((r) => ({ id: String(r.id), src: r.src, note: r.note })), refMax: 4,
-    onAddRefs: a.onAddRefs, onRefNote: (id, note) => s.setRefNote(Number(id), note), onRemoveRef: (id) => s.removeRef(Number(id)),
+    onAddRefs: a.onAddRefs, onPickRefs: () => { void pickRefs(); }, onRefNote: (id, note) => s.setRefNote(Number(id), note), onRemoveRef: (id) => s.removeRef(Number(id)),
     onEditRef: (id) => s.openImgEdit('ref', Number(id)), onEditBase: (id) => s.openImgEdit('base', Number(id)),
     bases: s.bases.map((b) => ({ id: String(b.id), src: b.src, note: b.note, parts: b.parts.length })), baseMax: BAE_BASE_MAX,
-    onAddBases: (files) => { void s.addBases(files); }, onBaseNote: (id, note) => s.setBaseNote(Number(id), note), onRemoveBase: (id) => s.removeBase(Number(id)),
+    onAddBases: (files) => { void s.addBases(files); }, onPickBases: () => { void pickBases(); }, onBaseNote: (id, note) => s.setBaseNote(Number(id), note), onRemoveBase: (id) => s.removeBase(Number(id)),
     baseHint: fv.hint, partsButton: fv.partsButton, onOpenParts: () => s.openParts(0), lockOn: s.lockOn, onLockOn: s.setLockOn,
+    sentence: materialSentence(s.bases.map((b, i) => calledOf(b, `기준 배경 ${i + 1}`)), s.refs.map((r, i) => calledOf(r, `참고 그림 ${i + 1}`))),
     stripSrc: BAE_STRIP_SRC, styleRow: styleRow(s.styleMode, s.manualPicks, s.bases.length), onOpenStyle: s.openStyle,
     carry: carry.length ? { count: carry.length, on: s.carryOn, text: carry.join('\n') } : null, onCarry: (on) => s.set('carryOn', on),
     foot: s.autoDraw ? `주문서가 오면 바로 그림까지 그려요. 둘을 더해 ${bothCostText(a.usual)}` : `주문서 한 번에 ${orderCost(a.usual)}이에요. 그림은 PD가 쓴 요약을 읽어 본 다음에 만들어요.`,

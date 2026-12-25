@@ -55,12 +55,12 @@ const STUB: Record<string, string> = {
   sonner: `${W}const say=(k)=>(t)=>{W.toasts.push([k,t]);};export const toast=Object.assign(say('toast'),{error:say('error'),warning:say('warning'),success:say('success'),message:say('message')});`,
   engines: `${W}export const baeAutoSwatches=async()=>[];export const baePlaceColors=async()=>[];export const baeFinishPicture=async(b)=>({blob:b,alt:null,info:null,note:''});export const baeDenoise=async(b)=>({blob:b,info:{sec:1}});
     export const baeMend=async()=>{await nap(W.wait.mend);if(W.fail.mend)throw new Error(W.fail.mend);return {blob:new Blob(['mended'],{type:'image/png'}),inside:8.2,outside:0,...(W.apart?{apart:true}:{}),areas:[]};};export const baeDiffPicture=async()=>({blob:new Blob(['diff']),inside:8,outside:0});`,
-  image: `export const normalizeSrc=async(src)=>({src,img:{naturalWidth:2048,naturalHeight:1152}});`,
+  image: `export const normalizeSrc=async(f)=>({src:typeof f==='string'?f:'data:image/png;base64,AA==',img:{naturalWidth:2048,naturalHeight:1152}});`,
   board: `const W=globalThis.__bae;export const createBoard=(o)=>{let r='16:9';let rev=1;const turn=()=>{rev++;o?.onChange?.();};
     const b={lines:[],bg:null,un:null,under:()=>b.un,setUnder:async(v)=>{b.un=!!v;},hasBg:()=>!!b.bg,clearBg:()=>{b.bg=null;turn();},rev:()=>rev,guide:()=>({}),tilt:()=>0,ratio:()=>r,setRatio:(v)=>{r=v;},hasContent:()=>W.drawn,noteCount:()=>0,previewDataUrl:()=>'data:image/jpeg;base64,RR',ui:()=>({photoLike:false}),setPlaceColors(){},setGuideType(){},setGuideParam(){},
       serialize:async()=>({ratio:r,mode:'rough',bg:b.bg,paint:null,notes:[...b.lines],guide:{},tilt:0}),restore:async(d)=>{b.lines=[...(d?.notes??[])];b.bg=d?.bg??null;if(d?.ratio)r=d.ratio;turn();},stroke:()=>{b.lines.push(rev);turn();}};W.board=b;return b;};`,
   inputs: `${W}export const createInputsCache=()=>({});
-    export const prepareInputs=async()=>{W.prepared++;await nap(W.wait.prepare);return {rough:{small:'data:rough',annotated:null,orig:null,notesText:'',noteCount:0,key:'k',tilt:0},refs:[],refIds:[],base:{small:'b'},place:null};};
+    export const prepareInputs=async(from)=>{W.prepared++;await nap(W.wait.prepare);return {rough:{small:'data:rough',annotated:null,orig:null,notesText:'',noteCount:0,key:'k',tilt:0},refs:[],refIds:(from?.refs??[]).map((r)=>r.id),base:{small:'b'},place:from?.bases?.length?{mode:'base',n:from.bases.length,painted:false,items:[],bases:[]}:null};};
     export const orderInputsOf=(i)=>i;export const libThumbs=async()=>{await nap(W.wait.thumbs);return {};};
     export const currentList=async()=>[{blob:new Blob(['x'])}];export const listPngBytes=async()=>{if(W.fail.list)throw new Error('그림을 못 읽음');return [new Uint8Array([1,2,3])];};
     export const makeItem=async()=>({small:'data:image/jpeg;base64,AA',blob:new Blob(['ref'],{type:'image/png'})});export const scaled=(b)=>b;export const makeCanvas=()=>({getContext:()=>null});`,
@@ -72,7 +72,7 @@ const STUB: Record<string, string> = {
     const stop=async(id)=>{W.aborts.push(id);if(W.running?.id!==id)return false;W.running.off=true;return true;};
     const gw={
       order:(q)=>{W.lastOrder=q;return paid('order',q.jobId,q.revise?.text??null,W.wait.order,W.fail.order,()=>({ok:true,promptText:'그려라',manualPicks:q.manualPicks,costUsd:0.03,sec:17,
-        order:{summary:'요약',notes:[],raw:'',prompt:'p',picks:[],refIds:[],reason:'',cost:null,doneMsg:'',dirty:false,revisions:[],revTexts:[],carried:[],roughKey:'',manualVer:'',blocksVer:'',rulesKo:'',director:null,place:null,tilt:0}}));},
+        order:{summary:'요약',notes:[],raw:'',prompt:'p',picks:[],refIds:q.inputs?.refIds??[],reason:'',cost:null,doneMsg:'',dirty:false,revisions:[],revTexts:[],carried:[],roughKey:'',manualVer:'',blocksVer:'',rulesKo:'',director:null,place:q.inputs?.place??null,tilt:0}}));},
       draw:(q)=>{W.lastDraw=q;return paid('draw',q.jobId,q.kind,W.wait.draw,W.fail.draw,()=>({ok:true,jobId:q.jobId,png:new Uint8Array([1]),w:2048,h:1152,sec:30,costUsd:0.1,model:'img',finish:false}));},
       editDraw:(q)=>{W.lastEdit=q;return paid('edit',q.jobId,q.edit.scope,W.wait.edit,W.fail.edit,()=>({ok:true,jobId:q.jobId,png:new Uint8Array([1]),w:2048,h:1152,sec:25,costUsd:0.07,model:'img',heard:'그렇게 알아들었어요.',raw:!!W.raw}));},
       editAbort:stop,abort:stop,onProgress:(cb)=>{W.listeners.add(cb);return()=>W.listeners.delete(cb);},

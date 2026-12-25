@@ -35,13 +35,13 @@ export interface BaeMaterialsView {
 export interface BaeMatEditView {
   rough: { src: string | null; sub: string; onOpen(): void };   // sub '빨간 메모 2개', 누르면 그림판
   refs: (BaeMatPicView & { fresh: boolean })[]; refMax: number;  // fresh = 그린 뒤에 새로 넣었다 ('이번에 보내요')
-  onAddRefs(files: File[]): void; onRefNote(id: string, note: string): void; onRemoveRef(id: string): void; onEditRef(id: string): void;
+  onAddRefs(files: File[]): void; onPickRefs(): void; onRefNote(id: string, note: string): void; onRemoveRef(id: string): void; onEditRef(id: string): void;
   placeName: string; onPlaceName(t: string): void; onPlaceNameDone(): void;   // Done = 다 적었다 (그 그림의 기록에도 남긴다)
   place: string; places: readonly BaeChoiceView[]; onPlace(id: string): void;
   time: string; times: readonly (BaeChoiceView & { sky: string; flat: boolean })[]; onTime(id: string): void; timeSay: string;
   request: string; onRequest(t: string): void;
   bases: (BaeMatPicView & { parts: number })[]; baseMax: number; lost: boolean;   // lost = 되살리지 못해서 다시 고르거나 빼야 한다
-  onAddBases(files: File[]): void; onBaseNote(id: string, note: string): void; onRemoveBase(id: string): void; onDropLost(): void;
+  onAddBases(files: File[]): void; onPickBases(): void; onBaseNote(id: string, note: string): void; onRemoveBase(id: string): void; onDropLost(): void;
   facts: BaeFactView[];          // 창에서 고치는 것: 비율 · 투시 · 그림체 기준
   onAll(): void;                 // 재료 창 열기
 }

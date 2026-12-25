@@ -1,13 +1,15 @@
 // 재료 창 (계획 14d 3-1 · 14e 5-5, 시안 WinNew): 왼쪽은 그림판(board)을 그대로, 오른쪽은 설명 · 장소 · 시간대 · 투시 가이드 ·
-// 기준 배경 · 레퍼런스 · 그림체 기준 · 이어 가기 · 알림. 발의 '주문서 만들기'. 보여 주기만 하고 바뀐 것은 콜백으로 알린다.
+// 기준 배경 · 참고 그림 · 그림체 기준 · 이어 가기 · 알림. 발의 '주문서 만들기'. 보여 주기만 하고 바뀐 것은 콜백으로 알린다.
 // 창은 앱 창의 96% × 94% 까지 넓고(bae-material.css), '투시 가이드' 묶음은 그림판이 BoardWindowContext 로 받은 자리
 // (오른쪽 칸, 그림판 바로 옆)에 그린다. 투시 종류와 '참고하게 하기'는 여기 콜백(onPersp · onGuideUse)으로 가게에 간다.
-// 기준 배경 · 레퍼런스의 작은 그림은 단추다: 누르면 그림 고치기 창(자르기 · 돌리기 · 뒤집기 · 칠하기, 2026-11-27).
-import { useRef, useState } from 'react';
+// 기준 배경 · 참고 그림의 작은 그림은 단추다: 누르면 그림 고치기 창(자르기 · 돌리기 · 뒤집기 · 칠하기, 2026-11-27).
+// 넣는 자리마다 '내 그림에서 고르기'(pick/)와 '파일에서 넣기'가 늘 보인다. 끌어다 놓기는 기준 배경 묶음에 그대로 된다.
+import { useState } from 'react';
 import { AlertTriangle, ChevronDown, CopyPlus, Info, Loader2, Palette, PenLine, Plus, Scissors, X } from 'lucide-react';
 import { BaeWindow } from './BaeWindow';
 import type { BaePlace, MaterialWindowProps } from '../make/ui';
 import { BoardWindowContext, type BoardWindowLink } from '../make/board/boardWindow';
+import { PickButtons } from '../pick/PickButtons';
 import './bae-stage2-windows.css';
 import './bae-stage3.css';
 import './bae-material.css';
@@ -18,8 +20,6 @@ const DIR_HELP = '이번 화에서 꼭 지킬 말은 { }로 감싸 주세요. �
 const short = (t: string) => (t.length > 70 ? `${t.slice(0, 70)}…` : t);
 
 export function MaterialWindow(p: MaterialWindowProps) {
-  const fileRef = useRef<HTMLInputElement>(null);
-  const baseFileRef = useRef<HTMLInputElement>(null);
   const [baseOver, setBaseOver] = useState(false);
   const same = p.kind === 'same';
   const baseFull = p.bases.length >= p.baseMax;
@@ -109,18 +109,8 @@ export function MaterialWindow(p: MaterialWindowProps) {
               <p className="bae-mhead-name" id="bae-mt-base-h">기준 배경</p>
               <span className="bae-mcount bae-num">{p.bases.length}/{p.baseMax}</span>
               {p.bases.length ? <button type="button" className="bae-btn bae-btn-ghost bae-btn-s bae-push" onClick={p.onOpenParts}><Scissors size={14} aria-hidden="true" />{p.partsButton}</button> : null}
-              <button type="button" className={`bae-btn bae-btn-ghost bae-btn-s${p.bases.length ? '' : ' bae-push'}`} disabled={baseFull} onClick={() => baseFileRef.current?.click()}><Plus size={14} aria-hidden="true" />넣기</button>
-              <input
-                ref={baseFileRef}
-                className="bae-vh"
-                type="file"
-                accept="image/*"
-                multiple
-                tabIndex={-1}
-                aria-hidden="true"
-                onChange={(e) => { const files = imageFiles(e.target.files); e.target.value = ''; if (files.length) p.onAddBases(files); }}
-              />
             </div>
+            <PickButtons label="기준 배경" off={baseFull} onPick={p.onPickBases} onFiles={p.onAddBases} />
             {p.bases.length ? (
               <>
                 <ul className="bae-mats">
@@ -149,23 +139,9 @@ export function MaterialWindow(p: MaterialWindowProps) {
           <section className="bae-mgroup" aria-labelledby="bae-mt-ref-h">
             <div className="bae-mhead">
               <p className="bae-mhead-name" id="bae-mt-ref-h">참고 그림</p>
-              <span className="bae-mcount">{p.refs.length}/{p.refMax}</span>
-              <button type="button" className="bae-btn bae-btn-ghost bae-btn-s bae-push" disabled={refFull} onClick={() => fileRef.current?.click()}><Plus size={14} aria-hidden="true" />넣기</button>
-              <input
-                ref={fileRef}
-                className="bae-vh"
-                type="file"
-                accept="image/*"
-                multiple
-                tabIndex={-1}
-                aria-hidden="true"
-                onChange={(e) => {
-                  const files = Array.from(e.target.files ?? []);
-                  e.target.value = '';
-                  if (files.length) p.onAddRefs(files);
-                }}
-              />
+              <span className="bae-mcount bae-num">{p.refs.length}/{p.refMax}</span>
             </div>
+            <PickButtons label="참고 그림" off={refFull} onPick={p.onPickRefs} onFiles={p.onAddRefs} />
             {p.refs.length ? (
               <ul className="bae-mats">
                 {p.refs.map((r, i) => (
@@ -180,6 +156,7 @@ export function MaterialWindow(p: MaterialWindowProps) {
               </ul>
             ) : <p className="bae-hint">참고할 그림을 넣고, 무엇을 참고할지 적어요.</p>}
           </section>
+          {p.sentence ? <p className="bae-mt-say" role="status">{p.sentence}</p> : null}
 
           <div className="bae-style">
             <span className="bae-style-thumb"><img src={p.stripSrc} alt="" /></span>
