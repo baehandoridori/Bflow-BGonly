@@ -1,7 +1,7 @@
 /** BAE경 표시한 곳만 끼우기 (설계 7.2): 표시 밖은 바이트까지 그대로, 표시한 자리에는 새 그림. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MEND, changedShare, diffCells, findFit, markCells, mendGrid, mendPicture, type BaePixels, type MendGrid } from '../src/shared/bae/edit/mend.ts';
+import { MEND, areaLine, changedOnly, changedShare, diffCells, findFit, markCells, mendGrid, mendPicture, type BaePixels, type MendGrid } from '../src/shared/bae/edit/mend.ts';
 import type { BaeEditMark } from '../src/shared/bae/edit/marks.ts';
 
 type RGB = [number, number, number];
@@ -105,6 +105,15 @@ test('표시를 칸으로: 넓히고 좁히기, 스스로 겹친 동그라미의
 test('얼마나 달라졌나: 표시 안과 밖을 따로', () => {
   const cells = markCells(pin(0.5, 0.5), GRID, MEND.REACH), s = changedShare(CUR, NEXT_RED, cells); assert.ok(s.inside > 5); assert.equal(s.outside, 0);
   assert.ok(changedShare(CUR, scene(800, 450, redBoxAt(0.1, 0.1)), cells).outside > 0.3); assert.equal(Math.max(...diffCells(CUR, CUR, GRID)), 0);
+});
+test('달라진 곳 보기: 바뀐 자리에만 색이 남는다 (크기가 달라도)', () => {
+  for (const before of [CUR, scene(1600, 900)]) {
+    const p = changedOnly(before, NEXT_RED), calm = pixel(p, 0.08, 0.92); assert.deepEqual([p.w, p.h], [800, 450]); assert.ok(isRed(pixel(p, 0.5, 0.5))); assert.deepEqual([calm[1], calm[2]], [calm[0], calm[0]]);
+  }
+});
+test('넓힌 자리의 테두리는 가는 줄 하나다', () => {
+  const cells = markCells(pin(0.5, 0.5), GRID, MEND.REACH), p = areaLine(cells, GRID); assert.deepEqual([p.w, p.h], [800, 450]);
+  const seen = (u: number, v: number) => p.data[(Math.floor(v * p.h) * p.w + Math.floor(u * p.w)) * 4 + 3]; assert.equal(seen(0.5, 0.5), 0); assert.equal(seen(0.1, 0.1), 0); const on = share(cells); let n = 0; for (let i = 3; i < p.data.length; i += 4) if (p.data[i] > 200) n++; assert.ok(n > 400 && n / (p.w * p.h) < on / 2);
 });
 test('2048×1152 에 2초 안쪽', () => {
   const a = scene(2048, 1152), b = moved(scene(2048, 1152, redBoxAt(0.5, 0.5, 0.15)), 6, 4); const t = performance.now(), r = mendPicture(a, b, [pin(0.5, 0.5), loop(0.3, 0.4, 0.1)]), ms = performance.now() - t;

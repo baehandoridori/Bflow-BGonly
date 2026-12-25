@@ -140,6 +140,30 @@ export function mendPicture(cur: BaePixels, next: BaePixels, marks: readonly Bae
   return { pic, inside: changedShare(cur, pic, open).inside, outside: touched(cur, pic, open, g), areas, fit };
 }
 
+/** 달라진 곳 보기: after 에서 before 와 다른 자리에만 색이 남고 나머지는 흐린 회색이다. 두 그림의 크기는 달라도 된다. */
+export function changedOnly(before: BaePixels, after: BaePixels): BaePixels {
+  const g = mendGrid(after.w, after.h); const { w, h } = after; const data = new Uint8ClampedArray(after.data.length); const X = between(w, g.w); const Y = between(h, g.h);
+  const on = colorDiff(cellColors(before, g), cellColors(after, g)).map((v) => (v > MEND.DIFF ? 1 : 0));
+  const soft = soften(growCells(growCells(on, g, 3), g, -2), g);   // 바뀐 물건 안에 남은 작은 구멍은 메운다 (얼룩져 보이지 않게)
+  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i += 4) {
+    const a = Y.a[y] * g.w; const b = Y.b[y] * g.w; const tx = X.t[x]; const ty = Y.t[y];
+    const m = (soft[a + X.a[x]] * (1 - tx) + soft[a + X.b[x]] * tx) * (1 - ty) + (soft[b + X.a[x]] * (1 - tx) + soft[b + X.b[x]] * tx) * ty;
+    const calm = 34 + (0.3 * after.data[i] + 0.59 * after.data[i + 1] + 0.11 * after.data[i + 2]) * 0.42;
+    for (let c = 0; c < 3; c++) data[i + c] = calm + (after.data[i + c] - calm) * m; data[i + 3] = 255;
+  }
+  return { w, h, data };
+}
+
+/** 끼울 수 있던 자리의 테두리 (칸 하나가 점 둘, 안팎이 비치는 그림): 흰 줄 바깥에 어두운 줄이라 어느 그림 위에서도 보인다. */
+export function areaLine(cells: Uint8Array, g: MendGrid): BaePixels {
+  const w = g.w * 2; const h = g.h * 2; const data = new Uint8ClampedArray(w * h * 4); const at = (x: number, y: number) => (x < 0 || y < 0 || x >= w || y >= h ? 0 : cells[(y >> 1) * g.w + (x >> 1)]);
+  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i += 4) {
+    const near = at(x - 1, y) + at(x + 1, y) + at(x, y - 1) + at(x, y + 1); const me = at(x, y);
+    if (me && near < 4) data.set([255, 255, 255, 255], i); else if (!me && near) data.set([20, 20, 24, 150], i);
+  }
+  return { w, h, data };
+}
+
 /** 표시 밖에서 한 바이트라도 달라진 점의 몫(%). 달라 보이는지가 아니라 정말 그대로인지를 센다. */
 function touched(a: BaePixels, b: BaePixels, open: Uint8Array, g: MendGrid): number {
   const ix = cellIndex(a.w, g.w); const iy = cellIndex(a.h, g.h); let n = 0; let all = 0;
