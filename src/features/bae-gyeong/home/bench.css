@@ -115,6 +115,7 @@
 /* 한 건 보기: 그림 아래 재료 | PD 글 */
 .bae-jv-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; padding-top: 16px; border-top: 1px solid rgb(var(--color-bg-border)); }
 .bae-jv-sec { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.bae-jv-words { gap: 24px; }
 .bae-jv-sec-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .bae-jv-sec-head .bae-inline-dl { margin-left: auto; }
 .bae-jv-block { display: flex; flex-direction: column; gap: 6px; }

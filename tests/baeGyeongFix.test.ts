@@ -187,3 +187,13 @@ test('이어 붙이는 중인 그림을 기록에서 열어도 한 번만 붙인
   const run = go(); await until(() => make.getState().job.finishing === '이어 붙이는 중', '이어 붙이기'); const { id, edit } = make.getState().job;
   await app.useBaeTools.getState().insetNow(id, edit); await run; assert.equal(world.sets.length, 1); assert.equal(make.getState().job.phase, 'done');
 });
+test('한 건 보기: 고친 그림에는 짚은 곳과 적은 말, 바꾼 재료, PD 가 알아들은 말이 나온다', async () => {
+  const app = await startApp(); const see = (r: any) => app.jobViewProps(r, 1400, null, {}); const marks = [{ n: 1, kind: 'pin', x: 0.3, y: 0.4, say: '간판을 지워 줘' }, { n: 2, kind: 'loop', x: 0.7, y: 0.5, r: 0.1, say: '', keep: true }];
+  const edit = { v: 1, scope: 'marks', by: 'picture', marks, whole: '조금 더 밝게', changed: ['시간대를 노을로'], heard: '간판 하나를 지워요.' };
+  const v = see(doneRecord(undefined, { kind: 'edit', summary: { request: '옥상', edit }, images: { result: 'https://x/r.jpg', roughNotes: 'https://x/m.jpg' }, pd: { prompt: 'EDIT', notesKo: ['간판 하나를 지워요.'] } }));
+  assert.deepEqual([v.fix.title, v.fix.marks.map((m: any) => [m.id, m.say, !!m.keep]), v.fix.whole, v.fix.changed, v.fix.heard], ['표시한 곳만 고쳤어요', [['e1', '간판을 지워 줘', false], ['e2', '', true]], '조금 더 밝게', ['시간대를 노을로'], '간판 하나를 지워요.']);
+  // 알아들은 말은 한 번만 (PD 메모로 또 적지 않는다). 새 주문서가 없으니 PD 글 칸에는 그림 모델에게 보낸 글뿐이다. 참고 그림이 없으면 그 묶음도 없다
+  assert.deepEqual([v.pd.summary, v.pd.notes, v.pd.prompt, v.orderPane, v.mat.refMax, v.mat.refsLabel], ['', [], 'EDIT', null, 0, '참고']);
+  const o = see(doneRecord(undefined, { summary: { request: '옥상', edit: { ...edit, scope: 'all', by: 'order' } } })); assert.equal(o.fix.title, '그림 전체를 다시 그렸어요'); assert.ok(o.orderPane.summary);
+  assert.equal(see(doneRecord()).fix, null);
+});

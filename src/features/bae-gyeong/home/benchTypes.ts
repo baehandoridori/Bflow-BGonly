@@ -177,6 +177,8 @@ export interface BaeFixedView {
   inset: { busy: boolean; onGo(): void } | null;                  // 이어 붙이기 (만든 PC 에서)
   swap: { on: boolean; busy: boolean; onSwap(): void } | null;    // 표시한 곳만(on) ↔ 새로 그린 그림 전체
 }
+/** 한 건 보기: 무엇을 고쳐 달라고 했나 */
+export interface BaeFixListView { title: string; marks: BaeMark[]; whole: string; changed: string[]; heard: string }
 /**
  * 주문서 (2026-11-18 한솔: 만드는 창 대신 작업대에서, HTML '2 주문서 확인'처럼). 작업대의 지금 할 일 칸과 한 건 보기가 같이 쓴다.
  * revise = null 이면 고칠 수 없음(기록), draw = null 이면 그리기 칸 없음(다 그림 · 기록).
@@ -334,6 +336,7 @@ export interface BaeJobViewProps {
   failed: { title: string; text: string } | null;
   facts: BaeFactView[];          // 크기 · 그림 · 비용 · 만든 때 · 만든 사람
   mat: BaeMaterialsView;
+  fix: BaeFixListView | null;    // 고친 그림이 아니면 null
   pd: BaeJobPdView | null;
   /** 있으면 PD 글을 이 모양으로 (PD가 이렇게 이해했어요 · 노란 칸 · 영어 주문서 보기) */
   orderPane?: BaeOrderPaneView | null;

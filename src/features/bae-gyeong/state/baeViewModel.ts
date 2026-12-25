@@ -11,7 +11,7 @@ import type { BaeEditRecord } from '@/shared/bae/edit/marks';
 import { BAE_STAMP_LABEL, type BaeStamp, type BaeStampEvent } from '@/shared/bae/review';
 import { BAE_BASE_MAX, baeBaseFieldView, baeStyleForPlace, baePlaceMode } from '@/shared/bae/place';
 import type { MaterialWindowProps } from '../make/ui';
-import type { BaeOrderPaneView, BaeBenchView, BaeDrawOptsView, BaeFactView, BaeFixedView, BaeFixView, BaeGateView, BaeJobViewProps, BaeMaterialsView, BaePictureView, BaeRecordRowView, BaeResultToolsView, BaeReviewView, BaeStampPanelView } from '../home/benchTypes';
+import type { BaeOrderPaneView, BaeBenchView, BaeDrawOptsView, BaeFactView, BaeFixedView, BaeFixListView, BaeFixView, BaeGateView, BaeJobViewProps, BaeMaterialsView, BaePictureView, BaeRecordRowView, BaeResultToolsView, BaeReviewView, BaeStampPanelView } from '../home/benchTypes';
 import { benchStage, pictureAspect } from '../home/benchStage';
 import type { BaeStyleEntryView } from '../make/ui';
 import { BAE_STRIP_SRC, baeActiveLibrary, baeBoard, baeDraftFollows, baeLibSrc, baeBusyBlock, baeMisfit, baeOrderStale, baeRecordEditBlock, useBaeMake, type BaeActiveAngle, type BaeActiveJob } from './useBaeMake';
@@ -406,7 +406,7 @@ export function recordMaterials(j: BaeJob): BaeMaterialsView {
   return {
     rough: j.images.rough || j.images.roughNotes ? { src: (j.images.roughNotes ?? j.images.rough)!, alt: was, name: j.images.roughNotes ? noted : was, sub: '' } : null,
     refs: (j.images.refs ?? []).map((src, i) => ({ id: `${j.id}-${i}`, src, alt: '레퍼런스', note: sm.refNotes?.[i] ?? '' })),
-    refMax: 4,
+    ...(byPicture(j) ? { refsLabel: '참고', refMax: j.images.refs?.length ? 4 : 0 } : { refMax: 4 }),
     bases: (j.images.bases ?? []).map((src, i) => ({ id: `${j.id}-b${i}`, src, alt: `기준 배경 ${i + 1}`, note: sm.base?.notes?.[i] ?? '' })),
     baseMax: BAE_BASE_MAX, sheet: j.images.sheet ?? null,
     stripSrc: BAE_STRIP_SRC, styleRow: sm.base ? styleRow('auto', [], sm.base.notes?.length || sm.base.n, true) : sm.styleMode ? styleRow(sm.styleMode, sm.picks ?? []) : '',
@@ -537,9 +537,13 @@ export function stampPanelView(j: BaeJob, history: BaeStampEvent[] | undefined, 
     edit: a.canStamp ? { saving: a.saving, blocked: finished ? '' : '아직 만드는 중이라 도장을 찍을 수 없어요. 다 그린 뒤에 찍어 주세요.', onStamp: a.onStamp } : null,
   };
 }
+/** 한 건 보기의 고친 곳. 번호는 그림의 표시와 같은 것이다. */
+function fixList({ summary: { edit } }: BaeJob): BaeFixListView | null {
+  return edit ? { title: edit.scope === 'marks' ? '표시한 곳만 고쳤어요' : '그림 전체를 다시 그렸어요', marks: edit.marks.map(({ n, ...m }) => ({ ...m, id: `e${n}` })), whole: edit.whole, changed: edit.changed ?? [], heard: edit.heard ?? '' } : null;
+}
 export function jobViewProps(j: BaeJob, rate: number, localResult: string | null, extra: Pick<BaeJobViewProps, 'backLabel' | 'onBack' | 'review' | 'onSave' | 'onNoise' | 'onLock' | 'onUpscale' | 'onUseBase' | 'onLayers' | 'onAngle' | 'onShowPsd'>,
   busy?: BaeToolBusy, upBusy = false): BaeJobViewProps {
-  const pd = j.pd;
+  const pd = j.pd; const look = byPicture(j);   // 그림을 보고 고친 그림에는 새 주문서가 없다
   const src = localResult ?? j.images.result ?? null;
   return {
     ...extra, title: recordTitle(j), kindLabel: KIND_LABEL[j.kind], when: whenText(j.createdAt),
@@ -548,9 +552,9 @@ export function jobViewProps(j: BaeJob, rate: number, localResult: string | null
     failed: j.status === 'failed' ? { title: '그림을 만들지 못했어요', text: j.result.error ?? '' } : j.status === 'stopped' ? { title: '그만뒀어요', text: j.result.error ?? '' } : null,
     facts: [...recordResultFacts(j, rate), { k: '만든 때', v: whenText(j.createdAt) }, { k: '만든 사람', v: j.userName },
       ...(j.result.model ? [{ k: j.result.finish?.upscale ? '4K 모델' : '그림 모델', v: j.result.model }] : [])],
-    mat: recordMaterials(j),
+    mat: recordMaterials(j), fix: fixList(j),
     orderPane: recordOrderPane(j),
-    pd: pd ? { summary: j.kind === 'angle' && j.summary.angle ? angleOrderText(j.summary.angle.memo) : pd.summaryKo ?? '', ask: pd.revisions?.at(-1) ?? '', notes: pd.notesKo ?? [], style: j.summary.base ? PLACE_STYLE : pd.reason ?? '', pdNote: '', head: [],
+    pd: pd ? { summary: j.kind === 'angle' && j.summary.angle ? angleOrderText(j.summary.angle.memo) : pd.summaryKo ?? '', ask: pd.revisions?.at(-1) ?? '', notes: look ? [] : pd.notesKo ?? [], style: j.summary.base ? PLACE_STYLE : pd.reason ?? '', pdNote: '', head: [],
       prompt: pd.prompt ?? '', revisions: pd.revisions ?? [], director: pd.director ? { ko: pd.director.ko, en: pd.director.en } : null } : null,
   };
 }
