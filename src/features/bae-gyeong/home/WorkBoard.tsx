@@ -9,6 +9,7 @@ import { MOTION_MS, animateEl } from '@/utils/motion';
 import { sheetBox } from '../make/sheet/sheetMath';
 import { benchPrefs } from '../state/benchPrefs';
 import { MaterialsBlock } from './BenchParts';
+import { MendChain } from './MendChain';
 import { PictureCard } from './PictureCard';
 import { TaskPane } from './TaskPane';
 import { BOARD, boardLayout, materialsOpen, type BenchStage } from './benchStage';
@@ -95,7 +96,8 @@ export function WorkBoard({ b, a, book }: { b: BaeBenchView; a: BaeBenchActions;
   );
   const picture = (
     <section key="pic" className="bae-pane bae-pane-pic" aria-label="그림">
-      <PictureCard key={b.pic.id} p={b.pic} box={lay.box} boxRef={pic} book={book} fixed={fixed} openId={openId} hotId={hotId} onOpen={setOpenId} tools={b.tools} save={b.stage !== 'done'} a={a} />
+      <PictureCard key={b.pic.id} p={b.pic} looks={b.looks} stage={b.stage} box={lay.box} boxRef={pic} book={book} fixed={fixed} openId={openId} hotId={hotId} onOpen={setOpenId} tools={b.tools} a={a}
+        onAsk={b.gate?.again ? () => { const ask = task.current?.querySelector<HTMLElement>('.bae-gate button'); ask?.focus(); ask?.scrollIntoView({ block: 'nearest' }); } : undefined} />
     </section>
   );
   const busy = b.stage === 'ordering' || b.stage === 'revising' || b.stage === 'drawing' || b.stage === 'mending';
@@ -114,6 +116,7 @@ export function WorkBoard({ b, a, book }: { b: BaeBenchView; a: BaeBenchActions;
       <div className="bae-board-cols" style={lay.stack ? undefined : { gridTemplateColumns: `${open ? BOARD.MAT : BOARD.FOLD}px ${lay.task}px minmax(0, 1fr)` }}>
         {lay.stack ? [picture, todo, materials] : [materials, todo, picture]}
       </div>
+      {b.chain.length && a.onPick ? <MendChain cards={b.chain} onPick={a.onPick} /> : null}
     </div>
   );
 }

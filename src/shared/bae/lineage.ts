@@ -41,3 +41,21 @@ export function baeAncestors(id: string, byId: ReadonlyMap<string, BaeLineJob>):
   }
   return out;
 }
+
+/** 고친 순서의 한 장. n = 몇 번째 고친 그림인지 (0 = 고친 그림이 아닌 첫 그림), from = 바로 앞이 아닌 그림에서 갈라졌으면 그 번호 */
+export interface BaeEditStep { job: BaeJob; n: number; from: number | null }
+/** 이 그림이 든 고친 순서: 부모를 따라 첫 그림까지 올라가고, 거기서 고쳐 나간 그림들을 만든 때 순서로 늘어놓는다. */
+export function baeEditChain(id: string, jobs: readonly BaeJob[]): BaeEditStep[] {
+  const byId = new Map(jobs.map((j) => [j.id, j])); let top = byId.get(id); if (!top) return [];
+  const been = new Set([top.id]);
+  while (top.kind === 'edit') {
+    const up: BaeJob | undefined = byId.get(top.parentJobId ?? ''); if (!up || been.has(up.id)) break;
+    been.add(up.id); top = up;
+  }
+  const list = [top]; const inLine = new Set([top.id]);
+  for (const j of [...jobs].sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1))) {
+    if (j.kind === 'edit' && j.status === 'done' && j.parentJobId && inLine.has(j.parentJobId) && !inLine.has(j.id)) { inLine.add(j.id); list.push(j); }
+  }
+  const first = top.kind === 'edit' ? 1 : 0;
+  return list.map((job, i) => { const p = list.findIndex((x) => x.id === job.parentJobId); return { job, n: first + i, from: i === 0 || p < 0 || p === i - 1 ? null : first + p }; });
+}

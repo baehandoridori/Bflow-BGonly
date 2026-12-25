@@ -126,8 +126,8 @@ export function colorDiff(a: Float32Array, b: Float32Array, add: MendTint = [0, 
 export const diffCells = (a: BaePixels, b: BaePixels, g: MendGrid): Uint8Array => colorDiff(cellColors(a, g), cellColors(b, g));
 
 /** 달라진 칸이 몇 % 인가: 표시 안에서와 밖에서. */
-export function changedShare(a: BaePixels, b: BaePixels, inside: Uint8Array): { inside: number; outside: number } {
-  const d = diffCells(a, b, mendGrid(a.w, a.h)); let i1 = 0; let n1 = 0; let o1 = 0; let n0 = 0;
+export function changedShare(a: BaePixels, b: BaePixels, inside: Uint8Array, g = mendGrid(a.w, a.h)): { inside: number; outside: number } {
+  const d = diffCells(a, b, g); let i1 = 0; let n1 = 0; let o1 = 0; let n0 = 0;
   for (let i = 0; i < d.length; i++) { const x = d[i] > MEND.DIFF ? 1 : 0; if (inside[i]) { n1++; i1 += x; } else { n0++; o1 += x; } }
   return { inside: n1 ? (i1 / n1) * 100 : 0, outside: n0 ? (o1 / n0) * 100 : 0 };
 }

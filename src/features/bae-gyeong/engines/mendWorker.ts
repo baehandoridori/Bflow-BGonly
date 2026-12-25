@@ -38,7 +38,7 @@ async function run(m: MendJob): Promise<Omit<Extract<MendReply, { ok: true }>, '
   }
   const [a, b] = await Promise.all([read(m.a), read(m.b)]); const g = mendGrid(b.w, b.h); const open = new Uint8Array(g.w * g.h);
   for (const k of m.marks) if (!k.keep) markCells(k, g, MEND.REACH).forEach((v, i) => { open[i] |= v; });
-  return { blob: await write(changedOnly(a, b)), ...changedShare(a, b, open), areas: [] };
+  return { blob: await write(changedOnly(a, b)), ...changedShare(a, b, open, g), areas: [] };   // 크기가 다른 그림끼리도 (4K 와 키우기 전) 칸이 맞게
 }
 scope.onmessage = (e: MessageEvent) => {
   const m = e.data as MendJob;

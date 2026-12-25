@@ -11,7 +11,7 @@ import type { BaeEditRecord } from '@/shared/bae/edit/marks';
 import { BAE_STAMP_LABEL, type BaeStamp, type BaeStampEvent } from '@/shared/bae/review';
 import { BAE_BASE_MAX, baeBaseFieldView, baeStyleForPlace, baePlaceMode } from '@/shared/bae/place';
 import type { MaterialWindowProps } from '../make/ui';
-import type { BaeOrderPaneView, BaeBenchView, BaeDrawOptsView, BaeFactView, BaeFixedView, BaeFixView, BaeJobViewProps, BaeMaterialsView, BaePictureView, BaeRecordRowView, BaeResultToolsView, BaeReviewView, BaeStampPanelView } from '../home/benchTypes';
+import type { BaeOrderPaneView, BaeBenchView, BaeDrawOptsView, BaeFactView, BaeFixedView, BaeFixView, BaeGateView, BaeJobViewProps, BaeMaterialsView, BaePictureView, BaeRecordRowView, BaeResultToolsView, BaeReviewView, BaeStampPanelView } from '../home/benchTypes';
 import { benchStage, pictureAspect } from '../home/benchStage';
 import type { BaeStyleEntryView } from '../make/ui';
 import { BAE_STRIP_SRC, baeActiveLibrary, baeBoard, baeLibSrc, baeBusyBlock, baeMisfit, baeOrderStale, baeRecordEditBlock, useBaeMake, type BaeActiveAngle, type BaeActiveJob, type BaeDraftMatch } from './useBaeMake';
@@ -19,6 +19,9 @@ import { baeLockText, baeNoiseText, baeStyleRowForBases } from './baeBases';
 import { baeLabelOf, baeTitleOf } from './drawRecord';
 import { fixBrief, fixCarried, fixPlanOf, fixTargetOfActive, fixTargetOfRecord, useBaeFix, type BaeFixTarget } from './useBaeFix';
 import { useBaeTools } from './useBaeTools';
+import { useBaeAfter } from './useBaeAfter';
+import { AWAY_NOTE, fixGate } from './fixGate';
+import { NO_LOOKS, activeLooks, chainCards, recordLooks } from './lookViews';
 import { BAE_UPSCALE_MODES, baeUpscaleButton, baeUpscaleEngineLabel, baeUpscalePlan } from '@/shared/bae/upscaleView';
 import { BAE_IMAGE_QUALITIES, baeModelChoices, baeQualityLabel } from '@/shared/bae/imageChoice';
 import type { TierId } from '@/shared/bae/order';
@@ -182,10 +185,10 @@ export function fixViewOf(t: BaeFixTarget, q: FixLook): BaeFixView {
   const p = fixPlanOf(t); const { review, reviewFirst, starting, pick, setReviewFirst, rewrite, carryIn } = useBaeFix.getState();
   const look = p.route.by === 'picture'; const bare = !look && !baeBoard().hasContent(); const opts = drawOpts();
   const say = (tone: 'info' | 'warn', text: string) => ({ tone, text });
+  const tell = [look && t.away ? AWAY_NOTE : p.route.note ?? '', useBaeAfter.getState().again === t.key ? '끝나면 이어서 4K로 키워요.' : ''].filter(Boolean).join(' ');
   return {
     scope: p.scope, why: p.why, warn: p.warn,
-    note: q.busy ? say('info', q.busy) : bare ? say('warn', '러프가 비어 있어요. 러프를 다시 그리거나 넣어 주세요.')
-      : look && t.away ? say('info', '이 PC 에 원본이 없어서 미리보기(긴 변 1600)로 고쳐요.') : p.route.note ? say('info', p.route.note) : null,
+    note: q.busy ? say('info', q.busy) : bare ? say('warn', '러프가 비어 있어요. 러프를 다시 그리거나 넣어 주세요.') : tell ? say('info', tell) : null,
     go: { ...p.ready, ok: p.ready.ok && !q.busy && !starting && !bare },
     cost: look ? lookCost(t, q) : reviewFirst ? orderCost(q.usual) : bothCostText(q.usual),
     first: reviewFirst, brief: look && review === t.key ? fixBrief(t, p) : null, carried: p.route.carry === 'request' ? fixCarried(t) : [],
@@ -334,6 +337,7 @@ export function activeBench(q: BenchLook): BaeBenchView {
     tools: r ? toolsView({ variant: r.variant, hasLock: !a && r.hasLock, moved: a ? 0 : r.moved, noiseSec: r.noiseSec, note: r.note, busy: q.toolBusy, away: false,
       size: { w: r.w, h: r.h, ratio: a ? null : s.ratio }, upBusy: q.upBusy }) : null,
     read: a ? { summary: angleOrderText(a.memo), notes: [] } : null, orderPane: activeOrderPane(j, q.seconds, q.usual),
+    looks: r ? activeLooks(j, q.rows) : NO_LOOKS, chain: chainCards(r ? j.id : j.fix?.from ?? '', q.rows), gate: null,
     edit: stage === 'mending' || (j.fix && !r) ? j.edit : null, mend: r ? fixViewOf(fixTargetOfActive(j), { ...q, busy: '' }) : null, fixed, rewind: stage === 'ordered' && j.fix?.back !== undefined,
     auto: !j.fix && (stage === 'ordering' || stage === 'ordered') ? autoView(q.usual) : null,
     review: q.review, failed: mendFail(j.id) ?? activeFail(j, q.usual),
@@ -446,7 +450,8 @@ export const baeRecordTitle = recordTitle;
 /** 작업대 — 기록에서 고른 그림. mine = 내가 만든 것 (고칠 곳 찍기 · 검수는 만든 사람만). */
 export function recordBench(j: BaeJob, rate: number, localResult: string | null, q: { mine: boolean; usual: BaeUsual; rows: readonly BaeJob[]; /** 이 PC 에 원본이 없는 것을 확인했다 */ away: boolean; toolBusy?: BaeToolBusy; upBusy?: boolean; edit?: BaeRecordEdit }): BaeBenchView {
   const sm = j.summary; const angle = j.kind === 'angle' && sm.angle ? sm.angle : null; const done = j.status === 'done';
-  const src = done ? localResult ?? j.images.result ?? null : null; const canFix = q.mine && !!src && j.kind !== 'layers' && j.kind !== 'upscale';
+  const src = done ? localResult ?? j.images.result ?? null : null;
+  const gate = src ? gateOf(j, q) : null; const canFix = !!src && !gate && fixGate(j, { mine: q.mine, local: true }).go !== 'zoom';
   // 기울인 컷의 저장된 러프는 수평으로 돌린 것이라 완성 그림과 틀이 다르다: 겹치지 않는다
   const mended = byPicture(j); const seen = mended || !!angle;   // 밑에 있는 것이 러프가 아니라 그림이다
   const first = sm.tilt && !mended ? null : j.images.rough ?? null; const size = sm.size;
@@ -461,11 +466,28 @@ export function recordBench(j: BaeJob, rate: number, localResult: string | null,
     id: j.id, title: recordTitle(j), kindLabel: angle?.label ? `다른 각도 ${angle.label}` : KIND_LABEL[j.kind], when: whenText(j.createdAt), stage: 'record', by: 'auto',
     mat: recordMaterials(j), matAct: '', pic, tools: src ? recordTools(j, localResult, q.toolBusy, q.upBusy) : null,
     read: angle ? { summary: angleOrderText(angle.memo), notes: j.pd?.notesKo ?? [] } : null, orderPane: recordOrderPane(j, q.edit), edit: null,
+    looks: src ? recordLooks(j, q.rows) : NO_LOOKS, chain: chainCards(j.id, q.rows), gate,
     mend: canFix ? fixViewOf({ ...fixTargetOfRecord(j, localResult), away: q.away }, { rows: q.rows, rate, usual: q.usual, busy: baeBusyBlock() && '지금 그리는 그림이 끝나면 고칠 수 있어요.' }) : null,
     fixed: src ? fixedView({ jobId: j.id, edit: sm.edit ?? null, variant: baeJobVariant(j), inset: j.result.finish?.inset ?? null, heard: sm.edit?.heard ?? '', away: q.away || !q.mine, record: true }) : null, rewind: false, auto: null,
     review: q.mine && done ? reviewOf(j) : null,
     failed: mendFail(j.id) ?? (j.status === 'failed' ? { title: mended ? '고쳐 그리지 못했어요' : '그림을 만들지 못했어요', text: j.result.error ?? '', act, hint: '' }
       : j.status === 'stopped' ? { title: '그만뒀어요', text: stopWhy(j.result.error), act, hint: '' } : null),
+  };
+}
+/** 바로 고치지 않는 내 그림: 4K 는 키우기 전 그림에서, 레이어로 나눈 기록은 원래 그림에서 고친다. 그 그림이 목록에 없으면 null (4K 는 그대로 고친다). */
+function gateOf(j: BaeJob, q: { mine: boolean; rows: readonly BaeJob[] }): BaeGateView | null {
+  if (!q.mine || !q.rows.some((r) => r.id === j.parentJobId && r.status === 'done')) return null;
+  const g = fixGate(j, { mine: true, local: true });
+  if (g.go === 'ask') return { text: g.text, act: '키우기 전 그림 고치기', id: g.parentId, again: true };
+  return j.kind === 'layers' ? { text: '레이어로 나눈 기록이에요. 고치기는 원래 그림에서 해요.', act: '원래 그림 열기', id: j.parentJobId!, again: false } : null;
+}
+/** 작업대 — 불러온 그림 고치기 (기록에 없는 그림) */
+export function fileBench(t: BaeFixTarget, q: Omit<FixLook, 'busy'>): BaeBenchView {
+  return {
+    id: t.key, title: t.label, kindLabel: KIND_LABEL.import, when: '', stage: 'record', by: 'auto', matAct: '', tools: null, looks: NO_LOOKS, chain: [], gate: null,
+    mat: { rough: { src: t.src, alt: '불러온 그림', name: '불러온 그림', sub: '' }, refs: [], refMax: 0, bases: [], baseMax: BAE_BASE_MAX, sheet: null, stripSrc: BAE_STRIP_SRC, styleRow: '', descLabel: '파일', desc: t.label, facts: [] },
+    pic: { id: t.key, aspect: pictureAspect(t.w, t.h), alt: '불러온 그림', sheets: [{ id: 'done', src: t.src, kind: 'picture' }], under: '', strip: [], waiting: false, still: true, canMark: true, words: [], clock: '', facts: [{ k: '크기', v: `${t.w}×${t.h}` }] },
+    read: null, orderPane: null, edit: null, mend: fixViewOf(t, { ...q, busy: baeBusyBlock() && '지금 그리는 그림이 끝나면 고칠 수 있어요.' }), fixed: null, rewind: false, auto: null, review: null, failed: mendFail(t.key),
   };
 }
 export function reviewOf(j: BaeJob): BaeReviewView {

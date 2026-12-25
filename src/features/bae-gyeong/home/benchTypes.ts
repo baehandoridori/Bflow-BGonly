@@ -2,6 +2,7 @@
 // 글자와 숫자(언제 · 걸린 시간 · 비용 · 요약)는 상태 쪽이 만들어 넘긴다. 버튼 이름 같은 고정 글자만 부품이 쓴다.
 import type { ReactNode } from 'react';
 import type { BaeEditRecord, BaeMark } from '@/shared/bae/edit/marks';
+import type { BaeLookFile } from './looks/looks';
 import type { SheetItem } from '../make/sheet/sheetPlayer';
 import type { StripCell } from '../make/strip';
 import type { BenchStage } from './benchStage';
@@ -82,6 +83,19 @@ export interface BaePictureView {
 }
 
 /** 작업대에 올린 한 건 */
+/** 보는 법에 쓸 앞 그림: 이 PC 의 파일부터 읽고, 없으면 src (미리보기) */
+export interface BaeLookPic { src: string | null; file: BaeLookFile | null }
+/** 다 그린 그림의 보는 법 넷 (설계 5.3) */
+export interface BaeLooksView {
+  before: BaeLookPic | null;     // 앞뒤 비교 · 달라진 곳의 앞 그림 (null = 견줄 것이 없다)
+  under: { src: string; name: '러프' | '밑그림'; lines: boolean } | null;   // 겹쳐 볼 것. lines = 선만 보기가 되는 러프
+  edit: BaeEditRecord | null;    // 이번에 고친 것 (표시 안 · 밖을 가른다)
+  share: { inside: number; outside: number } | null;   // 표시한 곳만 끼운 그림이면 끼울 때 잰 몫
+}
+/** 고친 순서의 카드 한 장 */
+export interface BaeChainCard { id: string; name: string; text: string; from: string; thumb: string | null; on: boolean }
+/** 바로 고칠 수 없는 내 그림: 어디서 고치는지와 거기로 가는 단추 */
+export interface BaeGateView { text: string; act: string; id: string; again: boolean }
 export interface BaeBenchView {
   id: string;
   title: string;                 // 붙인 이름, 없으면 설명
@@ -92,6 +106,9 @@ export interface BaeBenchView {
   mat: BaeMaterialsView;
   matAct: string;                // '재료 바꿔 다시 그리기' ('' = 버튼 없음)
   pic: BaePictureView;
+  looks: BaeLooksView;
+  chain: BaeChainCard[];         // 고친 순서 (고친 적이 없으면 [])
+  gate: BaeGateView | null;
   tools: BaeResultToolsView | null;   // 결과 다듬기 (null = 아직 그림이 없다)
   /** PD 가 이해한 내용. 주문서가 없으면(다른 각도 · 주문서 쓰는 중) orderPane 대신 이것을 보인다 (null = 보일 것 없음) */
   read: { summary: string; notes: string[] } | null;
@@ -192,6 +209,8 @@ export interface BaeBenchActions {
   onLock?(): void;               // 다듬기: 색 맞춤 켜고 끄기
   onUpscale?(): void;            // 다듬기: 4K로 키우기 (창)
   onBig?(): void;                // 이 그림을 키운 4K 그림 열기 (있을 때만)
+  onPick?(id: string): void;     // 고친 순서에서 다른 그림 열기
+  onGate?(): void;               // 바로 고칠 수 없는 그림에서 고칠 수 있는 그림으로
   onUseBase?(): void;            // 기준 배경으로 새 컷
   onLayers?(): void;             // 이어서 만들기: 레이어로 나누기 (창)
   onAngle?(): void;              // 이어서 만들기: 다른 각도로 (창)

@@ -15,10 +15,17 @@ import { useBaeTools } from './useBaeTools';
 import { useBaeUpscale } from './useBaeUpscale';
 
 /** 막 다 그린 그림 한 장 */
-export interface BaeDrawn { jobId: string; title: string; w: number; h: number; ratio: string | null; variant: BaeVariant; hasLock: boolean; scope: 'marks' | 'all' | null }
+export interface BaeDrawn {
+  jobId: string; title: string; w: number; h: number; ratio: string | null; variant: BaeVariant; hasLock: boolean; scope: 'marks' | 'all' | null;
+  /** 고친 그림이면 고치기 전 그림의 번호 */
+  from: string | null;
+}
 
 interface AfterState {
   pick: BaeAfterPick;
+  /** 이 그림을 고치면 이번 한 번만 4K 까지 한다 (4K 그림에서 '키우기 전 그림 고치기'로 왔다). 늘 고르는 것(pick)은 그대로 둔다 */
+  again: string | null;
+  askAgain(from: string | null): void;
   /** 저장할 폴더의 이름 (null = 아직 안 골랐다). 어디에 있는지는 메인만 안다 */
   folder: string | null;
   /** 작업마다 어디까지 했나 (앱이 켜져 있는 동안만) */
@@ -58,7 +65,8 @@ export const useBaeAfter = create<AfterState>((set, get) => {
   };
 
   return {
-    pick: benchPrefs.get('after'), folder: null, at: {},
+    pick: benchPrefs.get('after'), again: null, folder: null, at: {},
+    askAgain: (again) => set({ again }),
 
     setPick: async (step, on) => {
       if (step === 'save' && on) {
@@ -74,7 +82,11 @@ export const useBaeAfter = create<AfterState>((set, get) => {
     },
     changeFolder: async () => { try { await pickFolder(); } catch (e) { noFolder(e); } },
 
-    start: async (d) => { const steps = afterSteps(get().pick, d.scope); if (!steps.length) return; drawn.set(d.jobId, d); await go(d, steps, []); },
+    start: async (d) => {
+      const { pick, again } = get(); const once = !!d.from && d.from === again; if (once) set({ again: null });
+      const steps = afterSteps({ ...pick, upscale: pick.upscale || once }, d.scope); if (!steps.length) return;
+      drawn.set(d.jobId, d); await go(d, steps, []);
+    },
     saveAgain: async (jobId) => {
       const at = get().at[jobId]; const d = drawn.get(jobId); if (!d || at?.failed?.step !== 'save') return;
       try { if (!(await pickFolder())) return; } catch (e) { noFolder(e); return; }

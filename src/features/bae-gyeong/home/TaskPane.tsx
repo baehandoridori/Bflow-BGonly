@@ -61,6 +61,13 @@ export function TaskPane({ b, a, book, fixed, openId, onOpen, onHot }: TaskPaneP
           <Fixed v={b.fixed} />
         </section>
       ) : null}
+      {b.gate && a.onGate ? (
+        <section key="gate" className="bae-sec bae-gate" aria-label="고치기">
+          <h4 className="bae-sec-h">고치기</h4>
+          <p className="bae-sec-p">{b.gate.text}</p>
+          <div className="bae-sec-acts"><button type="button" className={`bae-btn ${b.gate.again ? 'bae-btn-primary' : 'bae-btn-tint'}`} onClick={a.onGate}>{b.gate.act}</button></div>
+        </section>
+      ) : null}
       {b.failed ? (
         <section key="fail" className="bae-sec is-fail" role="alert">
           <h4 className="bae-sec-h">{b.failed.title}</h4>

@@ -531,7 +531,8 @@ function drawn(jobId: string, title: string, say: string, ratio: RatioId | null,
   notifyDone(say, 'BAE경에서 결과를 확인해 주세요.');
   scheduleDraftSave();   // 그림이 나왔으니 찍어 둔 것을 넘겨줄 작업이 아니다 (marksOf)
   void useBaeJobs.getState().load();
-  void useBaeAfter.getState().start({ jobId, title, w: r.w, h: r.h, ratio, variant: r.variant, hasLock: r.hasLock, scope: edit?.scope ?? null });
+  const { job } = useBaeMake.getState(); const from = job?.id === jobId ? job.fix?.from ?? null : null;
+  void useBaeAfter.getState().start({ jobId, title, w: r.w, h: r.h, ratio, variant: r.variant, hasLock: r.hasLock, scope: edit?.scope ?? null, from });
 }
 
 export const useBaeMake = create<MakeState>((set, get) => ({

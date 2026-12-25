@@ -23,8 +23,10 @@ import { marksOf, useBaeMarks } from './useBaeMarks';
 
 /** 고칠 그림 한 장 */
 export interface BaeFixTarget {
-  /** 찍은 것 · 고른 범위의 열쇠이자 새 그림의 부모 (그 그림의 작업 번호) */
+  /** 찍은 것 · 고른 범위의 열쇠: 그 그림의 작업 번호, 불러온 그림이면 'file:…' */
   key: string;
+  /** 그 그림의 작업이자 새 그림의 부모 (불러온 그림이면 null) */
+  jobId: string | null;
   label: string; w: number; h: number; src: string; pic: BaePicKind;
   /** 노이즈를 뺀 판이 보인다: 끼울 조각에서도 뺀다 */
   clean: boolean;
@@ -56,12 +58,21 @@ interface FixState {
 /** 지금 작업의 다 그린 그림 */
 export function fixTargetOfActive(j: BaeActiveJob): BaeFixTarget {
   const r = j.result!;
-  return { key: j.id, label: baeLabelOf(j.summary), w: r.w, h: r.h, src: r.url, pic: j.angle ? 'other' : j.edit?.by === 'picture' ? 'mended' : 'order', clean: r.variant.noise, away: false, summary: j.summary ?? {}, rec: null };
+  return { key: j.id, jobId: j.id, label: baeLabelOf(j.summary), w: r.w, h: r.h, src: r.url, pic: j.angle ? 'other' : j.edit?.by === 'picture' ? 'mended' : 'order', clean: r.variant.noise, away: false, summary: j.summary ?? {}, rec: null };
 }
 /** 기록의 그림. local = 이 PC 원본의 주소 (없으면 서버의 미리보기로) */
 export function fixTargetOfRecord(rec: BaeJob, local: string | null): BaeFixTarget {
   const { summary, result: r } = rec;
-  return { key: rec.id, label: rec.name || baeLabelOf(summary), w: r?.w ?? summary?.size?.[0] ?? 2048, h: r?.h ?? summary?.size?.[1] ?? 1152, src: local ?? rec.images?.result ?? '', pic: picKindOf(rec), clean: baeJobVariant(rec).noise, away: !local, summary: summary ?? {}, rec };
+  return { key: rec.id, jobId: rec.id, label: rec.name || baeLabelOf(summary), w: r?.w ?? summary?.size?.[0] ?? 2048, h: r?.h ?? summary?.size?.[1] ?? 1152, src: local ?? rec.images?.result ?? '', pic: picKindOf(rec), clean: baeJobVariant(rec).noise, away: !local, summary: summary ?? {}, rec };
+}
+
+/** 불러온 그림의 긴 변은 여기까지 (그림 모델이 받는 가장 큰 크기) */
+const FILE_MAX = 3840;
+/** 불러온 그림. 기록에는 없고 이 화면에만 있다: 고친 그림부터 기록에 남는다. */
+export async function fixTargetOfFile(file: File): Promise<BaeFixTarget> {
+  const bmp = await createImageBitmap(file); const k = Math.min(1, FILE_MAX / Math.max(bmp.width, bmp.height)); const w = Math.round(bmp.width * k); const h = Math.round(bmp.height * k); bmp.close();
+  const label = file.name.replace(/\.[^.]+$/, '') || '불러온 그림';
+  return { key: `file:${crypto.randomUUID()}`, jobId: null, label, w, h, src: URL.createObjectURL(file), pic: 'other', clean: false, away: false, summary: { source: label }, rec: null };
 }
 
 /** 이 그림에 찍고 적은 것과 바꾼 재료로 세운 계획, 그리고 보낼 것. 표시한 곳만이면 전체에 할 말과 바꾼 재료는 보내지 않는다. */
@@ -84,8 +95,8 @@ export const fixBrief = (t: BaeFixTarget, p: BaeFixAsk): string[] => [...marksTe
 
 /** 보이는 판의 원래 크기 PNG. 이 PC 에 없으면 미리보기를 그 크기로 키운다. */
 async function bytesOf(t: BaeFixTarget): Promise<Uint8Array> {
-  const own = await baeGw().localFile(t.key, 'result.png').catch(() => null);
-  return own ?? pngBytes(await (await fetch(t.src)).blob(), t.w, t.h);
+  const own = t.jobId && await baeGw().localFile(t.jobId, 'result.png').catch(() => null);
+  return own || pngBytes(await (await fetch(t.src)).blob(), t.w, t.h);
 }
 /** 지금 그림을 보고 고치는 데 보낼 것 한 벌. */
 async function pictureCall(t: BaeFixTarget, p: BaeFixAsk): Promise<{ call: BaeEditDrawCall; cur: Blob }> {
@@ -98,7 +109,7 @@ async function pictureCall(t: BaeFixTarget, p: BaeFixAsk): Promise<{ call: BaeEd
   const time = p.changed.find((c) => c.field === 'time'); const tier = nearTier(w, h); const size = angleOutSize({ kind: 'result', w, h }, tier);
   const whole = [p.whole.trim(), ...alsoAsk(t, p)].filter(Boolean).join('. ').slice(0, 1000);
   return { cur, call: {
-    jobId: crypto.randomUUID(), parentJobId: t.key, createdAt: new Date().toISOString(), label: t.label, source, images: [source, ...await Promise.all(items.map(async (i) => new Uint8Array(await i.blob.arrayBuffer())))], size, edit,
+    jobId: crypto.randomUUID(), parentJobId: t.jobId, createdAt: new Date().toISOString(), label: t.label, source, images: [source, ...await Promise.all(items.map(async (i) => new Uint8Array(await i.blob.arrayBuffer())))], size, edit,
     note: { clean, marked, whole, lines: edit.marks.map((m) => ({ n: m.n, say: m.say, ...(m.keep ? { keep: true as const } : {}), ...(m.kind === 'ink' ? { ink: true as const } : {}) })) },
     summary: fixSummary(t.summary, { label: t.label, size: [w, h], tier, ...(time ? { time: { id: s.time, label: time.to! } } : {}), refs }),
     previews: { rough: clean, roughNotes: marked, refs: items.map((i) => i.small) }, quality: s.quality, ...(s.imageModel ? { imageModel: s.imageModel } : {}),

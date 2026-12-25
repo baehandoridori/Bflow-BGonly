@@ -313,7 +313,7 @@ test('stages 5 · 7: the screen opens both tools from the start row, the drop zo
   assert.deepEqual([...start.matchAll(/onStart\('([a-z]+)'\)[^\n]*\/>([^<]+)</g)].map((m) => [m[1], m[2]]), [['new', '새 배경 만들기'], ['same', '같은 장소 다른 컷'], ['import', '불러온 그림 손보기']]);
   const pick = readFileSync('src/features/bae-gyeong/home/ImportPick.tsx', 'utf8');
   assert.match(pick, /\['upscale', 'denoise', 'layers', 'angle'\]/); assert.match(pick, /onClick=\{\(\) => onTool\(t\)\}/);
-  assert.match(view, /<ImportPick file=\{imported\} onTool=\{\(t\) => \{ setImported\(null\); if \(t !== 'fix'\) onZone\(t, imported\); \}\}/);
+  assert.match(view, /<ImportPick file=\{imported\} onTool=\{\(t\) => \{ setImported\(null\); if \(t === 'fix'\) fixFile\(imported\); else onZone\(t, imported\); \}\}/);
   assert.match(view, /zone === 'layers'\) void useBaeAngle\.getState\(\)\.openLayersFile\(file\)/);
   assert.match(view, /else void useBaeAngle\.getState\(\)\.openAngleFile\(file\)/);
   assert.equal((view.match(/onLayers:/g) ?? []).length, 3, 'bench result, my record, my team record');
@@ -323,8 +323,8 @@ test('stages 5 · 7: the screen opens both tools from the start row, the drop zo
   const job = readFileSync('src/features/bae-gyeong/records/JobView.tsx', 'utf8');
   assert.match(job, /onClick=\{p\.onLayers\}/); assert.match(job, /onClick=\{p\.onAngle\}/); assert.match(job, /onClick=\{p\.onShowPsd\}/);
   assert.match(job, /이어서 만들기/); assert.match(job, /PSD가 있는 폴더 열기/);
-  const bench = readFileSync('src/features/bae-gyeong/home/PictureCard.tsx', 'utf8');
-  assert.match(bench, /bae-tool-layers" title="[^"]+" onClick=\{a\.onLayers\}/); assert.match(bench, /bae-tool-angle" title="[^"]+" onClick=\{a\.onAngle\}/);
+  // 작업대에서는 그림 아래 '더 하기'에 있다 (무엇이 들었고 누르면 무엇을 하는지는 baeGyeongLooks.test.ts)
+  assert.match(readFileSync('src/features/bae-gyeong/home/PictureCard.tsx', 'utf8'), /moreItems\(tools, a, /);
   const layer = readFileSync('src/features/bae-gyeong/state/BaeMakeLayer.tsx', 'utf8');
   assert.match(layer, /s\.win === 'angle' && ag\.target/); assert.match(layer, /s\.win === 'layers' && ag\.layers/);
   assert.match(layer, /depth: previewAngleDepth/, 'test mode: fake depth');

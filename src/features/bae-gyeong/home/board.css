@@ -63,8 +63,12 @@
 .bae-pic-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-height: 40px; }
 .bae-pic-clock { margin-left: auto; font-size: 0.875rem; color: rgb(var(--color-text-secondary)); }
 .bae-pic-low { display: flex; align-items: flex-start; gap: 12px; min-height: 80px; }
-.bae-pic-acts { display: flex; flex: 1 1 260px; flex-wrap: wrap; justify-content: flex-end; gap: 8px 6px; min-width: 0; }
 .bae-pic-line > :first-child:not(.bae-pic-clock, .bae-lamp) { margin-right: auto; }
+.bae-pic-say { display: flex; flex: 1 1 220px; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 14px; min-width: 0; min-height: 40px; }
+.bae-pic-low > .bae-pic-say:first-child { justify-content: flex-start; }
+.bae-pic-say > .bae-hint { margin: 0; }
+.bae-more-btn > svg { transition: transform var(--motion-base, 180ms) var(--ease-out); }
+.bae-more-btn[aria-expanded="true"] > svg { transform: rotate(180deg); }
 .bae-lamp { touch-action: none; }
 .bae-lamp[aria-pressed="true"] { border-color: color-mix(in srgb, rgb(var(--color-accent)) 45%, rgb(var(--color-bg-card))); background: color-mix(in srgb, rgb(var(--color-accent)) 14%, rgb(var(--color-bg-card))); color: rgb(var(--bae-accent-text)); }
 

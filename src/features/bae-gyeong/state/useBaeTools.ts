@@ -10,6 +10,7 @@ import { toast } from 'sonner';
 import { baeVariantFile, BAE_BASE_VARIANT_FILES, type BaeJob, type BaeJobImages, type BaeJobResult, type BaeVariant } from '@/shared/bae/jobs';
 import { baeDenoise } from '../engines';
 import { baeGw } from '../useBaeStore';
+import type { BaeLookFile } from '../home/looks/looks';
 import { useBaeJobs, visibleBaeJobs } from './useBaeJobs';
 import type { BaeEditRecord } from '@/shared/bae/edit/marks';
 import { baeAfterInset, baeSetActiveResult, useBaeMake } from './useBaeMake';
@@ -21,16 +22,18 @@ const png = (b: Uint8Array) => new Blob([b as BlobPart], { type: 'image/png' });
 const bytesOf = async (b: Blob) => new Uint8Array(await b.arrayBuffer());
 
 /* ── 이 PC 원본 주소 ── */
-interface LocalState { urls: Record<string, string | null>; ensure(jobId: string): void; put(jobId: string, url: string | null): void }
+interface LocalState { urls: Record<string, string | null>; ensure(jobId: string, name?: BaeLookFile['name']): void; put(jobId: string, url: string | null): void }
 const asking = new Set<string>();
+/** urls 의 열쇠: 보이는 판은 작업 번호 그대로, 그 작업에 넣은 그림은 '번호/source' */
+export const baeLocalKey = (f: BaeLookFile): string => (f.name === 'result' ? f.jobId : `${f.jobId}/${f.name}`);
 export const useBaeLocal = create<LocalState>((set, get) => ({
   urls: {},
   // 이미 주소가 있으면 그대로. 없었던 작업(아직 그리는 중이었거나 다른 PC 것)은 그 줄이 바뀔 때마다 다시 묻는다.
-  ensure: (jobId) => {
-    if (typeof get().urls[jobId] === 'string' || asking.has(jobId)) return;
-    asking.add(jobId);
-    void baeGw().localFile(jobId, 'result.png').then((b) => b ? URL.createObjectURL(png(b)) : null, () => null)
-      .then((u) => { asking.delete(jobId); if (typeof get().urls[jobId] !== 'string') set((s) => ({ urls: { ...s.urls, [jobId]: u } })); });
+  ensure: (jobId, name = 'result') => {
+    const key = baeLocalKey({ jobId, name }); if (typeof get().urls[key] === 'string' || asking.has(key)) return;
+    asking.add(key);
+    void baeGw().localFile(jobId, `${name}.png`).then((b) => b ? URL.createObjectURL(png(b)) : null, () => null)
+      .then((u) => { asking.delete(key); if (typeof get().urls[key] !== 'string') set((s) => ({ urls: { ...s.urls, [key]: u } })); });
   },
   put: (jobId, url) => set((s) => ({ urls: { ...s.urls, [jobId]: url } })),
 }));
