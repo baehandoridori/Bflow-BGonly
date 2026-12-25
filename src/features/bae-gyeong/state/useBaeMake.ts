@@ -19,7 +19,8 @@ import type { BaeVariant } from '@/shared/bae/jobs';
 import { baeAutoSwatches, baeFinishPicture, baePlaceColors, type BaeFinished } from '../engines';
 import { normalizeSrc } from '../make/board/image';
 import { baeBasesFromDraft, baeBasesToDraft, baeEmptySwatches, baePartsKey } from './baeBases';
-import { baeCallKind, baeDrawKind, baeEditOf, baeFromOf } from './drawRecord';
+import { baeCallKind, baeDrawKind, baeEditOf, baeFromOf, baeTitleOf } from './drawRecord';
+import { useBaeAfter } from './useBaeAfter';
 import { useBaeMarks } from './useBaeMarks';
 import type { BaeEditRecord } from '@/shared/bae/edit/marks';
 import type { BaeMatSnap } from '@/shared/bae/edit/materials';
@@ -438,6 +439,13 @@ function notifyDone(title: string, body: string) {
   try { (window as unknown as { electronAPI?: { showNativeNotification?: (t: string, b: string) => unknown } }).electronAPI?.showNativeNotification?.(title, body); } catch { /* 알림이 안 돼도 작업은 끝났다 */ }
 }
 
+/** 그림이 다 됐다: 알리고, 고른 대로 이어서 한다. '끝나면 이어서'가 시작하는 곳은 여기 하나다. */
+function drawn(jobId: string, title: string, say: string, ratio: RatioId | null, edit: BaeEditRecord | null, r: BaeActiveResult) {
+  notifyDone(say, 'BAE경에서 결과를 확인해 주세요.');
+  void useBaeJobs.getState().load();
+  void useBaeAfter.getState().start({ jobId, title, w: r.w, h: r.h, ratio, variant: r.variant, hasLock: r.hasLock, scope: edit?.scope ?? null });
+}
+
 export const useBaeMake = create<MakeState>((set, get) => ({
   kind: 'new', ratio: '16:9', tier: readTier(), place: 'auto', time: 'day', persp: 'auto', request: '',
   refs: [], styleMode: 'auto', manualPicks: [], carryOn: true, bases: [], lockOn: readLock(), partsAt: 0, imgEdit: null,
@@ -731,8 +739,7 @@ export const useBaeMake = create<MakeState>((set, get) => ({
     }
     result.url = URL.createObjectURL(shown);
     set({ job: { ...cur, phase: 'done', finishing: null, result, doneAt: Date.now() } });
-    notifyDone('그림이 다 됐어요', 'BAE경에서 결과를 확인해 주세요.');
-    void useBaeJobs.getState().load();
+    drawn(j.id, baeTitleOf(s.request), '그림이 다 됐어요', s.ratio, j.edit, result);
   },
 
   drawAngle: async (call) => {
@@ -758,8 +765,7 @@ export const useBaeMake = create<MakeState>((set, get) => ({
     const memo = cur.angle?.memo === 'reading' ? (r.memo ? (r.memo.raw ? 'raw' : 'done') : null) : cur.angle?.memo ?? null;
     set({ job: { ...cur, phase: 'done', result, angle: cur.angle ? { ...cur.angle, memo } : cur.angle, doneAt: Date.now() } });
     if (r.memo?.raw) toast.warning('PD를 부르지 못해서 메모 글을 그대로 넣어 그렸어요.');
-    notifyDone('다른 각도로 다 그렸어요', 'BAE경에서 결과를 확인해 주세요.');
-    void useBaeJobs.getState().load();
+    drawn(call.jobId, '다른 각도 ' + angle.label, '다른 각도로 다 그렸어요', null, null, result);
   },
 
   stop: async () => {

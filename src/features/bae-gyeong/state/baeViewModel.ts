@@ -15,6 +15,7 @@ import { benchStage, pictureAspect } from '../home/benchStage';
 import type { BaeStyleEntryView } from '../make/ui';
 import { BAE_STRIP_SRC, baeActiveLibrary, baeBoard, baeLibSrc, baeMisfit, baeOrderStale, baeRecordEditBlock, useBaeMake, type BaeActiveAngle, type BaeActiveJob, type BaeDraftMatch } from './useBaeMake';
 import { baeLockText, baeNoiseText, baeStyleRowForBases } from './baeBases';
+import { baeTitleOf } from './drawRecord';
 import { BAE_UPSCALE_MODES, baeUpscaleButton, baeUpscaleEngineLabel, baeUpscalePlan } from '@/shared/bae/upscaleView';
 import { BAE_IMAGE_QUALITIES, baeModelChoices, baeQualityLabel } from '@/shared/bae/imageChoice';
 import type { TierId } from '@/shared/bae/order';
@@ -227,7 +228,6 @@ export function activeSheets(j: BaeActiveJob): SheetItem[] {
   return list;
 }
 
-const titleOf = (request: string) => { const t = request.replace(/[{｛][^}｝]*[}｝]/g, '').replace(/\s+/g, ' ').trim(); return t ? (t.length > 40 ? t.slice(0, 40) + '…' : t) : '새 배경'; };
 
 /** 그림체 기준 창 */
 export function styleEntries(): BaeStyleEntryView[] {
@@ -266,7 +266,7 @@ export function activeBench(q: BenchLook): BaeBenchView {
     facts: r ? [{ k: '크기', v: `${r.w}×${r.h}` }] : [],
   };
   return {
-    id: j.id, title: a ? '다른 각도 ' + a.label : titleOf(s.request), kindLabel: a ? '다른 각도 ' + a.label : KIND_LABEL[j.kind], when: whenText(j.createdAt), stage, by: q.fix ?? 'auto',
+    id: j.id, title: a ? '다른 각도 ' + a.label : baeTitleOf(s.request), kindLabel: a ? '다른 각도 ' + a.label : KIND_LABEL[j.kind], when: whenText(j.createdAt), stage, by: q.fix ?? 'auto',
     mat: a ? angleMaterials({ id: j.id, rough: a.rough, refs: a.refs, line: a.line, label: a.label }) : activeMaterials(j),
     matAct: a ? '각도 다시 맞추기' : '재료 바꿔 다시 그리기', pic,
     tools: r ? toolsView({ variant: r.variant, hasLock: !a && r.hasLock, moved: a ? 0 : r.moved, noiseSec: r.noiseSec, note: r.note, busy: q.toolBusy, away: false,
@@ -353,14 +353,17 @@ export function recordTools(j: BaeJob, localResult: string | null, busy?: { what
   return toolsView({ variant: baeJobVariant(j), hasLock: baeJobHasLock(j) && !!localResult, moved: f?.lock?.moved ?? 0, noiseSec: f?.noise?.sec, note: f?.note ?? '', busy, away: !localResult,
     size: j.result.w && j.result.h ? { w: j.result.w, h: j.result.h, ratio: j.summary.ratio ?? null } : null, upBusy });
 }
-/** 이 기록에서 나온 4K 기록 중 가장 최근 것의 한 줄 ('뒤에 한 일: 4K', 계획 14 5-2). 없으면 null. */
+/** 이 그림에서 나온 4K 그림 중 가장 최근 것. 없으면 null. */
+export const upscaleChild = (jobId: string, rows: readonly BaeJob[]): BaeJob | null =>
+  rows.filter((r) => r.parentJobId === jobId && r.kind === 'upscale' && r.status === 'done').sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))[0] ?? null;
+/** 그 4K 그림의 한 줄 ('뒤에 한 일: 4K', 계획 14 5-2). 없으면 null. */
 export function upscaleChildFact(j: BaeJob, rows: BaeJob[]): BaeFactView | null {
-  const kid = rows.filter((r) => r.parentJobId === j.id && r.kind === 'upscale' && r.status === 'done').sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))[0];
+  const kid = upscaleChild(j.id, rows);
   const up = kid?.result.finish?.upscale;
   return kid && kid.result.w ? { k: '4K', v: `${kid.result.w}×${kid.result.h}${up ? ` · ${BAE_UPSCALE_MODES[up.mode]?.name ?? up.mode}` : ''}` } : null;
 }
-/** 기록의 설명 한 줄: 설명이 없으면 (도구 작업) '노이즈 제거: 파일 이름', 그것도 없으면 종류. titleOf 는 빈 설명에 '새 배경'을 주므로 먼저 거른다. */
-const recordDesc = (j: BaeJob) => ((j.summary.request ?? '').trim() ? titleOf(j.summary.request!) : '')
+/** 기록의 설명 한 줄: 설명이 없으면 (도구 작업) '노이즈 제거: 파일 이름', 그것도 없으면 종류. baeTitleOf 는 빈 설명에 '새 배경'을 주므로 먼저 거른다. */
+const recordDesc = (j: BaeJob) => ((j.summary.request ?? '').trim() ? baeTitleOf(j.summary.request!) : '')
   || (j.kind === 'angle' && j.summary.angle?.label ? `다른 각도 ${j.summary.angle.label}` : '')
   || (j.summary.source ? `${KIND_LABEL[j.kind]}: ${j.summary.source}` : '') || KIND_LABEL[j.kind];
 const recordTitle = (j: BaeJob) => j.name || recordDesc(j);

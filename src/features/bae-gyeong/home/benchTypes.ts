@@ -159,6 +159,7 @@ export interface BaeBenchActions {
   onNoise?(): void;              // 다듬기: 노이즈 제거 켜고 끄기
   onLock?(): void;               // 다듬기: 색 맞춤 켜고 끄기
   onUpscale?(): void;            // 다듬기: 4K로 키우기 (창)
+  onBig?(): void;                // 이 그림을 키운 4K 그림 열기 (있을 때만)
   onUseBase?(): void;            // 기준 배경으로 새 컷
   onLayers?(): void;             // 이어서 만들기: 레이어로 나누기 (창)
   onAngle?(): void;              // 이어서 만들기: 다른 각도로 (창)

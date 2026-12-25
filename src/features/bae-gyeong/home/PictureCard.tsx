@@ -3,7 +3,7 @@
  * 상자의 크기는 WorkBoard 가 정한다. 그림 위에는 번호 말고 아무것도 얹지 않는다 (문구 · 시계 · 크게 보기는 그림 밖).
  */
 import { useState, type Ref } from 'react';
-import { CopyPlus, Download, Layers, Maximize2, Rotate3d, ScanEye } from 'lucide-react';
+import { CopyPlus, Download, Layers, Maximize2, Rotate3d, ScanEye, Scaling } from 'lucide-react';
 import { useMotionPref } from '@/hooks/useMotionPref';
 import type { BaeMark } from '@/shared/bae/edit/marks';
 import { WaitWords } from '../make/CutPaper';
@@ -69,6 +69,7 @@ export function PictureCard({ p, box, boxRef, book, fixed, openId, hotId, onOpen
       <div className="bae-pic-line">
         {p.words.length ? <WaitWords words={p.words} calm={reduce} /> : <InlineFacts facts={p.facts} />}
         {p.clock ? <span className="bae-pic-clock bae-num">{p.clock}</span> : null}
+        {a.onBig ? <button type="button" className="bae-btn bae-btn-s bae-tool bae-tool-upscale" title="이 그림을 4K로 키운 그림을 작업판에 올려요" onClick={a.onBig}><Scaling size={14} aria-hidden="true" />4K 그림 열기</button> : null}
         {p.sheets.length > 1 ? <LampButton name={p.under} on={lamp} off={!below} onHold={setLamp} /> : null}
         {tight ? zoom : null}
       </div>

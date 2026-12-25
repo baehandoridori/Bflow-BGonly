@@ -58,6 +58,8 @@ interface ToolsState {
   busy: Record<string, { what: 'noise' | 'lock'; step: string }>;
   dn: DenoiseWin | null;
   toggleNoise(t: BaeToolTarget): Promise<void>;
+  /** 노이즈 제거를 켠다 ('끝나면 이어서'). 알림 없이, 못 하면 던진다 */
+  noiseOn(t: BaeToolTarget): Promise<void>;
   toggleLock(t: BaeToolTarget): Promise<void>;
   openDenoise(input: { blob: Blob; label: string; parentJobId?: string | null }): Promise<void>;
   toggleDenoise(): Promise<void>;
@@ -82,10 +84,10 @@ export const useBaeTools = create<ToolsState>((set, get) => {
     const busy = { ...s.busy }; if (what) busy[jobId] = { what, step }; else delete busy[jobId]; return { busy };
   });
   /**
-   * 판을 바꾼다: 화면(작업대 · 기록 · 지금 작업)을 먼저 바꾸고 메인에 보낸다. 메인이 못 받으면 전 그림으로 되돌리고 false.
-   * bytes = 이 PC 에 처음 만드는 판 (노이즈 제거한 그림)일 때만.
+   * 판을 바꾼다: 화면(작업대 · 기록 · 지금 작업)을 먼저 바꾸고 메인에 보낸다. 메인이 못 받으면 전 그림으로 되돌리고 던진다.
+   * made = 이 PC 에 처음 만드는 판 (노이즈 제거한 그림)일 때만.
    */
-  async function apply(jobId: string, v: BaeVariant, shown: Blob, made: Blob | null, sec: number | null): Promise<boolean> {
+  async function change(jobId: string, v: BaeVariant, shown: Blob, made: Blob | null, sec: number | null): Promise<void> {
     const local = useBaeLocal.getState(); const beforeUrl = local.urls[jobId] ?? null;
     const rec = recordOf(jobId); const act = useBaeMake.getState().job;
     const beforeAct = act && act.id === jobId && act.result ? { ...act.result } : null;
@@ -100,13 +102,13 @@ export const useBaeTools = create<ToolsState>((set, get) => {
       if (beforeAct) baeSetActiveResult(jobId, beforeAct);
       if (rec) useBaeJobs.getState().putLocal({ ...rec, updatedAt: new Date().toISOString() });
       URL.revokeObjectURL(url);
-      toast.error(r.message);
-      return false;
+      throw new Error(r.message);
     }
     const after = recordOf(jobId) ?? rec;
     if (after) useBaeJobs.getState().putLocal({ ...after, result: r.result, images: r.images as BaeJobImages, updatedAt: new Date().toISOString() });
-    return true;
   }
+  /** 사람이 누른 것: 못 바꾸면 알리고 false */
+  const apply = (...a: Parameters<typeof change>): Promise<boolean> => change(...a).then(() => true, (e) => { toast.error(msg(e)); return false; });
   /** 판이 이 PC 에 없으면 그 판의 노이즈 전 그림에서 지운다. */
   async function makeNoise(jobId: string, v: BaeVariant): Promise<{ blob: Blob; made: boolean; sec: number | null }> {
     const have = await readVariant(jobId, v); if (have) return { blob: have, made: false, sec: null };
@@ -133,6 +135,15 @@ export const useBaeTools = create<ToolsState>((set, get) => {
           if (await apply(t.jobId, next, n.blob, n.made ? n.blob : null, n.sec)) toast(n.sec != null ? `노이즈를 지웠어요 · ${n.sec}초 · 다시 누르면 지우기 전 그림` : '노이즈를 지운 그림이에요 · 다시 누르면 지우기 전 그림');
         }
       } catch (e) { toast.error('노이즈를 지우지 못했어요: ' + msg(e).slice(0, 300)); }
+      finally { setBusy(t.jobId, null); }
+    },
+
+    noiseOn: async (t) => {
+      if (t.variant.noise) return;
+      if (get().busy[t.jobId]) throw new Error('이 그림에 하던 일이 아직 안 끝났어요.');
+      const next = { ...t.variant, noise: true };
+      setBusy(t.jobId, 'noise', '지우는 중');
+      try { const n = await makeNoise(t.jobId, next); await change(t.jobId, next, n.blob, n.made ? n.blob : null, n.sec); }
       finally { setBusy(t.jobId, null); }
     },
 

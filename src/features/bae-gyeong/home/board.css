@@ -35,6 +35,16 @@
 .bae-link:focus-visible { outline: 2px solid rgb(var(--color-accent-sub)); outline-offset: 1px; }
 
 /* 고칠 곳 목록 */
+/* 끝나면 이어서: 스위치 줄과, 다 그린 뒤의 한 일 줄 */
+.bae-after { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.bae-after-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-height: 32px; font-size: 0.8125rem; }
+.bae-after-row > :last-child:not(:first-child) { margin-left: auto; text-align: right; overflow-wrap: anywhere; }
+.bae-after-dir { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+.bae-after-dir > .bae-hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bae-after-ok { color: rgb(var(--bae-ok)); }
+.bae-after-wait { color: rgb(var(--bae-field-edge)); }
+.bae-after-row.is-bad, .bae-after-row.is-bad > .bae-hint { color: rgb(var(--bae-error)); }
+
 .bae-ml { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .bae-ml-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; }
 .bae-ml-say { font-size: 0.875rem; line-height: 1.5; overflow-wrap: anywhere; }
@@ -52,8 +62,8 @@
 .bae-sheet:not(.is-flat) + .bae-btn.bae-pic-zoom { border-color: rgb(43 42 36 / 0.16); background: rgb(43 42 36 / 0.07); color: rgb(66 64 55); }   /* 종이 위: 종이에 찍힌 듯 */
 .bae-pic-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-height: 40px; }
 .bae-pic-clock { margin-left: auto; font-size: 0.875rem; color: rgb(var(--color-text-secondary)); }
-.bae-pic-low { display: flex; align-items: flex-start; gap: 12px 16px; min-height: 80px; }
-.bae-pic-acts { display: flex; flex: 1; flex-wrap: wrap; justify-content: flex-end; gap: 8px; min-width: 0; }
+.bae-pic-low { display: flex; align-items: flex-start; gap: 12px; min-height: 80px; }
+.bae-pic-acts { display: flex; flex: 1; flex-wrap: wrap; justify-content: flex-end; gap: 8px 6px; min-width: 0; }
 .bae-pic-line > :first-child:not(.bae-pic-clock, .bae-lamp) { margin-right: auto; }
 .bae-lamp { touch-action: none; }
 .bae-lamp[aria-pressed="true"] { border-color: color-mix(in srgb, rgb(var(--color-accent)) 45%, rgb(var(--color-bg-card))); background: color-mix(in srgb, rgb(var(--color-accent)) 14%, rgb(var(--color-bg-card))); color: rgb(var(--bae-accent-text)); }

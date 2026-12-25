@@ -9,6 +9,12 @@ import type { BaeFrom } from '../../../shared/bae/lineage';
 type Picked = { jobId?: string | null };
 const idOf = (p: Picked | undefined) => p?.jobId ?? null;
 
+/** 작업의 제목: 설명에서 지문({ })을 뺀 첫 40자. */
+export function baeTitleOf(request: string): string {
+  const t = request.replace(/[{｛][^}｝]*[}｝]/g, '').replace(/\s+/g, ' ').trim();
+  return t ? (t.length > 40 ? t.slice(0, 40) + '…' : t) : '새 배경';
+}
+
 /** 기록의 종류와 부모: 고친 그림 → 고치기 전 그림, 같은 장소 → 첫 기준 배경, 나머지는 새 배경. */
 export function baeDrawKind(j: { edit: BaeEditRecord | null; parentJobId: string | null; bases: readonly Picked[] }): { kind: 'new' | 'same' | 'edit'; parentJobId: string | null } {
   if (j.edit) return { kind: 'edit', parentJobId: j.parentJobId };

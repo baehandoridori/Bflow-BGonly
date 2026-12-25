@@ -23,7 +23,7 @@ import { baeUpRunning, useBaeUpscale } from './state/useBaeUpscale';
 import { useBaePcCheck } from './state/useBaePcCheck';
 import { useBaeJobs, visibleBaeJobs } from './state/useBaeJobs';
 import { BaeMakeLayer, useBenchUsual, useSeconds } from './state/BaeMakeLayer';
-import { KIND_LABEL, activeBench, baeRecordTitle, jobViewProps, nowText, recordBench, recordRow, reviewOf, stampPanelView, upscaleChildFact, wonOf } from './state/baeViewModel';
+import { KIND_LABEL, activeBench, baeRecordTitle, jobViewProps, nowText, recordBench, recordRow, reviewOf, stampPanelView, upscaleChild, upscaleChildFact, wonOf } from './state/baeViewModel';
 import { useBaeAngle, baeAngleActiveTarget, baeAngleRecordTarget, baeLayersFromActive, baeLayersFromRecord } from './state/useBaeAngle';
 import type { AngleTarget } from './angle/controller';
 import { TeamRecords } from './records/TeamRecords';
@@ -406,6 +406,7 @@ export default function BaeGyeongView() {
   const reviewed = showActive ? activeRec : mine ? benchRecord : null;
   const now: BaeNowView | null = active && (!showActive || folded) && (working || active.phase === 'ordered' || seen !== nowKey)
     ? { text: nowText(active), sec: working ? `${sec}초째` : '', busy: working, onBack: () => { setSelId(null); make.unfold(); }, onStop: working ? () => { void make.stop(); } : undefined } : null;
+  const big = bench && upscaleChild(bench.id, rows);
   const pickRecord = (id: string) => {
     if (id === active?.id) { setSelId(null); make.unfold(); } else setSelId(id);
     document.querySelector('.bae-root')?.closest('main')?.scrollTo({ top: 0 });   // 작업판은 목록 위에 있다
@@ -458,6 +459,7 @@ export default function BaeGyeongView() {
               if (showActive && active) upscaleFrom(active.result?.url ?? null, { jobId: active.id, label: bench?.title ?? '', ratio: make.ratio, fromPreview: false });
               else if (benchRecord) upscaleRecord(benchRecord, localBench, bench?.title ?? '');
             },
+            onBig: big ? () => pickRecord(big.id) : undefined,
             onUseBase: () => (showActive ? useBaseFrom(active?.result?.url ?? null, active?.id ?? null) : useBaseFrom(localBench ?? benchRecord?.images.result ?? null, benchRecord?.id ?? null)),
             onLayers: () => { if (showActive) layersActive(bench?.title ?? ''); else if (benchRecord) layersRecord(benchRecord, bench?.title ?? ''); },
             onAngle: () => { if (showActive) angleActive(bench?.title ?? ''); else if (benchRecord) angleRecord(benchRecord, bench?.title ?? ''); },

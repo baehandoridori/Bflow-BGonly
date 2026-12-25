@@ -5,6 +5,7 @@ import { useEffect, useRef } from 'react';
 import { Download, Wrench } from 'lucide-react';
 import { sentMarks } from '@/shared/bae/edit/marks';
 import type { BaeMark } from '@/shared/bae/edit/marks';
+import { AfterDone, AfterPick } from './AfterPick';
 import { ReviewPanel } from './BenchParts';
 import { MarkList } from './MarkList';
 import { OrderAsk, OrderSheet, PdRead } from './OrderPane';
@@ -67,6 +68,8 @@ export function TaskPane({ b, a, book, fixed, openId, onOpen, onHot }: TaskPaneP
         </section>
       ) : null}
       {fixing ? [marks, read] : [read, asking ? <OrderAsk key="ask" v={v!} /> : null, marks]}
+      {s === 'ordering' || s === 'drawing' || s === 'mending' ? <AfterPick key="after" scope={s === 'mending' ? b.edit?.scope ?? null : null} />
+        : s === 'done' || fixing ? <AfterDone key={'after-' + b.id} jobId={b.id} running={fixing} /> : null}
       {v ? <OrderSheet key="sheet" v={v} revise={!asking} /> : null}
       {b.review && a.onReview ? <div key="review" className="bae-sec"><ReviewPanel value={b.review} onSave={a.onReview} /></div> : null}
     </div>

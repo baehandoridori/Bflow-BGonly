@@ -22,6 +22,7 @@ import { useBaeMake } from './useBaeMake';
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const bytesOf = async (b: Blob) => new Uint8Array(await b.arrayBuffer());
 const MODE_KEY = 'bflow:bae:upMode';
+const ONE = '지금 키우는 그림이 끝나면 다른 그림을 키울 수 있어요';
 
 export type BaeUpPhase = 'ready' | 'model' | 'engine' | 'run' | 'save' | 'done' | 'failed';
 /** 지금 계산 중인 단계 (창을 닫아도 이어지는 동안) */
@@ -45,10 +46,15 @@ export interface BaeUpWin {
   error: string | null;
   /** 이 PC 에 받아 둔 4K 모델 (오른쪽 안내) */
   models: Partial<Record<'up-a' | 'up-b', BaeModelState>>;
+  /** '끝나면 이어서'로 창 없이 키운다 (알림은 그쪽이 한다) */
+  quiet?: boolean;
 }
+interface UpInput { blob: Blob; label: string; parentJobId?: string | null; ratio?: string | null; fromPreview?: boolean }
 interface UpState {
   up: BaeUpWin | null;
-  open(input: { blob: Blob; label: string; parentJobId?: string | null; ratio?: string | null; fromPreview?: boolean }): Promise<void>;
+  open(input: UpInput): Promise<void>;
+  /** 창 없이 마지막에 쓴 방식으로 키우고 기록에 남긴다. 키운 그림의 작업 id, 못 하면 던진다 */
+  runQuiet(input: UpInput): Promise<string>;
   setMode(mode: BaeUpscaleKey): void;
   run(): Promise<void>;
   /** 방식 다시 고르기 (같은 그림으로 처음 상태) */
@@ -88,26 +94,36 @@ export const useBaeUpscale = create<UpState>((set, get) => {
     } catch { /* 안내만 못 할 뿐 */ }
   }
 
+  /** 키울 그림을 올려놓는다 (아직 키우지 않는다). 그림을 못 열면 던진다. */
+  async function put({ blob, label, parentJobId = null, ratio = null, fromPreview = false }: UpInput, quiet: boolean): Promise<Blob> {
+    const png = await toPng(blob); const cur = get().up;
+    if (cur) { URL.revokeObjectURL(cur.sourceUrl); if (cur.out) URL.revokeObjectURL(cur.out.url); }
+    set({ up: {
+      label: label || '불러온 그림', w: png.w, h: png.h, ratio, parentJobId, fromPreview, source: png.blob, sourceUrl: URL.createObjectURL(png.blob),
+      plan: baeUpscalePlan({ ratio, w: png.w, h: png.h }), mode: readMode(), phase: 'ready', step: '', model: null, tiles: null, startedAt: null, out: null, error: null, models: {}, quiet,
+    } });
+    return png.blob;
+  }
+
   return {
     up: null,
 
-    open: async ({ blob, label, parentJobId = null, ratio = null, fromPreview = false }) => {
-      const cur = get().up;
-      if (cur && baeUpRunning(cur.phase)) {
-        showWin();
-        toast('지금 키우는 그림이 끝나면 다른 그림을 키울 수 있어요');
-        return;
-      }
-      let png: { blob: Blob; w: number; h: number };
-      try { png = await toPng(blob); } catch { toast.error('이미지를 열 수 없어요'); return; }
-      if (cur) { URL.revokeObjectURL(cur.sourceUrl); if (cur.out) URL.revokeObjectURL(cur.out.url); }
-      const plan = baeUpscalePlan({ ratio, w: png.w, h: png.h });
-      set({ up: {
-        label: label || '불러온 그림', w: png.w, h: png.h, ratio, parentJobId, fromPreview, source: png.blob, sourceUrl: URL.createObjectURL(png.blob),
-        plan, mode: readMode(), phase: 'ready', step: '', model: null, tiles: null, startedAt: null, out: null, error: null, models: {},
-      } });
+    open: async (input) => {
+      if (baeUpRunning(get().up?.phase)) { showWin(); toast(ONE); return; }
+      let source: Blob;
+      try { source = await put(input, false); } catch { toast.error('이미지를 열 수 없어요'); return; }
       showWin();
-      void loadModels(png.blob);
+      void loadModels(source);
+    },
+
+    runQuiet: async (input) => {
+      if (baeUpRunning(get().up?.phase)) throw new Error(ONE);
+      const source = await put(input, true);
+      const plan = get().up!.plan; if (plan.done || plan.problem) throw new Error(plan.problem ?? '이미 4K 크기예요.');
+      await get().run();
+      const u = get().up;
+      if (u?.source === source && u.phase === 'done' && u.out) return u.out.jobId;
+      throw new Error(u?.source === source && u.error ? u.error : '4K로 키우지 못했어요.');
     },
 
     setMode: (mode) => {
@@ -132,7 +148,7 @@ export const useBaeUpscale = create<UpState>((set, get) => {
       patch({ phase: 'model', step: '모델을 확인하는 중', startedAt, error: null, out: null, tiles: null, model: null });
       const fail = (text: string) => {
         patch({ phase: 'failed', error: text, step: '', model: null });
-        if (!winOpen()) toast.error(text.slice(0, 300), { action: { label: '창 열기', onClick: showWin } });
+        if (!winOpen() && !u.quiet) toast.error(text.slice(0, 300), { action: { label: '창 열기', onClick: showWin } });
       };
       const gw = (() => { try { return baeModels(); } catch (e) { fail(msg(e)); return null; } })(); if (!gw) return;
       // 1) 모델 (처음 한 번은 모델 창고에서 받음). 받는 동안 다른 일을 해도 되고, 창을 닫아도 이어진다.
@@ -168,7 +184,7 @@ export const useBaeUpscale = create<UpState>((set, get) => {
       const done = { url, w: out.w, h: out.h, ms, ep: out.ep, fellBack: out.fellBack, mode, jobId };
       patch({ phase: 'done', step: baeUpscaleDoneText(done), out: done });
       // 창이 떠 있으면 창의 발이 알린다 (알림은 창의 버튼을 가린다). 닫았으면 알림으로.
-      if (!winOpen()) toast.success(`4K로 키웠어요 · ${out.w}×${out.h} · 기록에 남겼어요`, { action: { label: '창 열기', onClick: showWin } });
+      if (!winOpen() && !u.quiet) toast.success(`4K로 키웠어요 · ${out.w}×${out.h} · 기록에 남겼어요`, { action: { label: '창 열기', onClick: showWin } });
     },
 
     save: async () => {
