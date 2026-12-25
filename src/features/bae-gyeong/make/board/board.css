@@ -35,7 +35,7 @@
 .bb-group { padding: 0 8px; border-left: 1px solid rgb(var(--color-bg-border)); }
 .bb-group-h { margin: 0 0 2px; padding: 0 6px; font-size: 0.75rem; font-weight: 600; line-height: 16px; color: rgb(var(--color-text-secondary)); white-space: nowrap; }
 .bb-group.is-note .bb-group-h, .bb-group.is-note .bb-tool:not([aria-pressed="true"]) svg { color: rgb(var(--bb-note)); }
-.bb-group-tools { display: flex; gap: 2px; }
+.bb-group-tools { display: flex; flex-wrap: wrap; gap: 2px; }
 .bb-tool {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 32px; height: 32px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent;
   color: rgb(var(--color-text-primary)); font-size: 0.8125rem; font-weight: 500; line-height: 1.2; white-space: nowrap; cursor: pointer;
@@ -146,7 +146,7 @@
 .bb-floor { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
 .bb-previews { display: flex; flex-direction: column; gap: 16px; }
 .bb-preview { display: flex; flex-direction: column; gap: 8px; margin: 0; }
-.bb-preview canvas { display: block; width: 100%; height: auto; border-radius: 8px; background: #fff; box-shadow: 0 0 0 1px rgb(var(--color-bg-border)); }
+.bb-preview canvas { display: block; width: 100%; height: auto; border-radius: 8px; background: #fff; outline: 1px solid rgb(var(--color-bg-border)); outline-offset: -1px; }
 .bb-preview figcaption { display: flex; flex-direction: column; gap: 2px; font-size: 0.75rem; line-height: 1.45; color: rgb(var(--color-text-secondary)); }
 .bb-preview b { font-size: 0.8125rem; font-weight: 600; color: rgb(var(--color-text-primary)); }
 /* 좁은 앱 창: 두 칸이 위아래로 쌓이면 무대의 높이가 정해지지 않으니 높이를 준다. 작은 그림 둘은 나란히 */
