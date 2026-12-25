@@ -15,6 +15,9 @@ export function baeTitleOf(request: string): string {
   return t ? (t.length > 40 ? t.slice(0, 40) + '…' : t) : '새 배경';
 }
 
+/** 기록에 적은 요약으로 부르는 이름: 설명, 없으면 어디서 온 그림인지 ('다른 각도 오른쪽 45°' · 파일 이름). */
+export const baeLabelOf = (s: { request?: string; source?: string } | undefined): string => (s?.request?.trim() ? baeTitleOf(s.request) : s?.source || '그림');
+
 /** 기록의 종류와 부모: 고친 그림 → 고치기 전 그림, 같은 장소 → 첫 기준 배경, 나머지는 새 배경. */
 export function baeDrawKind(j: { edit: BaeEditRecord | null; parentJobId: string | null; bases: readonly Picked[] }): { kind: 'new' | 'same' | 'edit'; parentJobId: string | null } {
   if (j.edit) return { kind: 'edit', parentJobId: j.parentJobId };

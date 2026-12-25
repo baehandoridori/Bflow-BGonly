@@ -68,11 +68,11 @@ test('고친 그림이 나오면 보낸 것만 지우고, 그리는 사이 앞 �
   assert.equal(make.getState().job.phase, 'done'); assert.deepEqual(says(app, was.id), ['의자를 옮겨 줘', '창문을 크게']); assert.equal(marks.getState().books[was.id].whole, '');
 });
 
-test('재료가 그 그림 때와 같은지 다 보기 전에는 고쳐 그리기와 주문서 고치기가 눌리지 않는다', async () => {
+test('재료가 그 그림 때와 같은지 다 보기 전에는 주문서 고치기가 눌리지 않는다', async () => {
   const app = await startApp(); const usual = BAE_MEASURED;
-  const view = (match: string | null) => app.recordBench(doneRecord(), 1400, 'blob:x', { mine: true, usual, edit: { match, onStarted() {}, usual } });
-  const wait = view(null); assert.equal(wait.mend.blocked, true); assert.equal(wait.mend.note.tone, 'info'); assert.equal(wait.orderPane.revise.blocked, true);
-  const same = view('same'); assert.equal(same.mend.blocked, false); assert.equal(same.mend.note, null); assert.equal(same.orderPane.revise.blocked, false);
+  const view = (match: string | null) => app.recordBench(doneRecord(), 1400, 'blob:x', { mine: true, usual, rows: [], away: false, edit: { match, onStarted() {}, usual } });
+  const wait = view(null); assert.equal(wait.orderPane.revise.blocked, true); assert.equal(wait.orderPane.revise.note.tone, 'info');
+  const same = view('same'); assert.equal(same.orderPane.revise.blocked, false); assert.equal(same.orderPane.revise.note, null);
 });
 
 test('고치는 사이 재료가 바뀌면 그리지 않고 주문서에서 멈춘다', async () => {

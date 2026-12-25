@@ -2,14 +2,14 @@
  * 지금 할 일 칸 (설계 5.1 의 표). 상태마다 할 일만 놓는다. 토막마다 열쇠가 있어서, 주문서가 오거나 다 그려지는 순간에도 적던 칸이 그대로 남는다.
  */
 import { useEffect, useRef } from 'react';
-import { Download, Wrench } from 'lucide-react';
+import { AlertTriangle, Download, Loader2, Wrench } from 'lucide-react';
 import { fixCount, type BaeMark } from '@/shared/bae/edit/marks';
 import { AfterDone, AfterPick } from './AfterPick';
 import { ReviewPanel } from './BenchParts';
 import { MarkList } from './MarkList';
-import { MendGo } from './MendGo';
+import { FixPane } from './FixPane';
 import { AutoDraw, OrderAsk, OrderSheet, PdRead } from './OrderPane';
-import type { BaeBenchActions, BaeBenchView, BaeBookView } from './benchTypes';
+import type { BaeBenchActions, BaeBenchView, BaeBookView, BaeFixedView } from './benchTypes';
 
 export interface TaskPaneProps {
   b: BaeBenchView; a: BaeBenchActions; book: BaeBookView;
@@ -33,7 +33,7 @@ export function TaskPane({ b, a, book, fixed, openId, onOpen, onHot }: TaskPaneP
     <section key="marks" className="bae-sec" aria-label="고칠 곳">
       <h4 className="bae-sec-h">고칠 곳</h4>
       <MarkList {...list} whole={book.whole} empty="그림을 누르면 번호가 붙고, 끌면 동그라미가 그려져요. 거기에 무엇을 바꿀지 적어요." />
-      {b.mend && a.onMend ? <MendGo v={b.mend} book={book} onGo={a.onMend} /> : null}
+      {b.mend && a.onMend ? <FixPane v={b.mend} onGo={a.onMend} /> : null}
     </section>
   ) : s === 'mending' || (s !== 'ordering' && s !== 'drawing' && !book.marks.length) ? null : (
     <section key="marks" className="bae-sec" aria-label="다음에 고칠 것">
@@ -45,13 +45,20 @@ export function TaskPane({ b, a, book, fixed, openId, onOpen, onHot }: TaskPaneP
   return (
     <div ref={root} className="bae-task">
       {s === 'done' ? (
-        <section key="done" className="bae-sec is-done" aria-label="다 그렸어요">
-          <h4 className="bae-sec-h">다 그렸어요</h4>
+        <section key="done" className="bae-sec is-done" aria-label={b.fixed?.title ?? '다 그렸어요'}>
+          <h4 className="bae-sec-h">{b.fixed?.title ?? '다 그렸어요'}</h4>
+          {b.fixed ? <Fixed v={b.fixed} /> : null}
           {b.pic.clock ? <p className="bae-hint bae-num">{b.pic.clock}</p> : null}
           <div className="bae-sec-acts">
             {b.pic.canMark && a.onFix ? <button type="button" className={`bae-btn${n ? ' bae-btn-primary' : ' bae-btn-tint'}`} onClick={a.onFix}><Wrench size={16} aria-hidden="true" />{n ? `찍어 둔 ${n}곳 고치기` : '여기서 바로 고치기'}</button> : null}
             {a.onSave ? <button type="button" className="bae-btn" onClick={a.onSave}><Download size={16} aria-hidden="true" />PNG 저장</button> : null}
           </div>
+        </section>
+      ) : null}
+      {s !== 'done' && b.fixed ? (
+        <section key="fixed" className="bae-sec" aria-label={b.fixed.title}>
+          <h4 className="bae-sec-h">{b.fixed.title}</h4>
+          <Fixed v={b.fixed} />
         </section>
       ) : null}
       {b.failed ? (
@@ -65,14 +72,34 @@ export function TaskPane({ b, a, book, fixed, openId, onOpen, onHot }: TaskPaneP
         <section key="edit" className="bae-sec" aria-label="이번에 고치는 것">
           <h4 className="bae-sec-h">이번에 고치는 것</h4>
           <MarkList marks={fixed ?? []} whole={b.edit.whole} empty="" readOnly onHot={onHot} />
-          {b.edit.changed?.map((t) => <p key={t} className="bae-sec-p">{t}</p>)}
+          {b.edit.changed?.length ? <p className="bae-sec-p"><span className="bae-hint">바꾼 재료</span> {b.edit.changed.join(' · ')}</p> : null}
         </section>
       ) : null}
-      {fixing ? [marks, read] : [read, asking ? <OrderAsk key="ask" v={v!} auto={s === 'ordered' ? b.auto : null} /> : null, marks]}
+      {fixing ? [marks, read] : [read, asking ? <OrderAsk key="ask" v={v!} auto={s === 'ordered' ? b.auto : null} onBack={b.rewind ? a.onRewind : undefined} /> : null, marks]}
       {s === 'ordering' || s === 'drawing' || s === 'mending' ? <AfterPick key="after" scope={s === 'mending' ? b.edit?.scope ?? null : null} />
         : s === 'done' || fixing ? <AfterDone key={'after-' + b.id} jobId={b.id} running={fixing} /> : null}
       {v ? <OrderSheet key="sheet" v={v} revise={!asking} /> : null}
       {b.review && a.onReview ? <div key="review" className="bae-sec"><ReviewPanel value={b.review} onSave={a.onReview} /></div> : null}
     </div>
+  );
+}
+
+/** 고친 그림이 어떻게 됐나 (설계 5.3 '끝나면'): 표시 밖이 얼마나 바뀌었는지, PD 가 알아들은 말, 0원으로 하는 것 둘. */
+function Fixed({ v }: { v: BaeFixedView }) {
+  const { inset, swap } = v;
+  return (
+    <>
+      {v.why ? <p className="bae-op-status is-warn" role="status"><AlertTriangle size={14} aria-hidden="true" /><span>{v.why}</span></p> : null}
+      {v.text ? <p className="bae-sec-p bae-num">{v.text}</p> : null}
+      {v.heard ? <p className="bae-hint"><b>PD가 알아들은 말</b> {v.heard}</p> : null}
+      {inset ? <div className="bae-sec-acts"><button type="button" className="bae-btn bae-btn-primary" disabled={inset.busy} onClick={inset.onGo}>{inset.busy ? <Loader2 size={16} className="bae-spin" aria-hidden="true" /> : null}{inset.busy ? '이어 붙이는 중' : '표시한 곳만 이어 붙이기'}</button><span className="bae-hint">0원</span></div> : null}
+      {swap ? (
+        <div className="bae-seg bae-seg-fill" role="group" aria-label="어느 그림을 볼까요 (0원)" title="0원으로 바꿔 볼 수 있어요">
+          {([[true, '표시한 곳만'], [false, '새 그림 전체']] as const).map(([on, label]) => (
+            <button key={label} type="button" className="bae-btn bae-btn-s" aria-pressed={swap.on === on} disabled={swap.busy} onClick={() => { if (swap.on !== on) swap.onSwap(); }}>{label}</button>
+          ))}
+        </div>
+      ) : null}
+    </>
   );
 }

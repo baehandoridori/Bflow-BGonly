@@ -62,7 +62,7 @@ export function DrawOpts({ v }: { v: BaeDrawOptsView }) {
   return (
     <>
       <div className="bae-op-opts">
-        <Pick label="크기" num value={v.tier} onPick={v.onTier} list={v.tiers.map((t) => ({ id: t.id, label: `${t.label} · ${t.size[0]}×${t.size[1]}`, note: t.note }))} />
+        {v.tiers.length ? <Pick label="크기" num value={v.tier} onPick={v.onTier} list={v.tiers.map((t) => ({ id: t.id, label: `${t.label} · ${t.size[0]}×${t.size[1]}`, note: t.note }))} /> : null}
         <Pick label="품질" value={v.quality} onPick={v.onQuality} list={v.qualities} />
         <Pick label="그림 모델" value={v.model} onPick={v.onModel} list={v.models} />
       </div>
@@ -72,7 +72,7 @@ export function DrawOpts({ v }: { v: BaeDrawOptsView }) {
 }
 
 /** 읽고 나서 할 일: 어긋났다는 알림 · 한국어로 고쳐 달라고 하기 · 크기 · 품질 · 모델 · 그림 만들기. */
-export function OrderAsk({ v, auto }: { v: BaeOrderPaneView; auto: BaeBenchView['auto'] }) {
+export function OrderAsk({ v, auto, onBack }: { v: BaeOrderPaneView; auto: BaeBenchView['auto']; /** 고치다가 그리기 전에 멈췄을 때 앞 그림으로 */ onBack?(): void }) {
   const { draw: d, revise: r } = v; const warn = v.state === 'error' || v.state === 'misfit' || v.state === 'stale';
   return (
     <section className="bae-sec" aria-label="주문서대로 그리기">
@@ -86,7 +86,8 @@ export function OrderAsk({ v, auto }: { v: BaeOrderPaneView; auto: BaeBenchView[
       {d ? (
         <>
           <DrawOpts v={d} />
-          <button type="button" className="bae-btn bae-btn-primary bae-op-go" disabled={!d.canDraw} onClick={d.onDraw}>{d.go}<span className="bae-op-cost">{d.cost}</span></button>
+          <button type="button" className="bae-btn bae-btn-primary bae-op-go" disabled={!d.canDraw} onClick={d.onDraw}>{onBack ? '이대로 그리기' : d.go}<span className="bae-op-cost">{d.cost}</span></button>
+          {onBack ? <button type="button" className="bae-btn bae-btn-block bae-btn-center" onClick={onBack}>다시 적기</button> : null}
           {auto ? <AutoDraw v={auto} /> : null}
         </>
       ) : null}

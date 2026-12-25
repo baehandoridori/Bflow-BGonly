@@ -17,6 +17,7 @@ import { engine } from './workerCall';
 
 export type { LockInfo, LockMoved, LockKept, PaletteOpts, ColorBox } from './colorEngine';
 export type { DenoiseInfo } from './noiseEngine';
+export { baeDiffPicture, baeMend, type BaeMendOutcome } from './mend';
 export { levelCanvas, levelMap, rotateBack } from './tilt';
 export { hexToRgb as baeHexToRgb, rgbToHex as baeRgbToHex, nearHex as baeNearHex, swHex as baeSwHex } from './colorEngine';
 

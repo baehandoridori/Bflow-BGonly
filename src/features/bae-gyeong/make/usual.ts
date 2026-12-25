@@ -36,6 +36,14 @@ export function baeUsual(rows: readonly BaeJob[], like: { tier: string; quality:
   };
 }
 
+/** 지금 그림을 보고 고치는 값: 넓이(±10%) · 품질 · 모델이 같은 내 기록에서. 셋이 안 되면 null (재 본 값은 부르는 쪽이 쓴다). */
+export function mendUsual(rows: readonly BaeJob[], like: { area: number; quality: string; model: string }, krwPerUsd: number): BaeCost | null {
+  const same = rows.filter((r) => r.status === 'done' && r.kind === 'edit' && r.summary?.edit?.by === 'picture' && r.result?.quality === like.quality && r.result?.model === like.model
+    && !!r.result.sec && !!r.result.usdImage && Math.abs((r.result.w ?? 0) * (r.result.h ?? 0) / like.area - 1) <= 0.1);
+  const sec = middleHalf(same.map((r) => r.result.sec!)); const won = middleHalf(same.map((r) => (r.result.usdImage! + (r.result.usdOrder ?? 0)) * krwPerUsd));
+  return sec && won ? { sec, won } : null;
+}
+
 /** 이어서 하는 두 가지의 값을 더한다 (주문서를 고치고 그리기). */
 export const bothCost = (a: BaeCost, b: BaeCost): BaeCost => ({ sec: [a.sec[0] + b.sec[0], a.sec[1] + b.sec[1]], won: [a.won[0] + b.won[0], a.won[1] + b.won[1]] });
 

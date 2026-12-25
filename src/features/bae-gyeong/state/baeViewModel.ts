@@ -7,24 +7,26 @@ import {
 } from '@/shared/bae/order';
 import { BAE_LIBRARY_DEFAULT } from '@/shared/bae/library';
 import { baeJobHasLock, baeJobVariant, type BaeJob, type BaeJobSummary, type BaeLayersDone, type BaeVariant } from '@/shared/bae/jobs';
+import type { BaeEditRecord } from '@/shared/bae/edit/marks';
 import { BAE_STAMP_LABEL, type BaeStamp, type BaeStampEvent } from '@/shared/bae/review';
 import { BAE_BASE_MAX, baeBaseFieldView, baeStyleForPlace, baePlaceMode } from '@/shared/bae/place';
 import type { MaterialWindowProps } from '../make/ui';
-import type { BaeOrderPaneView, BaeBenchView, BaeDrawOptsView, BaeFactView, BaeMendView, BaeJobViewProps, BaeMaterialsView, BaePictureView, BaeRecordRowView, BaeResultToolsView, BaeReviewView, BaeStampPanelView } from '../home/benchTypes';
+import type { BaeOrderPaneView, BaeBenchView, BaeDrawOptsView, BaeFactView, BaeFixedView, BaeFixView, BaeJobViewProps, BaeMaterialsView, BaePictureView, BaeRecordRowView, BaeResultToolsView, BaeReviewView, BaeStampPanelView } from '../home/benchTypes';
 import { benchStage, pictureAspect } from '../home/benchStage';
 import type { BaeStyleEntryView } from '../make/ui';
-import { BAE_STRIP_SRC, baeActiveLibrary, baeBoard, baeDraftVsActive, baeLibSrc, baeMisfit, baeOrderStale, baeRecordEditBlock, useBaeMake, type BaeActiveAngle, type BaeActiveJob, type BaeDraftMatch } from './useBaeMake';
+import { BAE_STRIP_SRC, baeActiveLibrary, baeBoard, baeLibSrc, baeBusyBlock, baeMisfit, baeOrderStale, baeRecordEditBlock, useBaeMake, type BaeActiveAngle, type BaeActiveJob, type BaeDraftMatch } from './useBaeMake';
 import { baeLockText, baeNoiseText, baeStyleRowForBases } from './baeBases';
-import { baeTitleOf } from './drawRecord';
+import { baeLabelOf, baeTitleOf } from './drawRecord';
+import { fixBrief, fixCarried, fixPlanOf, fixTargetOfActive, fixTargetOfRecord, useBaeFix, type BaeFixTarget } from './useBaeFix';
+import { useBaeTools } from './useBaeTools';
 import { BAE_UPSCALE_MODES, baeUpscaleButton, baeUpscaleEngineLabel, baeUpscalePlan } from '@/shared/bae/upscaleView';
 import { BAE_IMAGE_QUALITIES, baeModelChoices, baeQualityLabel } from '@/shared/bae/imageChoice';
 import type { TierId } from '@/shared/bae/order';
 import { useBaeStore } from '../useBaeStore';
 import { clockText, waitNow, waitWords, type WaitNow } from '../make/waitWords';
-import { BAE_MEASURED, aboutText, baeUsual, bothCost, secText, wonText, type BaeUsual } from '../make/usual';
+import { BAE_MEASURED, aboutText, baeUsual, bothCost, mendUsual, secText, wonText, type BaeUsual } from '../make/usual';
 import { roughShown, stripCells } from '../make/strip';
 import type { SheetItem } from '../make/sheet/sheetPlayer';
-import { baeRecordReviseBlock } from '@/shared/bae/order/fromRecord';
 
 export const KIND_LABEL: Record<string, string> = { new: '새 배경', same: '같은 장소', edit: '고친 그림', angle: '다른 각도', layers: '레이어', import: '불러온 그림', upscale: '4K', denoise: '노이즈 제거' };
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -77,8 +79,9 @@ export function stylePlaceHint(): string | null {
  * 결과 다듬기 줄 (HTML syncNoiseBtn · syncLockRow · upSync 의 글). size = 4K 버튼을 둘 그림의 크기와 비율 (없으면 4K 버튼 없음),
  * upBusy = 이 그림을 4K로 키우는 중.
  */
+type BaeToolBusy = { what: string; step: string };
 export function toolsView(q: {
-  variant: BaeVariant; hasLock: boolean; moved: number; noiseSec: number | null | undefined; note: string; busy?: { what: 'noise' | 'lock'; step: string }; away: boolean;
+  variant: BaeVariant; hasLock: boolean; moved: number; noiseSec: number | null | undefined; note: string; busy?: BaeToolBusy; away: boolean;
   size?: { w: number; h: number; ratio: string | null } | null; upBusy?: boolean;
 }): BaeResultToolsView {
   const nt = baeNoiseText(q.variant.noise, q.noiseSec);
@@ -167,15 +170,49 @@ function drawOpts(): BaeDrawOptsView {
   };
 }
 /** 재료 창이 그 그림 때와 다르다는 알림 (고치면 지금 재료 창에 있는 것으로 그린다) */
-const matchNote = (m: BaeDraftMatch | null): BaeMendView['note'] => (
+const matchNote = (m: BaeDraftMatch | null): BaeFixView['note'] => (
   m === null ? { tone: 'info', text: '재료 창이 이 그림 때와 같은지 보는 중이에요.' }
     : m === 'empty' ? { tone: 'warn', text: '재료 창이 비어 있어요. 이 그림의 러프를 재료 창에 다시 넣어야 고칠 수 있어요.' }
       : m === 'differs' ? { tone: 'warn', text: '재료 창의 러프나 설명이 이 그림 때와 달라요. 고치면 지금 재료 창에 있는 것으로 다시 그려요.' } : null);
 /** 재료를 다 견주기 전이거나 비었으면 누르지 못한다 (무엇으로 그려질지 모르는 채 돈을 쓰지 않게) */
 const matchBlocks = (m: BaeDraftMatch | null) => m === null || m === 'empty';
-/** 찍고 적은 것으로 주문서를 고치고 이어서 그리기 (단추 한 번). busy = 지금 못 하는 까닭 (다른 그림을 그리는 중) */
-const mendView = (m: BaeDraftMatch | null, u: BaeUsual, busy = ''): BaeMendView => (
-  { cost: bothCostText(u), note: busy ? { tone: 'info', text: '지금 그리는 그림이 끝나면 고칠 수 있어요.' } : matchNote(m), blocked: matchBlocks(m) || !!busy, opts: drawOpts() });
+interface FixLook { rows: readonly BaeJob[]; rate: number; usual: BaeUsual; /** 지금 고칠 수 없는 까닭 ('' = 없음) */ busy: string }
+/** 고치기 칸 (설계 5.3). 보이는 것과 단추가 하는 일이 같은 계획(fixPlanOf)에서 나온다. */
+export function fixViewOf(t: BaeFixTarget, q: FixLook): BaeFixView {
+  const p = fixPlanOf(t); const { review, reviewFirst, starting, pick, setReviewFirst, rewrite, carryIn } = useBaeFix.getState();
+  const look = p.route.by === 'picture'; const bare = !look && !baeBoard().hasContent(); const opts = drawOpts();
+  const say = (tone: 'info' | 'warn', text: string) => ({ tone, text });
+  return {
+    scope: p.scope, why: p.why, warn: p.warn,
+    note: q.busy ? say('info', q.busy) : bare ? say('warn', '러프가 비어 있어요. 러프를 다시 그리거나 넣어 주세요.')
+      : look && t.away ? say('info', '이 PC 에 원본이 없어서 미리보기(긴 변 1600)로 고쳐요.') : p.route.note ? say('info', p.route.note) : null,
+    go: { ...p.ready, ok: p.ready.ok && !q.busy && !starting && !bare },
+    cost: look ? lookCost(t, q) : reviewFirst ? orderCost(q.usual) : bothCostText(q.usual),
+    first: reviewFirst, brief: look && review === t.key ? fixBrief(t, p) : null, carried: p.route.carry === 'request' ? fixCarried(t) : [],
+    opts: look ? { ...opts, tiers: [], hint: '' } : opts,
+    onScope: (s) => pick(t.key, s), onFirst: setReviewFirst, onRewrite: rewrite, onCarryIn: () => carryIn(t),
+  };
+}
+/** 지금 그림을 보고 고치는 값. 같은 크기 · 품질 · 모델로 고친 내 기록이 셋 모이기 전에는 '2048×1152 · 높음'에서 재 본 값에 견줘 말한다. */
+function lookCost(t: BaeFixTarget, q: FixLook): string {
+  const { quality, imageModel } = useBaeMake.getState(); const area = t.w * t.h; const big = area / (2048 * 1152);
+  const mine = mendUsual(q.rows, { area, quality, model: imageModel ?? teamImageModel().model }, q.rate); const c = mine ?? BAE_MEASURED.mend; const won = wonText(c.won);
+  if (!mine && (big > 1.1 || quality === 'xhigh' || quality === 'max')) return `${won}보다 더 들어요`;
+  if (!mine && (big < 0.9 || quality !== 'high')) return `${won}보다 덜 들어요`;
+  return `${won} · ${aboutText(c.sec)}`;
+}
+/** 고친 그림이 어떻게 됐나. 지금 작업이든 기록이든 같은 말이다. away = 이 PC 에 원본이 없다 */
+function fixedView(o: { jobId: string; edit: BaeEditRecord | null; variant: BaeVariant; inset: { inside: number; outside: number } | null; heard: string; away: boolean; record: boolean }): BaeFixedView | null {
+  const { jobId, edit, variant: v, inset, heard, away } = o; if (!edit) return null;
+  const { busy: doing, insetFail, insetNow, toggleInset } = useBaeTools.getState(); const busy = doing[jobId]?.what === 'inset';
+  if (edit.by === 'picture' && edit.scope === 'marks' && !inset) {
+    return { title: busy ? '표시한 곳만 이어 붙이는 중이에요' : '아직 이어 붙이지 않은 그림이에요', text: '새로 그린 그림 전체가 보여요. 표시 밖도 조금 달라요.', heard, swap: null,
+      why: busy ? '' : away ? '이 PC 에 원본이 없어요. 만든 PC 에서 열면 표시한 곳만 이어 붙여요.' : insetFail[jobId] ?? '표시한 곳만 이어 붙이기 전에 멈췄어요.', inset: away ? null : { busy, onGo: () => { void insetNow(jobId, edit); } } };
+  }
+  const text = !inset ? '' : !v.alt ? '새로 그린 그림 전체예요. 표시 밖도 조금 달라요.' : v.noise ? '노이즈도 지워서 표시 밖도 조금 달라요.'
+    : inset.inside < 1 ? '표시한 곳이 거의 달라지지 않았어요. 어떻게 바꿀지 더 또렷하게 적어 보세요.' : `표시 밖은 ${inset.outside}% 바뀌었어요`;
+  return { title: o.record ? '고친 그림이에요' : '다 고쳤어요', text, heard, why: '', inset: null, swap: inset && !away ? { on: v.alt, busy, onSwap: () => { void toggleInset({ jobId, variant: v, hasLock: false }); } } : null };
+}
 
 /** 지금 작업의 주문서 (작업대, 2026-11-18). 주문서가 없으면 null. */
 export function activeOrderPane(j: BaeActiveJob, seconds: number, usual: BaeUsual): BaeOrderPaneView | null {
@@ -264,8 +301,8 @@ export function benchUsual(rows: readonly BaeJob[], rate: number): BaeUsual {
 }
 
 export interface BenchLook {
-  rate: number; usual: BaeUsual; seconds: number;
-  toolBusy?: { what: 'noise' | 'lock'; step: string }; upBusy?: boolean;
+  rate: number; usual: BaeUsual; seconds: number; rows: readonly BaeJob[];
+  toolBusy?: BaeToolBusy; upBusy?: boolean;
   /** 다 그린 그림에서 고치기를 연 길 (null = 안 열었다) */
   fix: 'button' | 'picture' | null;
   review: BaeReviewView | null;
@@ -274,29 +311,31 @@ export interface BenchLook {
 export function activeBench(q: BenchLook): BaeBenchView {
   const s = useBaeMake.getState(); const j = s.job!; const a = j.angle ?? null; const r = j.phase === 'done' ? j.result : null;
   // 이어서 그리는 동안에는 주문서와 그림이 한 걸음이다 (사이에 주문서 칸이 비치지 않게)
-  const going = !!j.going && (j.phase === 'revising' || j.phase === 'ordered');
+  const going = !!j.going && (j.phase === 'ordering' || j.phase === 'revising' || j.phase === 'ordered');
   const stage = benchStage({ job: { phase: going ? 'drawing' : j.phase, edit: j.edit, revising: true }, fixing: !!q.fix, record: false });
   const waiting = stage === 'ordering' || stage === 'revising' || stage === 'drawing' || stage === 'mending';
   const wait = waiting || r ? activeWait(j, q.seconds, q.rate) : null;
+  const fixed = r ? fixedView({ jobId: j.id, edit: j.edit, variant: r.variant, inset: r.inset, heard: r.heard, away: false, record: false }) : null;
   const sheets = activeSheets(j); const first = sheets[0]?.id === 'first' ? sheets[0].src : null;
   const pic: BaePictureView = {
     id: j.id, aspect: r?.w && r.h ? pictureAspect(r.w, r.h) : pictureAspect(j.size[0], j.size[1]),
     alt: r ? (a ? '다른 각도로 그린 그림' : '만든 배경 그림') : j.partials.length ? '그리는 중인 그림' : j.fix ? '고치기 전 그림' : a ? '보낸 밑그림' : '러프',
     sheets, under: j.fix ? '고치기 전' : a ? '밑그림' : '러프',
     strip: first ? stripCells({ first, firstLabel: j.fix ? '고치기 전' : a ? '보낸 밑그림' : '러프', partials: j.partials, result: r?.url ?? null }) : [],
-    waiting, still: !!r, canMark: !a,
-    words: wait && (waiting || stage === 'done') ? waitWords(wait) : [],
+    waiting, still: !!r, canMark: true,
+    words: wait && (waiting || (stage === 'done' && !fixed?.why)) ? waitWords(wait) : [],
     clock: wait ? clockText(wait, q.usual) : j.orderSec != null ? `주문서 ${tookText(j.orderSec)}` : '',
     facts: r ? [{ k: '크기', v: `${r.w}×${r.h}` }] : [],
   };
   return {
-    id: j.id, title: a ? '다른 각도 ' + a.label : baeTitleOf(s.request), kindLabel: a ? '다른 각도 ' + a.label : KIND_LABEL[j.kind], when: whenText(j.createdAt), stage, by: q.fix ?? 'auto',
+    id: j.id, title: a ? '다른 각도 ' + a.label : j.summary ? baeLabelOf(j.summary) : baeTitleOf(s.request), kindLabel: a ? '다른 각도 ' + a.label : KIND_LABEL[j.kind], when: whenText(j.createdAt), stage, by: q.fix ?? 'auto',
     mat: a ? angleMaterials({ id: j.id, rough: a.rough, refs: a.refs, line: a.line, label: a.label }) : activeMaterials(j),
     matAct: a ? '각도 다시 맞추기' : '재료 바꿔 다시 그리기', pic,
     tools: r ? toolsView({ variant: r.variant, hasLock: !a && r.hasLock, moved: a ? 0 : r.moved, noiseSec: r.noiseSec, note: r.note, busy: q.toolBusy, away: false,
       size: { w: r.w, h: r.h, ratio: a ? null : s.ratio }, upBusy: q.upBusy }) : null,
     read: a ? { summary: angleOrderText(a.memo), notes: [] } : null, orderPane: activeOrderPane(j, q.seconds, q.usual),
-    edit: stage === 'mending' || (j.fix && !r) ? j.edit : null, mend: r && !a ? mendView(baeDraftVsActive(j), q.usual) : null, auto: stage === 'ordering' || stage === 'ordered' ? autoView(q.usual) : null,
+    edit: stage === 'mending' || (j.fix && !r) ? j.edit : null, mend: r ? fixViewOf(fixTargetOfActive(j), { ...q, busy: '' }) : null, fixed, rewind: stage === 'ordered' && j.fix?.back !== undefined,
+    auto: !j.fix && (stage === 'ordering' || stage === 'ordered') ? autoView(q.usual) : null,
     review: q.review, failed: mendFail(j.id) ?? activeFail(j, q.usual),
   };
 }
@@ -334,7 +373,7 @@ export function nowText(j: BaeActiveJob): string {
     case 'revising': return '주문서 고치는 중';
     case 'ordered': return '주문서가 다 됐어요';
     case 'drawing': return j.finishing ?? (j.angle?.memo === 'reading' ? 'PD가 메모 읽는 중' : j.edit ? '고쳐 그리는 중' : '그리는 중');
-    case 'done': return '그림이 다 됐어요';
+    case 'done': return j.edit?.by === 'picture' && j.edit.scope === 'marks' && !j.result?.inset ? '이어 붙이지 못했어요' : j.edit ? '다 고쳤어요' : '그림이 다 됐어요';
     case 'stopped': return '그만뒀어요';
     case 'order-failed': return '주문서를 만들지 못했어요';
     default: return '그림을 만들지 못했어요';
@@ -342,6 +381,7 @@ export function nowText(j: BaeActiveJob): string {
 }
 
 /** 기록 한 건 (서버 줄) → 작업대 · 한 건 보기. localResult = 이 PC 원본 (있으면 미리보기보다 먼저). */
+const byPicture = (j: BaeJob) => j.summary.edit?.by === 'picture';
 export function recordMaterials(j: BaeJob): BaeMaterialsView {
   const sm = j.summary;
   if (j.kind === 'angle' && sm.angle) {
@@ -349,8 +389,10 @@ export function recordMaterials(j: BaeJob): BaeMaterialsView {
     return angleMaterials({ id: j.id, rough: j.images.rough ?? null, roughNotes: j.images.roughNotes ?? null, refs: j.images.refs ?? [], line: a.line, label: a.label, kind: a.kind,
       memoN: a.memo?.n, unseen: a.unseen?.all ?? null });
   }
+  // 그림을 보고 고친 기록이 보낸 첫 그림은 고치기 전 그림이다 (표시한 것이 있으면 표시한 그림도)
+  const [was, noted] = byPicture(j) ? ['고치기 전 그림', '고치기 전 그림과 표시'] : ['러프', '러프와 빨간 메모'];
   return {
-    rough: j.images.rough || j.images.roughNotes ? { src: (j.images.roughNotes ?? j.images.rough)!, alt: '러프', name: j.images.roughNotes ? '러프와 빨간 메모' : '러프', sub: '' } : null,
+    rough: j.images.rough || j.images.roughNotes ? { src: (j.images.roughNotes ?? j.images.rough)!, alt: was, name: j.images.roughNotes ? noted : was, sub: '' } : null,
     refs: (j.images.refs ?? []).map((src, i) => ({ id: `${j.id}-${i}`, src, alt: '레퍼런스', note: sm.refNotes?.[i] ?? '' })),
     refMax: 4,
     bases: (j.images.bases ?? []).map((src, i) => ({ id: `${j.id}-b${i}`, src, alt: `기준 배경 ${i + 1}`, note: sm.base?.notes?.[i] ?? '' })),
@@ -379,7 +421,7 @@ export function recordResultFacts(j: BaeJob, rate: number): BaeFactView[] {
     .filter((x): x is BaeFactView => !!x);
 }
 /** 기록 한 건의 다듬기 줄. 이 PC 원본이 없으면 away (색 맞춤은 못 바꾸고, 노이즈 제거 · 4K 는 미리보기로 창을 연다). 실패 · 진행 중이면 null. */
-export function recordTools(j: BaeJob, localResult: string | null, busy?: { what: 'noise' | 'lock'; step: string }, upBusy = false): BaeResultToolsView | null {
+export function recordTools(j: BaeJob, localResult: string | null, busy?: BaeToolBusy, upBusy = false): BaeResultToolsView | null {
   if (j.status !== 'done' || j.kind === 'layers') return null;   // 레이어 작업의 그림은 나눈 원래 그림이라 다듬지 않는다
   const f = j.result.finish;
   return toolsView({ variant: baeJobVariant(j), hasLock: baeJobHasLock(j) && !!localResult, moved: f?.lock?.moved ?? 0, noiseSec: f?.noise?.sec, note: f?.note ?? '', busy, away: !localResult,
@@ -402,24 +444,28 @@ const recordTitle = (j: BaeJob) => j.name || recordDesc(j);
 /** 기록의 제목 (붙인 이름, 없으면 설명 · '다른 각도 오른쪽 45°' · '레이어: 파일 이름'). */
 export const baeRecordTitle = recordTitle;
 /** 작업대 — 기록에서 고른 그림. mine = 내가 만든 것 (고칠 곳 찍기 · 검수는 만든 사람만). */
-export function recordBench(j: BaeJob, rate: number, localResult: string | null, q: { mine: boolean; usual: BaeUsual; toolBusy?: { what: 'noise' | 'lock'; step: string }; upBusy?: boolean; edit?: BaeRecordEdit }): BaeBenchView {
+export function recordBench(j: BaeJob, rate: number, localResult: string | null, q: { mine: boolean; usual: BaeUsual; rows: readonly BaeJob[]; /** 이 PC 에 원본이 없는 것을 확인했다 */ away: boolean; toolBusy?: BaeToolBusy; upBusy?: boolean; edit?: BaeRecordEdit }): BaeBenchView {
   const sm = j.summary; const angle = j.kind === 'angle' && sm.angle ? sm.angle : null; const done = j.status === 'done';
-  const src = done ? localResult ?? j.images.result ?? null : null; const canFix = q.mine && !!src && !baeRecordReviseBlock(j);
+  const src = done ? localResult ?? j.images.result ?? null : null; const canFix = q.mine && !!src && j.kind !== 'layers' && j.kind !== 'upscale';
   // 기울인 컷의 저장된 러프는 수평으로 돌린 것이라 완성 그림과 틀이 다르다: 겹치지 않는다
-  const first = sm.tilt ? null : j.images.rough ?? null; const size = sm.size;
+  const mended = byPicture(j); const seen = mended || !!angle;   // 밑에 있는 것이 러프가 아니라 그림이다
+  const first = sm.tilt && !mended ? null : j.images.rough ?? null; const size = sm.size;
   const pic: BaePictureView = {
     id: j.id, aspect: j.result.w && j.result.h ? pictureAspect(j.result.w, j.result.h) : size?.[0] && size[1] ? pictureAspect(size[0], size[1]) : 16 / 9, alt: src ? '만든 배경 그림' : angle ? '보낸 밑그림' : '러프',
-    sheets: [...(first ? [{ id: 'first', src: first, kind: angle ? 'picture' as const : 'rough' as const }] : []), ...(src ? [{ id: 'done', src, kind: 'picture' as const }] : [])],
-    under: angle ? '밑그림' : '러프', strip: first && src ? stripCells({ first, firstLabel: angle ? '보낸 밑그림' : '러프', partials: [], result: src }) : [],
+    sheets: [...(first ? [{ id: 'first', src: first, kind: seen ? 'picture' as const : 'rough' as const }] : []), ...(src ? [{ id: 'done', src, kind: 'picture' as const }] : [])],
+    under: mended ? '고치기 전' : angle ? '밑그림' : '러프', strip: first && src ? stripCells({ first, firstLabel: mended ? '고치기 전' : angle ? '보낸 밑그림' : '러프', partials: [], result: src }) : [],
     waiting: false, still: true, canMark: canFix, words: [], clock: '', facts: src ? recordResultFacts(j, rate) : [],
   };
+  const act = mended ? '' : '재료 창 열기';   // 고치기는 고치던 그림에서 다시 누른다
   return {
     id: j.id, title: recordTitle(j), kindLabel: angle?.label ? `다른 각도 ${angle.label}` : KIND_LABEL[j.kind], when: whenText(j.createdAt), stage: 'record', by: 'auto',
     mat: recordMaterials(j), matAct: '', pic, tools: src ? recordTools(j, localResult, q.toolBusy, q.upBusy) : null,
-    read: angle ? { summary: angleOrderText(angle.memo), notes: j.pd?.notesKo ?? [] } : null, orderPane: recordOrderPane(j, q.edit), edit: null, mend: canFix ? mendView(q.edit?.match ?? null, q.usual, baeRecordEditBlock(j)) : null, auto: null,
+    read: angle ? { summary: angleOrderText(angle.memo), notes: j.pd?.notesKo ?? [] } : null, orderPane: recordOrderPane(j, q.edit), edit: null,
+    mend: canFix ? fixViewOf({ ...fixTargetOfRecord(j, localResult), away: q.away }, { rows: q.rows, rate, usual: q.usual, busy: baeBusyBlock() && '지금 그리는 그림이 끝나면 고칠 수 있어요.' }) : null,
+    fixed: src ? fixedView({ jobId: j.id, edit: sm.edit ?? null, variant: baeJobVariant(j), inset: j.result.finish?.inset ?? null, heard: sm.edit?.heard ?? '', away: q.away || !q.mine, record: true }) : null, rewind: false, auto: null,
     review: q.mine && done ? reviewOf(j) : null,
-    failed: mendFail(j.id) ?? (j.status === 'failed' ? { title: '그림을 만들지 못했어요', text: j.result.error ?? '', act: '재료 창 열기', hint: '' }
-      : j.status === 'stopped' ? { title: '그만뒀어요', text: stopWhy(j.result.error), act: '재료 창 열기', hint: '' } : null),
+    failed: mendFail(j.id) ?? (j.status === 'failed' ? { title: mended ? '고쳐 그리지 못했어요' : '그림을 만들지 못했어요', text: j.result.error ?? '', act, hint: '' }
+      : j.status === 'stopped' ? { title: '그만뒀어요', text: stopWhy(j.result.error), act, hint: '' } : null),
   };
 }
 export function reviewOf(j: BaeJob): BaeReviewView {
@@ -461,7 +507,7 @@ export function stampPanelView(j: BaeJob, history: BaeStampEvent[] | undefined, 
   };
 }
 export function jobViewProps(j: BaeJob, rate: number, localResult: string | null, extra: Pick<BaeJobViewProps, 'backLabel' | 'onBack' | 'review' | 'onSave' | 'onNoise' | 'onLock' | 'onUpscale' | 'onUseBase' | 'onLayers' | 'onAngle' | 'onShowPsd'>,
-  busy?: { what: 'noise' | 'lock'; step: string }, upBusy = false): BaeJobViewProps {
+  busy?: BaeToolBusy, upBusy = false): BaeJobViewProps {
   const pd = j.pd;
   const src = localResult ?? j.images.result ?? null;
   return {

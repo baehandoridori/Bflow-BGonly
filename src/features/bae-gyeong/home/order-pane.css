@@ -69,9 +69,20 @@
 /* 크기 · 품질 · 그림 모델 · 그림 만들기 (크기 글자 '보통 · 2048×1152'가 잘리지 않게 크기는 한 줄을 다 쓴다) */
 .bae-op-opts { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 8px; }
 .bae-op-opt { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.bae-op-opt:first-child { grid-column: 1 / -1; }
+.bae-op-opt:first-child:nth-last-child(3) { grid-column: 1 / -1; }   /* 고칠 때는 크기 칸이 없다 (지금 그림의 크기) */
 .bae-btn.bae-op-go { flex-wrap: wrap; justify-content: center; gap: 0 10px; width: 100%; height: auto; min-height: 46px; padding-block: 6px; font-size: 0.9375rem; line-height: 1.35; }
 .bae-op-cost { font-size: 0.75rem; font-weight: 500; opacity: 0.88; }
+
+/* 고쳐 그리기: 어디까지 · 보낼 말 · 앞서 적은 말 */
+.bae-fx { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.bae-fx > p { margin: 0; }
+.bae-fx > .bw-switch { align-self: flex-start; }
+.bae-fx-brief { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 10px 12px; border-radius: 8px; list-style: none; background: rgb(var(--color-bg-primary)); font-size: 0.8125rem; line-height: 1.6; overflow-wrap: anywhere; }
+.bae-fx-carry { flex-wrap: wrap; align-items: flex-start; }
+.bae-fx-carry > div { flex: 1 1 180px; min-width: 0; }
+.bae-fx-carry p, .bae-fx-carry ul { margin: 0; }
+.bae-fx-carry ul { padding-left: 16px; list-style: disc; overflow-wrap: anywhere; }
+.bae-fx-carry > .bae-btn { margin-left: 22px; }
 
 @keyframes bae-op-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 

@@ -1,4 +1,5 @@
 /** 작업대가 이 PC 에 기억하는 스위치 (설계 5.1 · 5.2). 못 읽거나 깨졌으면 처음 값. */
+import type { BaeFixScope } from '../../../shared/bae/edit/scope.ts';
 import { BAE_AFTER_FIRST, type BaeAfterPick } from './afterSteps.ts';
 
 export interface BenchPrefs {
@@ -10,12 +11,17 @@ export interface BenchPrefs {
   after: BaeAfterPick;
   /** 종이를 손으로 들춰 봤다 (다시 저절로 들추지 않는다) */
   lifted: boolean;
+  /** 고칠 때 어디까지 (설계 5.3). 마지막에 고른 것을 다음에도 쓴다 */
+  scope: BaeFixScope;
+  /** 고쳐 그리기 전에 무엇을 부탁하는지 먼저 본다 */
+  reviewFirst: boolean;
 }
-const FIRST: BenchPrefs = { matOpen: null, autoDraw: false, after: BAE_AFTER_FIRST, lifted: false };
+const FIRST: BenchPrefs = { matOpen: null, autoDraw: false, after: BAE_AFTER_FIRST, lifted: false, scope: 'marks', reviewFirst: false };
 
 const flag = (v: unknown) => (typeof v === 'boolean' ? v : undefined);
 const READ: { [K in keyof BenchPrefs]: (v: unknown) => BenchPrefs[K] | undefined } = {
-  matOpen: flag, autoDraw: flag, lifted: flag,
+  matOpen: flag, autoDraw: flag, lifted: flag, reviewFirst: flag,
+  scope: (v) => (v === 'marks' || v === 'all' ? v : undefined),
   after: (v) => {
     const p = v as Partial<BaeAfterPick> | null;
     return p && [p.noise, p.upscale, p.save].every((x) => typeof x === 'boolean') ? { noise: p.noise!, upscale: p.upscale!, save: p.save! } : undefined;
