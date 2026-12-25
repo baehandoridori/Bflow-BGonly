@@ -42,6 +42,16 @@ export function baeAncestors(id: string, byId: ReadonlyMap<string, BaeLineJob>):
   return out;
 }
 
+/** 자기 것 → 기준 → 그 기준의 기준 … 으로 올라가며 처음 적힌 값. */
+function upLine<T>(id: string, byId: ReadonlyMap<string, BaeLineJob>, read: (j: BaeLineJob) => T | null | undefined): T | null {
+  for (const at of [id, ...baeAncestors(id, byId)]) { const j = byId.get(at); const v = j ? read(j) : null; if (v) return v; }
+  return null;
+}
+/** 장소 이름: 고친 그림이나 다른 각도에는 안 적혀 있어도, 나온 그림에 적은 이름을 그대로 쓴다. */
+export const baePlaceNameOf = (id: string, byId: ReadonlyMap<string, BaeLineJob>): string | null => upLine(id, byId, (j) => j.summary?.placeName?.trim());
+/** 시간대 id ('day' …) */
+export const baeTimeOf = (id: string, byId: ReadonlyMap<string, BaeLineJob>): string | null => upLine(id, byId, (j) => j.summary?.time);
+
 /** 고친 순서의 한 장. n = 몇 번째 고친 그림인지 (0 = 고친 그림이 아닌 첫 그림), from = 바로 앞이 아닌 그림에서 갈라졌으면 그 번호 */
 export interface BaeEditStep { job: BaeJob; n: number; from: number | null }
 /** 이 그림이 든 고친 순서: 부모를 따라 첫 그림까지 올라가고, 거기서 고쳐 나간 그림들을 만든 때 순서로 늘어놓는다. */
