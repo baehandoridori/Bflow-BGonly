@@ -276,7 +276,20 @@ export class AngleController {
       }
     }
   }
-  retry() { this.waitS.retry = false; this.key = ''; void this.load(); }
+  retry() {
+    this.waitS.retry = false;
+    if (this.S) { if (this.wake()) { this.wait(false); this.layout(); this.sync(); } return; }   // 그래픽만 멈췄다: 카메라 · 더한 그림 · 칠한 것은 그대로
+    this.key = ''; void this.load();
+  }
+  private sceneKey() { return this.key + '|' + this.kind + '|' + this.hfov; }
+  private exList() { return this.exReady().map((e) => ({ key: e.key + '#' + e.gen, S: e.S as AngleSet, img: e.img as HTMLImageElement, pose: e.pose })); }
+  /** 그래픽 문맥을 잃으면 판이 빈다 (그대로 그리면 온통 회색이고, 그것을 보내면 돈만 든다). 그리기 전에 지금 장면을 다시 올린다. 다시 얻지 못하면 알리고 false. */
+  private wake(): boolean {
+    if (!this.S) return false;
+    if (this.gl.ready() && this.gl.count()) return true;
+    try { this.gl.setScene(this.sceneKey(), this.S, this.img as HTMLImageElement); this.gl.setExtras(this.exList()); return true; }
+    catch (e) { this.wait(true, '입체 판이 멈췄어요', '그래픽 기능이 꺼졌다가 다시 켜지지 않았어요. 다시 해 보거나, 창을 닫았다가 열어 주세요.'); this.waitS.retry = true; this.emit(); return false; }
+  }
   private clear() {
     const els = this.els; if (els) for (const c of [els.plan, els.planUi, els.view, els.paint, els.note]) (c.getContext('2d') as CanvasRenderingContext2D | null)?.clearRect(0, 0, c.width, c.height);
     this.waitS.retry = false; this.info(''); this.estS = ''; this.emit();
@@ -284,7 +297,7 @@ export class AngleController {
   private build(cam0: { pos: number[]; target: number[]; preset?: AnglePreset | null; shift?: number[] | null } | null) {
     const dp = angleMemory.depth.get(this.key) as AngleDepth, t = this.t as AngleTarget;
     this.S = ANG.build(dp.disp, dp.dw, dp.dh, t.w, t.h, { kind: this.kind, hfov: this.hfov }); this.P = ANG.presets(this.S);
-    try { this.gl.setScene(this.key + '|' + this.kind + '|' + this.hfov, this.S, this.img as HTMLImageElement); }
+    try { this.gl.setScene(this.sceneKey(), this.S, this.img as HTMLImageElement); }
     catch (e) { this.wait(true, '이 PC에서는 입체 판을 그릴 수 없어요', '그래픽 기능(WebGL2)을 쓸 수 없어요. 앱을 다시 실행해 주세요.'); this.S = null; return; }
     const S = this.S, hi = ANG.yHigh(S) + S.camH; this.heightMax = Math.max(0.5, Math.floor(hi * 20) / 20);
     this.stay(); this.cam = this.P.orig; if (cam0) this.applyCam(cam0); this.settle();
@@ -328,14 +341,14 @@ export class AngleController {
     const want = this.mapFits(this.B0) ? this.B0 : this.mapFits(this.B) ? this.B : ANG.birdView(this.S, c.width, c.height, this.mapPts());
     if (want !== this.B) { this.B = want; this.renderMap(); }
   }
-  private renderMap() { if (this.S && this.B && this.els) this.gl.copy(this.B, { cull: true, zCut: this.S.ZMAX * 0.97, bg: MAPBG, mip: true, all: true }, this.els.plan); }
+  private renderMap() { if (this.S && this.B && this.els && this.wake()) this.gl.copy(this.B, { cull: true, zCut: this.S.ZMAX * 0.97, bg: MAPBG, mip: true, all: true }, this.els.plan); }
   private draw() { cancelAnimationFrame(this.raf); this.raf = requestAnimationFrame(() => { this.mapCheck(); this.drawView(); this.drawMap(); }); }
   /** 그림 하나를 바로 다시 그린다 (시험 · 화면 찍기용: 다음 그림틀을 기다리지 않고). */
   flush() { cancelAnimationFrame(this.raf); this.mapCheck(); this.drawView(); this.drawMap(); }
   // v0.4.7 투시만 바꾸기: the vanishing point (red circle) and the horizon (red line) over the B view
   vpTo(sx: number, sy: number) { if (this.S && !this.drawing) this.set(ANG.vpCam(this.S, [sx, sy])); }
   private drawView() {
-    if (!this.S || !this.cam || !this.els) return; const c = this.els.view;
+    if (!this.S || !this.cam || !this.els || !this.wake()) return; const c = this.els.view;
     try { this.gl.copy(ANG.camView(this.S, this.cam, c.width, c.height), { bg: GREY, mip: true, merge: this.gl.count() > 1, cull: true, under: true }, c); }
     catch (e) { this.exFail(); this.gl.copy(ANG.camView(this.S, this.cam, c.width, c.height), { bg: GREY, mip: true, cull: true, under: true }, c); }
   }
@@ -387,6 +400,7 @@ export class AngleController {
   measureNow() {
     if (this.unseenT) { clearTimeout(this.unseenT); this.unseenT = 0; }
     if (!this.S || !this.cam || !this.t) return; if (this.same) { this.gap = 0; this.gapMore = ''; this.emit(); return; }
+    if (!this.wake()) return;
     const w = 192, h = Math.max(24, Math.round(192 * this.t.h / this.t.w)), V = ANG.camView(this.S, this.cam, w, h);
     try { this.unseen = this.gl.unseen(V, undefined, true, true); } catch (e) { this.unseen = null; }
     try { this.sh = this.exReady().length ? { n: this.gl.count(), by: this.gl.shares(V, true, true).by } : null; } catch (e) { this.sh = null; }
@@ -623,10 +637,10 @@ export class AngleController {
   }
   private exSync(quiet?: boolean) {
     if (!this.S) return;
-    const xs = this.exReady(), ps = this.ex.filter((e) => e.status === 'ready' && !!e.S).map((e) => e.pose.pos);   // v0.4.8: B may go where the added pictures' cameras stand (꺼 둔 것도: 켜고 끄는 동안 카메라가 밀리지 않게)
+    const ps = this.ex.filter((e) => e.status === 'ready' && !!e.S).map((e) => e.pose.pos);   // v0.4.8: B may go where the added pictures' cameras stand (꺼 둔 것도: 켜고 끄는 동안 카메라가 밀리지 않게)
     this.S.ext = ps.length ? { xmin: Math.min(...ps.map((p) => p[0])) - 0.3, xmax: Math.max(...ps.map((p) => p[0])) + 0.3, zmax: Math.max(...ps.map((p) => p[2])) } : null;
     if (this.cam && !this.cam.preset) this.cam = ANG.fixCam(this.S, this.cam);
-    try { this.gl.setExtras(xs.map((e) => ({ key: e.key + '#' + e.gen, S: e.S as AngleSet, img: e.img as HTMLImageElement, pose: e.pose }))); }
+    try { this.gl.setExtras(this.exList()); }
     catch (err) { this.exFail(); return; }
     if (!quiet) { this.renderMap(); this.draw(); }
   }
@@ -784,6 +798,7 @@ export class AngleController {
     if (!this.S || !this.cam || this.drawing || !this.t || !this.img) return null;
     if (this.goal) this.set(this.goal);   // 날아가는 중에 누르면 가려던 자리를 그린다
     if (ANG.isSame(this.S, this.cam)) { this.info('카메라가 원래 자리예요. 그림을 잡고 끌거나 빠른 각도를 골라 주세요', 'err'); this.emit(); return null; }
+    if (!this.wake()) return null;
     this.noteCommit();
     const S = this.S, cam = this.cam, t = this.t, img = this.img, dp = angleMemory.depth.get(this.key), size = angleOutSize(t, this.host.tier ?? 'm'), exs = this.exReady(), strokes = this.paint.strokes.slice(), notes = this.paint.notes.map((n) => { const o = Object.assign({}, n); delete o._editing; return o as AngleNote; });
     this.drawing = true; this.sync(); this.paintToolSet('');
