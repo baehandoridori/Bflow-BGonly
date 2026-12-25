@@ -19,7 +19,7 @@ import { HoldButton } from './HoldButton';
 import { LookBar } from './LookBar';
 import { CompareView } from './looks/CompareView';
 import { DiffView, useDiff } from './looks/DiffView';
-import type { BaeLook } from './looks/looks';
+import { lookWords, type BaeLook } from './looks/looks';
 import { ROUGH_PEN, RoughKnobs, RoughView } from './looks/RoughView';
 import { moreItems } from './menuItems';
 import { PictureMenu } from './PictureMenu';
@@ -56,9 +56,10 @@ export function PictureCard({ p, looks, stage, box, boxRef, book, fixed, openId,
   const below = !!now && now.id !== p.sheets[0].id;   // 밑에 비춰 볼 그림이 있다
 
   // ── 보는 법: 막 고친 그림은 앞뒤 비교로 열리고, 고치기로 넘어가면 다시 그림으로 ──
-  const bar = !!tools && !p.waiting; const [look, setLook] = useState<BaeLook>(() => (still && stage === 'done' && looks.before ? 'compare' : 'fix'));
-  const at: BaeLook = !bar || (look === 'rough' ? !looks.under : look !== 'fix' && !looks.before) ? 'fix' : look;
-  const mended = bar && !still && stage === 'done' && !!looks.before; const touched = useRef(false);
+  const { canDiff } = lookWords(looks.before);   // 앞 그림이 고치기 전 그림이다 (다른 각도의 밑그림이 아니라)
+  const bar = !!tools && !p.waiting; const [look, setLook] = useState<BaeLook>(() => (still && stage === 'done' && canDiff ? 'compare' : 'fix'));
+  const at: BaeLook = !bar || (look === 'rough' ? !looks.under : look === 'diff' ? !canDiff : look === 'compare' && !looks.before) ? 'fix' : look;
+  const mended = bar && !still && stage === 'done' && canDiff; const touched = useRef(false);
   useEffect(() => {
     if (!mended || touched.current) return undefined;
     const t = window.setTimeout(() => { touched.current = true; setLook('compare'); }, reduce ? 0 : COMPARE_AFTER_MS);
@@ -121,7 +122,7 @@ export function PictureCard({ p, looks, stage, box, boxRef, book, fixed, openId,
         ) : null}
         {bar && !open ? (
           <div className="bae-pic-say">
-            {at === 'compare' ? <p className="bae-hint">그림을 좌우로 끌어요. 왼쪽이 앞 그림이에요.</p> : at === 'rough' ? <RoughKnobs v={looks.under!} pen={pen} onPen={setPen} />
+            {at === 'compare' ? <p className="bae-hint">{lookWords(looks.before).compare}.</p> : at === 'rough' ? <RoughKnobs v={looks.under!} pen={pen} onPen={setPen} />
               : at === 'diff' ? <p className="bae-hint bae-num" role="status">{diff.say}</p>
               : <>{p.words.length ? <WaitWords words={p.words} calm={reduce} /> : null}<InlineFacts facts={p.facts} />{p.clock ? <span className="bae-pic-clock bae-num">{p.clock}</span> : null}</>}
           </div>

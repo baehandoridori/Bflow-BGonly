@@ -451,7 +451,9 @@ export class AngleController {
   /** 빠른 각도로 날아간다 */
   fly(p: AnglePreset) { if (this.P && this.S && !this.drawing) this.flyTo(p === 'vp' ? ANG.vpCam(this.S, [0, 0]) : this.P[p]); }
   setDragMode(m: AngleDragMode) {
-    if (this.drawing || m === this.mode) return;
+    if (this.drawing) return;
+    if (this.paint.tool) this.paintToolSet('');   // 카메라로 돌아간다
+    if (m === this.mode) return;
     if (m !== 'vp') this.plain = m;
     if (!this.S) { this.mode = this.plain; this.emit(); return; }
     if (m === 'vp' || this.mode === 'vp') this.fly(m === 'vp' ? 'vp' : 'orig'); else { this.mode = m; this.emit(); }

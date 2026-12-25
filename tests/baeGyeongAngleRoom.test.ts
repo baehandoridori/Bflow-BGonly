@@ -72,3 +72,7 @@ test('앞 버전 창의 손잡이와 단추가 하나도 빠지지 않았다', (
 test("'투시만'에서는 손잡이 넷이 흐려지고 빨간 점이 나온다", () => {
   const c = openAngle({ still: () => true }); assert.doesNotMatch(draw('AngleHands', c), /is-vp/); c.setDragMode('vp'); assert.match(draw('AngleHands', c), /is-vp/); assert.doesNotMatch(draw('AngleStage', c, { onMode: noop }), /class="bae-ag-vp" hidden/);
 });
+test('그리는 동안에도 끌기 넷의 자리는 그대로다: 켜진 것이 없고, 누르면 그리기가 끝난다', () => {
+  const c = openAngle({ still: () => true }); c.setTool('brush'); const html = draw('AngleStage', c, { onMode() {} });
+  for (const name of ['돌아가며 보기', '고개 돌리기', '옆으로 옮기기', '투시만']) assert.match(html, new RegExp(`aria-pressed="false"[^>]*>${name}<`)); assert.match(html, /aria-pressed="true"[^>]*title="회색 자리/); c.close();
+});

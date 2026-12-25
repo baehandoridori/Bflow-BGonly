@@ -95,7 +95,7 @@ const FAKE: Record<string, string> = {
 const SRC = path.resolve('src'); const req = createRequire(path.resolve('package.json'));
 const fileOf = (base: string) => ['', '.ts', '.tsx', '/index.ts'].map((x) => base + x).find((p) => existsSync(p) && statSync(p).isFile());
 const S = './src/features/bae-gyeong/state/';
-const ENTRY = ['useBaeMake', 'useBaeAfter', 'useBaeUpscale', 'useBaeTools', 'useBaeMarks', 'baeViewModel', 'useBaeFix', 'fixPlan', 'placeName', 'matView', 'pickFor', '../pick/usePick', 'useBaeAngle', 'useBaeTeam'].filter((n) => existsSync(`${S}${n}.ts`));
+const ENTRY = ['useBaeMake', 'useBaeAfter', 'useBaeUpscale', 'useBaeTools', 'useBaeMarks', 'baeViewModel', 'useBaeFix', 'fixPlan', 'placeName', 'matView', 'pickFor', '../pick/usePick', 'useBaeAngle', 'useBaeTeam', 'lookViews'].filter((n) => existsSync(`${S}${n}.ts`));
 
 let bundle: Promise<string> | null = null;
 /** 새로 켠 앱 한 벌 (묶는 것은 한 번, 읽을 때마다 새 상태). */

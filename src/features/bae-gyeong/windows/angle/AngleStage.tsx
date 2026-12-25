@@ -33,11 +33,9 @@ export function AngleStage({ c, u, onMode }: { c: AngleController; u: AngleUi; o
   return (
     <div className="bae-ag-frame" style={{ ['--ar' as string]: String(u.base.w && u.base.h ? u.base.w / u.base.h : 16 / 9) }}>
       <div className="bae-ag-over">
-        {u.tool ? null : (
-          <div className="bae-seg" role="group" aria-label="그림을 끌면">
-            {MODES.map(([k, name]) => <button key={k} type="button" className="bae-btn bae-btn-s" aria-pressed={u.mode === k} disabled={!on} onClick={() => onMode(k)}>{name}</button>)}
-          </div>
-        )}
+        <div className="bae-seg" role="group" aria-label="그림을 끌면">
+          {MODES.map(([k, name]) => <button key={k} type="button" className="bae-btn bae-btn-s" aria-pressed={!u.tool && u.mode === k} disabled={!on} onClick={() => onMode(k)}>{name}</button>)}
+        </div>
         <p className="bae-hint">{hint}</p>
         <div className="bae-ag-acts">
           <button type="button" className="bae-btn bae-btn-s bae-lamp" aria-pressed={!!u.tool} disabled={!on} title="회색 자리를 대충 칠하거나, 빨간 메모로 PD에게 알려요" onClick={() => c.setTool(u.tool ? '' : 'brush')}><Pencil size={14} aria-hidden="true" />이 위에 그리기</button>

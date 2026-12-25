@@ -83,6 +83,10 @@ test('날아가는 중에 창을 닫으면 멈추고, 다시 열면 가려던 �
   const c = open(); c.fly('left20'); tick(200); const mid = c.cam; c.close(); tick(700); assert.deepEqual(c.cam, mid); assert.equal(M.angleMemory.keep.get('base').cam.preset, 'left20');
 });
 test('움직임 최소면 날아가지 않고 바로 간다', () => { const c = open({ still: () => true }); c.fly('left20'); assert.equal(c.cam, c.P.left20); c.close(); });
+test('끌면 하는 일을 고르면 그리기가 끝난다. 이미 고른 것을 눌러도 그렇다', () => {
+  const c = open(); const now = () => [c.getUi().tool, c.getUi().mode]; c.setTool('brush'); assert.deepEqual(now(), ['brush', 'orbit']); c.setDragMode('look'); assert.deepEqual(now(), ['', 'look']);
+  c.setTool('text'); c.setDragMode('look'); assert.deepEqual(now(), ['', 'look']); c.close();
+});
 test('그리는 동안에는 아무것도 카메라를 움직이지 않는다', () => {
   const c = open(); c.grab(1, 0.5, 0.5); c.letGo(1); c.drawing = true; const at = c.cam; c.grab(2, 0.5, 0.5); c.pull(2, 0.2, 0.2);
   assert.equal(c.wheel(100), false); assert.equal(c.press({ key: 'ArrowRight', shiftKey: false }), false); c.fly('left20'); c.setDragMode('vp'); c.look(0.5, 0.5); tick(700); assert.equal(c.cam, at); c.drawing = false; c.close();

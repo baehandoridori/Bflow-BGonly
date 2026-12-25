@@ -23,13 +23,14 @@ const resultOf = (jobId: string, rows: Rows): BaeLookPic => ({ file: { jobId, na
 export function recordLooks(j: BaeJob, rows: Rows): BaeLooksView {
   const { before: file } = lookSources(j); const f = j.result.finish; const edit = j.summary.edit;
   const pic = (at: BaeLookFile): BaeLookPic | null => (at.name === 'source' ? { file: at, src: (edit ? j.images.rough : j.images.source) ?? null }
+    : at.name === 'rough' ? (j.images.rough ? { file: at, src: j.images.rough, name: '밑그림' } : null)
     : sameShape(rowOf(rows, at.jobId), j.result.w, j.result.h) ? resultOf(at.jobId, rows) : null);
   return { before: file && pic(file), under: roughOf(j.id, rows), edit: edit ?? null, share: f?.inset?.on ? { inside: f.inset.inside, outside: f.inset.outside } : null };
 }
 /** 지금 작업의 다 그린 그림 */
 export function activeLooks(j: BaeActiveJob, rows: Rows): BaeLooksView {
   const r = j.result!; const from = j.fix?.from ?? j.parentJobId; const rough = j.inputs?.rough; const look = j.edit?.by === 'picture';
-  const before: BaeLookPic | null = !j.edit || !from ? null : look ? { file: { jobId: j.id, name: 'source' }, src: j.fix?.src ?? null }
+  const before: BaeLookPic | null = j.angle ? { file: { jobId: j.id, name: 'rough' }, src: j.angle.rough, name: '밑그림' } : !j.edit || !from ? null : look ? { file: { jobId: j.id, name: 'source' }, src: j.fix?.src ?? null }
     : sameShape(rowOf(rows, from), r.w, r.h) ? { ...resultOf(from, rows), ...(j.fix ? { src: j.fix.src } : {}) } : null;
   const under: Under = j.angle ? { src: j.angle.rough, name: '밑그림', lines: false } : look ? roughOf(from ?? '', rows) : rough ? { src: roughShown(rough, false), name: '러프', lines: true } : null;
   return { before, under, edit: j.edit, share: r.inset && r.variant.alt ? r.inset : null };
