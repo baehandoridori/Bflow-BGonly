@@ -7,6 +7,8 @@
 .bae-mk.is-read { cursor: default; }
 .bae-sheet.is-liftable .bae-mk { cursor: inherit; }
 .bae-mk:focus-visible { outline: 2px solid rgb(var(--color-accent-sub)); outline-offset: 2px; }
+/* 그려서 알려 준 것 (칠한 것 · 빨간 것): 그림 바로 위, 표시 아래 */
+.bae-mk-ink { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .bae-mk-art { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .bae-mk-art path { fill: rgb(251 247 236 / 0.1); stroke: #fbf7ec; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; filter: drop-shadow(0 0 1.5px rgb(20 20 24 / 0.9)); }
 .bae-mk-art path.is-on { fill: rgb(251 247 236 / 0.24); }

@@ -3,8 +3,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
+import { PenLine } from 'lucide-react';
 import { BAE_MARK, markFromDrag, markPath, type BaeMark } from '@/shared/bae/edit/marks';
-import { newMarkId } from '../state/useBaeMarks';
+import { newMarkId, type BaeInk } from '../state/useBaeMarks';
 import { MARK_POP, QUICK_SAYS, addMark, dropBlank, markKey, markPopAt, sayQuick } from './markPlace';
 import './mark-layer.css';
 
@@ -19,6 +20,8 @@ export interface MarkLayerProps {
   readOnly?: boolean;
   openId: string | null;
   onOpen(id: string | null): void;
+  /** 그려서 알려 준 것 (kind 'ink' 표시와 짝), 이어 그리기 */
+  ink?: BaeInk; onInk?(): void;
   /** 옆 목록에서 가리키는 표시 */
   hotId?: string | null;
   /** 그림이 좁을 때 적는 칸을 놓을 자리 (그림 아래) */
@@ -104,6 +107,7 @@ export function MarkLayer(p: MarkLayerProps) {
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel} onKeyDown={key} onBlur={() => setCross(null)}
       onMouseDown={(e) => { if (!(e.target as Element).closest('.bae-mk-pop')) e.preventDefault(); }}
     >
+      {p.ink ? (['paint', 'notes'] as const).map((k) => (p.ink![k] ? <img key={k} className="bae-mk-ink" src={p.ink![k]!} alt="" draggable={false} /> : null)) : null}
       <svg className="bae-mk-art" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
         {marks.map((m) => (m.pts || drag === 'loop' || readOnly
           ? <path key={m.id} d={markPath(m, W, H)} className={`${m.keep ? 'is-keep' : ''}${m.id === openId || m.id === hotId ? ' is-on' : ''}`} /> : null))}
@@ -122,7 +126,7 @@ export function MarkLayer(p: MarkLayerProps) {
       })}
       {open && box.w ? (
         <MarkPop
-          key={open.id} n={at + 1} mark={open} box={box} dock={p.dock}
+          key={open.id} n={at + 1} mark={open} box={box} dock={p.dock} onInk={p.onInk}
           onSay={(m) => p.onChange(marks.map((x) => (x.id === m.id ? m : x)))}
           onDrop={() => { p.onChange(marks.filter((x) => x.id !== open.id)); p.onOpen(null); }}
           onClose={(byKey) => { p.onOpen(null); if (byKey) root.current?.focus({ preventScroll: true }); }}
@@ -132,7 +136,7 @@ export function MarkLayer(p: MarkLayerProps) {
   );
 }
 
-function MarkPop({ n, mark: m, box, dock, onSay, onDrop, onClose }: { n: number; mark: BaeMark; box: { w: number; h: number }; dock: HTMLElement | null; onSay(m: BaeMark): void; onDrop(): void; onClose(byKey: boolean): void }) {
+function MarkPop({ n, mark: m, box, dock, onInk, onSay, onDrop, onClose }: { n: number; mark: BaeMark; box: { w: number; h: number }; dock: HTMLElement | null; onInk?(): void; onSay(m: BaeMark): void; onDrop(): void; onClose(byKey: boolean): void }) {
   const pop = useRef<HTMLDivElement>(null); const field = useRef<HTMLInputElement>(null); const [h, setH] = useState(0);
   useLayoutEffect(() => { setH(pop.current!.offsetHeight); }, [box.w]);
   useEffect(() => { field.current?.focus({ preventScroll: true }); }, []);
@@ -152,10 +156,14 @@ function MarkPop({ n, mark: m, box, dock, onSay, onDrop, onClose }: { n: number;
         ref={field} id={id} className="bae-input" type="text" value={m.say} maxLength={BAE_MARK.SAY} placeholder="예) 차를 조금 줄여 줘" autoComplete="off" spellCheck={false}
         onChange={(e) => onSay({ ...m, say: e.target.value })}
       />
-      <div className="bae-mk-quick">
-        {QUICK_SAYS.map((q) => <button key={q} type="button" className="bae-btn" aria-pressed={m.say === q} onClick={() => { onSay(sayQuick(m, q)); field.current?.focus({ preventScroll: true }); }}>{q}</button>)}
-      </div>
-      <button type="button" className="bw-switch" role="switch" aria-checked={!!m.keep} onClick={() => onSay({ ...m, keep: !m.keep })}><span className="bw-switch-track" />지킬 자리 <span className="bae-hint">여기는 바꾸지 않아요</span></button>
+      {m.kind === 'ink' ? <div className="bae-mk-quick"><button type="button" className="bae-btn" onClick={() => { onClose(true); onInk?.(); }}><PenLine size={14} aria-hidden="true" />이어 그리기</button></div> : (
+        <>
+          <div className="bae-mk-quick">
+            {QUICK_SAYS.map((q) => <button key={q} type="button" className="bae-btn" aria-pressed={m.say === q} onClick={() => { onSay(sayQuick(m, q)); field.current?.focus({ preventScroll: true }); }}>{q}</button>)}
+          </div>
+          <button type="button" className="bw-switch" role="switch" aria-checked={!!m.keep} onClick={() => onSay({ ...m, keep: !m.keep })}><span className="bw-switch-track" />지킬 자리 <span className="bae-hint">여기는 바꾸지 않아요</span></button>
+        </>
+      )}
       <div className="bae-mk-foot">
         <button type="button" className="bae-btn bae-btn-ghost bae-btn-s" onClick={onDrop}>지우기</button>
         <button type="button" className="bae-btn bae-btn-primary bae-btn-s" onClick={() => onClose(false)}>됐어요</button>

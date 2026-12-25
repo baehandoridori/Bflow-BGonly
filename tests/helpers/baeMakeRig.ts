@@ -64,7 +64,8 @@ const STUB: Record<string, string> = {
     export const orderInputsOf=(i)=>i;export const libThumbs=async()=>{await nap(W.wait.thumbs);return {};};
     export const currentList=async()=>[{blob:new Blob(['x'])}];export const listPngBytes=async()=>{if(W.fail.list)throw new Error('그림을 못 읽음');return [new Uint8Array([1,2,3])];};
     export const makeItem=async()=>({small:'data:image/jpeg;base64,AA',blob:new Blob(['ref'],{type:'image/png'})});export const scaled=(b)=>b;export const makeCanvas=()=>({getContext:()=>null});`,
-  markImage: `${W}export const markedFrom=async()=>{await nap(W.wait.marked);return 'data:image/jpeg;base64,AA';};export const drawMarked=(_i,_w,_h,m)=>'data:image/jpeg;base64,'+(m.length?'BB':'AA');
+  markImage: `${W}const on=(o)=>o?.length?'+'+o.length:'';export const markedFrom=async(_s,_m,o)=>{await nap(W.wait.marked);return 'data:image/jpeg;base64,'+(o?.length?'MK'+on(o):'AA');};export const drawMarked=(_i,_w,_h,m,o)=>'data:image/jpeg;base64,'+(m.length?'BB':'AA')+on(o);
+    export const inkBitmap=async()=>({close(){}});export const paintedPng=async()=>new Uint8Array([7,7]);
     export const pngBytes=async(b)=>new Uint8Array([9,...new Uint8Array(await b.arrayBuffer())]);export const peekMarks=async()=>new Blob(['peek'],{type:'image/png'});`,
   store: `${W}
     const paid=async(what,id,extra,ms,why,ok)=>{W.calls.push([what,id,extra]);const run={id};W.running=run;await nap(ms);if(run.off)return{ok:false,aborted:true,message:'그만뒀어요.',code:null};if(why)return{ok:false,aborted:false,message:why,code:null};return ok();};

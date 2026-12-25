@@ -90,9 +90,9 @@ export function PictureCard({ p, looks, stage, box, boxRef, book, fixed, openId,
           >
             {p.tint && at === 'fix' && now.id === top?.id ? <div className={`bae-tint is-${p.tint}`} aria-hidden="true" /> : null}
             {at === 'compare' ? <CompareView was={looks.before!} /> : at === 'rough' ? <RoughView v={looks.under!} pen={pen} /> : at === 'diff' ? <DiffView d={diff} />
-              : fixed ? <MarkLayer aspect={p.aspect} marks={fixed} onChange={() => undefined} drag="lift" readOnly openId={null} onOpen={() => undefined} hotId={hotId} dock={null} />
+              : fixed ? <MarkLayer aspect={p.aspect} marks={fixed} ink={p.ink} onChange={() => undefined} drag="lift" readOnly openId={null} onOpen={() => undefined} hotId={hotId} dock={null} />
               : p.canMark && a.onBook ? (
-                <MarkLayer aspect={p.aspect} marks={book.marks} onChange={(marks) => a.onBook!({ marks }, marks.length > book.marks.length)} drag={p.waiting ? 'lift' : 'loop'} openId={openId} onOpen={onOpen} hotId={hotId} dock={dock} />
+                <MarkLayer aspect={p.aspect} marks={book.marks} ink={book.ink} onInk={a.onInk} onChange={(marks) => a.onBook!({ marks }, marks.length > book.marks.length)} drag={p.waiting ? 'lift' : 'loop'} openId={openId} onOpen={onOpen} hotId={hotId} dock={dock} />
               ) : onAsk ? <button type="button" className="bae-hit" aria-label="이 그림 고치기" onClick={onAsk} />
               : a.onZoom && !p.waiting ? <button type="button" className="bae-hit" aria-label="그림 크게 보기" onClick={() => a.onZoom!(now.src)} /> : null}
           </SheetStage>

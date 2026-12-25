@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import type { BaeEditRecord, BaeMark } from '@/shared/bae/edit/marks';
 import type { BaeLookFile } from './looks/looks';
 import type { SheetItem } from '../make/sheet/sheetPlayer';
+import type { BaeInk } from '../state/useBaeMarks';
 import type { StripCell } from '../make/strip';
 import type { BenchStage } from './benchStage';
 
@@ -100,6 +101,7 @@ export interface BaePictureView {
   still: boolean;                // 종이가 내려올 일이 없는 그림 (기록): 평평하게 놓는다
   canMark: boolean;              // 고칠 곳을 찍을 수 있나. 못 찍는 그림은 누르면 크게 보기
   tint: 'sunset' | 'night' | null;   // 바꾼 시간대의 색만 얹어 보기 (0원)
+  ink?: BaeInk;                  // 고치는 동안: 그려서 알려 준 것 (첫 중간 그림이 올 때까지)
   words: string[];               // 오려 붙인 글자로 말하는 것 ([] = 없음)
   clock: string;                 // '그림 18초째 · 보통 29~42초'
   facts: BaeFactView[];          // 크기 · 걸린 시간 · 비용
@@ -165,6 +167,7 @@ export interface BaeFixView {
   go: { ok: boolean; label: string; hint: string | null };
   cost: string;
   first: boolean; onFirst(on: boolean): void;             // 그리기 전에 주문서 보기
+  inked: boolean;                                         // 그려서 알려 준 것이 있다
   brief: string[] | null; onRewrite(): void;              // 보낼 말을 먼저 보여 주는 중이면 그 말들
   carried: string[]; onCarryIn(): void;                   // 새 주문서가 이어 가지 않는, 앞서 고칠 때 적은 말 → 설명에 넣기
   opts: BaeDrawOptsView;         // 크기는 주문서부터 다시 쓸 때만 고른다 (tiers 가 비면 지금 그림의 크기)
@@ -215,9 +218,10 @@ export interface BaeOrderPaneView {
 /** 위에 남는 한 줄: 다른 그림을 보거나 작게 접어 둔 동안의 지금 작업. text '그리는 중', sec '18초째' ('' = 끝났거나 세지 않는다) */
 export interface BaeNowView { text: string; sec: string; busy: boolean; onBack(): void; onStop?(): void }
 /** 그림에 찍어 둔 것과 그림 전체에 할 말 */
-export interface BaeBookView { marks: readonly BaeMark[]; whole: string }
+export interface BaeBookView { marks: readonly BaeMark[]; whole: string; ink?: BaeInk }
 
 export interface BaeBenchActions {
+  onInk?(): void;                // 그려서 알려 주기 (이미 그렸으면 이어 그리기)
   onEditMat?(): void;            // 재료 바꿔 다시 그리기
   onOpenStyle?(): void;          // 그림체 기준 '설정'
   onZoom?(src: string): void;    // 지금 보이는 장 크게 보기

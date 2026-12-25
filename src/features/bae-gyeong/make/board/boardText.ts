@@ -26,6 +26,15 @@ export const ACT_TEXT: Record<BoardAct, { name: string; desc: string }> = {
   clearNotes: { name: '메모만', desc: '빨간 메모만 지워요.' },
   clearAll: { name: '전부', desc: '그린 것, 빨간 메모, 불러온 그림을 모두 지워요. 되돌리기로 살릴 수 있어요.' },
 };
+/** 지금 그림 위에 그려서 알려 줄 때는 러프가 아니다: 뜻이 달라지는 설명만 */
+const INK_DESC: Partial<Record<BoardTool | BoardAct, string>> = {
+  pen: '손으로 그려요. 바꾸고 싶은 모양을 대충 그리면 돼요.',
+  fill: '선으로 둘러싸인 곳을 누르면 색이 차요. 그 색으로 바꿔 달라는 뜻이 돼요.',
+  eraser: '여기서 그린 선과 색을 지워요. 지금 그림과 빨간 메모는 안 지워져요.',
+  clearPaint: '여기서 그린 선과 색만 지워요. 빨간 메모는 남아요.',
+  clearAll: '여기서 그린 것과 빨간 메모를 모두 지워요. 지금 그림은 그대로예요.',
+};
+export const toldOf = (k: BoardTool | BoardAct, ink: boolean): string => (ink && INK_DESC[k]) || (k in TOOL_TEXT ? TOOL_TEXT[k as BoardTool] : ACT_TEXT[k as BoardAct]).desc;
 export const TOOL_GROUPS: { title: string; tools: BoardTool[]; acts: BoardAct[] }[] = [
   { title: '그림에 들어가요', tools: ['pen', 'line', 'rect', 'ellipse', 'fill', 'eraser', 'picker'], acts: [] },
   { title: 'PD만 읽어요', tools: ['arrow', 'text', 'mark'], acts: [] },

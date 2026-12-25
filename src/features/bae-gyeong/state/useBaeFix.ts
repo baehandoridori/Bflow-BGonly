@@ -13,13 +13,13 @@ import { baeEditCarry, picKindOf, type BaePicKind } from '@/shared/bae/edit/rout
 import type { BaeFixScope } from '@/shared/bae/edit/scope';
 import { baeJobVariant, type BaeJob, type BaeJobSummary } from '@/shared/bae/jobs';
 import { makeItem, scaled } from '../make/inputs';
-import { drawMarked, pngBytes } from '../make/markImage';
+import { drawMarked, inkBitmap, paintedPng, pngBytes } from '../make/markImage';
 import { baeGw, useBaeStore } from '../useBaeStore';
 import { benchPrefs } from './benchPrefs';
 import { baeLabelOf } from './drawRecord';
 import { editsBefore, fixPlan, fixSummary, nearTier, type FixPlan } from './fixPlan';
 import { baeBusyBlock, baeDraftChanges, baeDraftFollows, baeLineOf, baeNewRefs, useBaeMake, type BaeActiveJob } from './useBaeMake';
-import { marksOf, useBaeMarks } from './useBaeMarks';
+import { marksOf, useBaeMarks, type BaeInk } from './useBaeMarks';
 
 /** 고칠 그림 한 장 */
 export interface BaeFixTarget {
@@ -82,11 +82,11 @@ export async function fixTargetOfFile(file: File): Promise<BaeFixTarget> {
 }
 
 /** 이 그림에 찍고 적은 것과 바꾼 재료로 세운 계획, 그리고 보낼 것. 표시한 곳만이면 전체에 할 말과 바꾼 재료는 보내지 않는다. */
-export interface BaeFixAsk extends FixPlan { marks: BaeMark[]; whole: string; changed: BaeMatChange[] }
+export interface BaeFixAsk extends FixPlan { marks: BaeMark[]; whole: string; ink?: BaeInk; changed: BaeMatChange[] }
 export function fixPlanOf(t: BaeFixTarget): BaeFixAsk {
   const { books } = useBaeMarks.getState(); const marks = marksOf(books, t.key); const whole = books[t.key]?.whole ?? ''; const changed = baeDraftChanges(t.key);
   const plan = fixPlan({ pic: t.pic, marks, whole, changed, first: benchPrefs.get('scope'), picked: useBaeFix.getState().picked[t.key] ?? null }); const all = plan.scope === 'all';
-  return { ...plan, marks: [...marks], whole: all ? whole : '', changed: all ? changed : [] };
+  return { ...plan, marks: [...marks], whole: all ? whole : '', ink: books[t.key]?.ink, changed: all ? changed : [] };
 }
 /** 새 주문서가 이어 가지 않는, 앞서 고칠 때 적은 말 (설명에 이미 있는 것은 빼고) */
 export function fixCarried(t: BaeFixTarget): string[] {
@@ -104,18 +104,22 @@ async function bytesOf(t: BaeFixTarget): Promise<Uint8Array> {
   const own = t.jobId && await baeGw().localFile(t.jobId, 'result.png').catch(() => null);
   return own || pngBytes(await (await fetch(t.src)).blob(), t.w, t.h);
 }
-/** 지금 그림을 보고 고치는 데 보낼 것 한 벌. */
+/** 지금 그림을 보고 고치는 데 보낼 것 한 벌. 그려서 알려 준 것은: 칠한 것은 그림 모델이 받는 그림에, 빨간 것은 PD 가 보는 그림에만. 끼울 때 견주는 그림(source)은 칠하지 않은 그림이다. */
 async function pictureCall(t: BaeFixTarget, p: BaeFixAsk): Promise<{ call: BaeEditDrawCall; cur: Blob }> {
   const s = useBaeMake.getState(); const source = await bytesOf(t); const cur = new Blob([source as BlobPart], { type: 'image/png' });
   const edit = editRecord({ scope: p.scope, by: 'picture', marks: p.marks, whole: p.whole, changed: p.changed.map((c) => c.text), clean: p.scope === 'marks' && t.clean });
-  const bmp = await createImageBitmap(cur); let w: number; let h: number; let clean: string; let marked: string | null;
-  try { w = bmp.width; h = bmp.height; clean = drawMarked(bmp, w, h, []); marked = edit.marks.length ? drawMarked(bmp, w, h, edit.marks) : null; } finally { bmp.close(); }
+  const [bmp, paint, notes] = await Promise.all([createImageBitmap(cur), p.ink?.paint ? inkBitmap(p.ink.paint) : null, p.ink?.notes ? inkBitmap(p.ink.notes) : null]);
+  let w: number; let h: number; let clean: string; let marked: string | null; let seen = source;
+  try {
+    w = bmp.width; h = bmp.height; clean = drawMarked(bmp, w, h, []); marked = edit.marks.length ? drawMarked(bmp, w, h, edit.marks, [paint, notes].filter((v) => v !== null)) : null;
+    if (paint) seen = await paintedPng(bmp, paint);
+  } finally { for (const b of [bmp, paint, notes]) b?.close(); }
   const refs = newRefs(t);
   const items = await Promise.all(refs.map((r) => makeItem('ref', '참고 그림', scaled(r.img, 1536), r.note)));
   const time = p.changed.find((c) => c.field === 'time'); const tier = nearTier(w, h); const size = angleOutSize({ kind: 'result', w, h }, tier);
   const whole = [p.whole.trim(), ...alsoAsk(t, p)].filter(Boolean).join('. ').slice(0, 1000);
   return { cur, call: {
-    jobId: crypto.randomUUID(), parentJobId: t.jobId, createdAt: new Date().toISOString(), label: t.label, source, images: [source, ...await Promise.all(items.map(async (i) => new Uint8Array(await i.blob.arrayBuffer())))], size, edit,
+    jobId: crypto.randomUUID(), parentJobId: t.jobId, createdAt: new Date().toISOString(), label: t.label, source, images: [seen, ...await Promise.all(items.map(async (i) => new Uint8Array(await i.blob.arrayBuffer())))], size, edit,
     note: { clean, marked, whole, lines: edit.marks.map((m) => ({ n: m.n, say: m.say, ...(m.keep ? { keep: true as const } : {}), ...(m.kind === 'ink' ? { ink: true as const } : {}) })) },
     summary: fixSummary(t.summary, { label: t.label, size: [w, h], tier, ...(time ? { time: { id: s.time, label: time.to! } } : {}), refs }),
     previews: { rough: clean, roughNotes: marked, refs: items.map((i) => i.small) }, quality: s.quality, ...(s.imageModel ? { imageModel: s.imageModel } : {}),
@@ -125,12 +129,12 @@ async function byPicture(t: BaeFixTarget, p: BaeFixAsk, hook: BaeFixHook): Promi
   const got = await pictureCall(t, p).catch(() => null);
   if (!got) { useBaeMake.setState({ fixFail: { id: t.key, text: '이 그림을 열지 못해서 고치지 못했어요. 비용은 들지 않았어요.' } }); return; }
   const { summary } = got.call;
-  await useBaeMake.getState().drawEdit(got.call, { from: t.key, src: t.src, cur: got.cur, size: summary.size!, sent: { marks: p.marks, whole: p.whole }, follow: baeDraftFollows(t.key), ...hook });
+  await useBaeMake.getState().drawEdit(got.call, { from: t.key, src: t.src, cur: got.cur, size: summary.size!, sent: { marks: p.marks, whole: p.whole, ink: p.ink }, follow: baeDraftFollows(t.key), ...hook });
 }
 function byOrder(t: BaeFixTarget, p: BaeFixAsk, hook: BaeFixHook): Promise<void> {
   const now = editRecord({ scope: 'all', by: 'order', marks: p.marks, whole: p.whole, changed: p.changed.map((c) => c.text) });
   const carry = p.route.carry && baeEditCarry([...(p.route.carry === 'orders' ? editsBefore(t.key, baeLineOf) : []), now]);
-  return useBaeMake.getState().fixByOrder({ marks: p.marks, whole: p.whole, changed: p.changed, src: t.src, rec: t.rec, carry, hold: useBaeFix.getState().reviewFirst, ...hook });
+  return useBaeMake.getState().fixByOrder({ marks: p.marks, whole: p.whole, ink: p.ink, changed: p.changed, src: t.src, rec: t.rec, carry, hold: useBaeFix.getState().reviewFirst, ...hook });
 }
 
 /** 다른 그림을 보는 동안, 불러온 그림에 적어 둔 것이 있나 */

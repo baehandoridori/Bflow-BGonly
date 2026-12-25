@@ -9,7 +9,7 @@ import {
 import { SWATCHES } from '@/shared/bae/order/constants';
 import { benchPrefs } from '../../state/benchPrefs';
 import type { Board, BoardTool, BoardUi, PlaceColor } from './Board';
-import { ACT_TEXT, CLEAR_TOAST, FILLS, GAPS, GUIDE_AUTO_HINT, NOTE_TOOLS, TOOL_GROUPS, TOOL_TEXT, WIDTHS, toolOptions, type BoardAct } from './boardText';
+import { ACT_TEXT, CLEAR_TOAST, FILLS, GAPS, GUIDE_AUTO_HINT, NOTE_TOOLS, TOOL_GROUPS, TOOL_TEXT, WIDTHS, toldOf, toolOptions, type BoardAct } from './boardText';
 
 type Key = BoardTool | BoardAct;
 const ICON: Record<Key, LucideIcon> = {
@@ -23,7 +23,7 @@ export function BoardTools({ board, u, ink = false }: { board: Board; u: BoardUi
   const [names, setNames] = useState(() => benchPrefs.get('boardNames'));
   const [at, setAt] = useState<Key | null>(null);   // 올려 둔 · 초점이 간 단추
   const told = at ?? u.tool; const was = isTool(told) ? TOOL_TEXT[told].was : null;
-  const text = isTool(told) ? TOOL_TEXT[told] : ACT_TEXT[told];
+  const { name: toldName } = isTool(told) ? TOOL_TEXT[told] : ACT_TEXT[told];
   const act: Record<BoardAct, { off: boolean; go(): void }> = {
     undo: { off: !u.canUndo, go: () => void board.undo() }, redo: { off: !u.canRedo, go: () => void board.redo() },
     clearPaint: { off: !u.painted, go: () => board.clearPaint() }, clearNotes: { off: !u.noteCount, go: () => board.clearNotes() },
@@ -55,7 +55,7 @@ export function BoardTools({ board, u, ink = false }: { board: Board; u: BoardUi
         ))}
       </div>
       <div className="bb-say">
-        <p id={`${id}say`}><b>{text.name}</b>{told === 'guide' && u.guide.type === 'auto' ? GUIDE_AUTO_HINT : text.desc}{was ? <span className="bb-was">예전 이름: {was}</span> : null}</p>
+        <p id={`${id}say`}><b>{toldName}</b>{told === 'guide' && u.guide.type === 'auto' ? GUIDE_AUTO_HINT : toldOf(told, ink)}{was ? <span className="bb-was">예전 이름: {was}</span> : null}</p>
         <button type="button" className="bw-switch bb-names" role="switch" aria-checked={names} onClick={() => { benchPrefs.set('boardNames', !names); setNames(!names); }}><span className="bw-switch-track" />이름 보이기</button>
       </div>
       <div className="bb-opts">

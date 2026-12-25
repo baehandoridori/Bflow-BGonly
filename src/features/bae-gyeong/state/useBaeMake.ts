@@ -23,7 +23,7 @@ import { baeCallKind, baeDrawKind, baeEditOf, baeFromOf, baeLabelOf, baeTitleOf,
 import { benchPrefs } from './benchPrefs';
 import { useBaeAfter } from './useBaeAfter';
 import { markedFrom, peekMarks } from '../make/markImage';
-import { useBaeMarks, type BaeMarksSent } from './useBaeMarks';
+import { useBaeMarks, type BaeInk, type BaeMarksSent } from './useBaeMarks';
 import { editRecord, marksText, type BaeEditRecord, type BaeMark } from '@/shared/bae/edit/marks';
 import { baeMatChanges, baeMatSentence, type BaeMatChange, type BaeMatSnap } from '@/shared/bae/edit/materials';
 import type { BaeEditDrawCall } from '@/shared/bae/edit/calls';
@@ -226,7 +226,7 @@ interface MakeState {
    * carry = 제 주문서가 없는 그림이라 새 주문서를 쓴다 (앞서 고친 말을 이어 보낸다). hold = 주문서에서 멈춰 보여 준다.
    * 주문서를 못 고치면 앞 그림으로 돌아가고(onBack) 까닭은 fixFail 에. 어느 쪽이 실패해도 찍은 것은 남고, 저절로 다시 부르지 않는다.
    */
-  fixByOrder(p: { marks: readonly BaeMark[]; whole: string; src: string; rec?: BaeJob | null; changed?: readonly BaeMatChange[]; carry?: string[] | null; hold?: boolean; onStarted?(): void; onBack?(): void }): Promise<void>;
+  fixByOrder(p: { marks: readonly BaeMark[]; whole: string; ink?: BaeInk; src: string; rec?: BaeJob | null; changed?: readonly BaeMatChange[]; carry?: string[] | null; hold?: boolean; onStarted?(): void; onBack?(): void }): Promise<void>;
   /** 주문서에서 멈춘 고치기를 접고 앞 그림으로. 고치던 그림의 번호를 돌려준다 (멈춘 고치기가 아니면 null) */
   rewindFix(): string | null;
   /**
@@ -859,7 +859,7 @@ export const useBaeMake = create<MakeState>((set, get) => ({
     return get().revise(t, fix);
   },
 
-  fixByOrder: async ({ marks, whole, src, rec, changed = [], carry = null, hold = false, onStarted, onBack }) => {
+  fixByOrder: async ({ marks, whole, ink, src, rec, changed = [], carry = null, hold = false, onStarted, onBack }) => {
     const from = rec?.id ?? get().job?.id; const mats = changed.map((c) => c.text);
     const text = marksText(marks, whole) ? marksText(marks, whole, mats) : baeMatSentence(changed);
     if (!text) { toast('고칠 곳을 그림에 찍거나, 그림 전체에 할 말을 적어 주세요'); return; }
@@ -870,10 +870,10 @@ export const useBaeMake = create<MakeState>((set, get) => ({
       const edit = editRecord({ scope: 'all', by: 'order', marks, whole, changed: mats });
       set({ job: fixBack, fixFail: null });
       let reviewImage: string | null = null;
-      try { if (edit.marks.length && !carry) reviewImage = await markedFrom(src, edit.marks); }   // 새 주문서를 쓸 때는 말만 이어 보낸다
+      try { if (edit.marks.length && !carry) reviewImage = await markedFrom(src, edit.marks, [ink?.paint, ink?.notes].filter((v) => typeof v === 'string')); }   // 새 주문서를 쓸 때는 말만 이어 보낸다
       catch { set({ fixFail: { id: from, text: '이 그림을 열지 못해서, 찍어 둔 자리를 PD에게 보여 줄 수 없어요.' } }); return; }
       if (get().job?.id !== fixBack?.id || baeBusyBlock()) return;   // 표시한 그림을 만드는 사이 다른 일을 시작했다
-      const fix: FixWith = { id: uuid(), from, reviewImage, edit, src, sent: { marks: [...marks], whole } };
+      const fix: FixWith = { id: uuid(), from, reviewImage, edit, src, sent: { marks: [...marks], whole, ink } };
       const ok = carry ? await get().submitOrder({ ...fix, carry, onStarted }) : rec ? await get().reviseRecord(rec, text, onStarted, fix) : await get().revise(text, fix); const cur = get().job;
       if (!ok) {
         // 주문서를 고치지 못했거나 그만뒀다: 찍은 것과 적은 말이 남아 있는 앞 그림으로

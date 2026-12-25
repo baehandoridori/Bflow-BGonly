@@ -195,7 +195,7 @@ export function fixViewOf(t: BaeFixTarget, q: FixLook): BaeFixView {
     note: q.busy ? say('info', q.busy) : bare ? say('warn', '러프가 비어 있어요. 러프를 다시 그리거나 넣어 주세요.') : lost ? say('warn', '재료 칸에서 기준 배경을 다시 골라 주세요. 없이 그리려면 빼면 돼요.') : tell ? say('info', tell) : null,
     go: { ...p.ready, ok: p.ready.ok && !q.busy && !starting && !bare && !lost },
     cost: look ? lookCost(t, q) : reviewFirst ? orderCost(q.usual) : bothCostText(q.usual),
-    first: reviewFirst, brief: look && review === t.key ? fixBrief(t, p) : null, carried: p.route.carry === 'request' ? fixCarried(t) : [],
+    first: reviewFirst, inked: p.marks.some((m) => m.kind === 'ink'), brief: look && review === t.key ? fixBrief(t, p) : null, carried: p.route.carry === 'request' ? fixCarried(t) : [],
     opts: look ? { ...opts, tiers: [], hint: '' } : opts,
     onScope: (s) => pick(t.key, s), onFirst: setReviewFirst, onRewrite: rewrite, onCarryIn: () => carryIn(t),
   };
@@ -327,7 +327,7 @@ export function activeBench(q: BenchLook): BaeBenchView {
     alt: r ? (a ? '다른 각도로 그린 그림' : '만든 배경 그림') : j.partials.length ? '그리는 중인 그림' : j.fix ? '고치기 전 그림' : a ? '보낸 밑그림' : '러프',
     sheets, under: j.fix ? '고치기 전' : a ? '밑그림' : '러프',
     strip: first ? stripCells({ first, firstLabel: j.fix ? '고치기 전' : a ? '보낸 밑그림' : '러프', partials: j.partials, result: r?.url ?? null }) : [],
-    waiting, still: !!r, canMark: true, tint: r ? tintOf(fixTargetOfActive(j)) : null,
+    waiting, still: !!r, canMark: true, tint: r ? tintOf(fixTargetOfActive(j)) : null, ink: r || j.partials.length ? undefined : j.fix?.sent.ink,
     words: wait && (waiting || (stage === 'done' && !fixed?.why)) ? waitWords(wait) : [],
     clock: wait ? clockText(wait, q.usual) : j.orderSec != null ? `주문서 ${tookText(j.orderSec)}` : '',
     facts: r ? [{ k: '크기', v: `${r.w}×${r.h}` }] : [],

@@ -9,8 +9,10 @@ import { AlertTriangle, MonitorCheck } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { baeJobHasLock, baeJobVariant, baeNeedsInset, type BaeJob, type BaeUsageSummary } from '@/shared/bae/jobs';
+import { BAE_MARK } from '@/shared/bae/edit/marks';
 import { useBaeStore, baeGw, type BaeTab } from './useBaeStore';
 import { ImportPick } from './home/ImportPick';
+import { InkBoard } from './home/InkBoard';
 import { Workbench, type BaeStartKind } from './home/Workbench';
 import { filterBaeRecordRows, type BaeDropView, type BaeDropZone, type BaeNowView, type BaeRecordListProps, type BaeReviewView } from './home/benchTypes';
 import { RecordList } from './records/RecordList';
@@ -19,7 +21,7 @@ import { useImageViewer } from './view/ImageViewer';
 import { BaeSettingsTab } from './settings/BaeSettingsTab';
 import { baeAdoptDraft, baeBoard, baeRecordEditBlock, baeWorking, readBaeDraft, useBaeMake } from './state/useBaeMake';
 import { useBaeAfter } from './state/useBaeAfter';
-import { fileWaits, fixTargetOfActive, fixTargetOfFile, fixTargetOfRecord, useBaeFix } from './state/useBaeFix';
+import { fileWaits, fixTargetOfActive, fixTargetOfFile, fixTargetOfRecord, useBaeFix, type BaeFixTarget } from './state/useBaeFix';
 import { marksOf, useBaeMarks } from './state/useBaeMarks';
 import { useBaeLocal, useBaeTools, type BaeToolTarget } from './state/useBaeTools';
 import { baeUpParent, baeUpRunning, useBaeUpscale } from './state/useBaeUpscale';
@@ -72,6 +74,7 @@ export default function BaeGyeongView() {
   const [drop, setDrop] = useState<{ mode: 'drag' | 'paste'; file: File | null } | null>(null);
   const importFileRef = useRef<HTMLInputElement>(null);
   const [imported, setImported] = useState<File | null>(null);   // '불러온 그림 손보기'로 고른 그림
+  const [inkOn, setInkOn] = useState<BaeFixTarget | null>(null);   // 그려서 알려 주는 중인 그림
   const [selId, setSel] = useState<string | null>(null); const selNow = useRef(selId); selNow.current = selId;
   const filePic = fixer.fileOn ? fixer.file : null;   // 작업판에 올린 '불러온 그림' (기록에는 없다). 다른 그림을 고르면 잠시 내려가고, 적어 둔 것이 있으면 위쪽 줄에서 돌아온다
   const setSelId = useCallback((v: typeof selId | ((was: typeof selId) => typeof selId)) => { useBaeFix.getState().lookFile(false); setSel(v); }, []);
@@ -238,7 +241,7 @@ export default function BaeGyeongView() {
     else importFileRef.current?.click();   // 먼저 그림을 고르고, 고르면 무엇을 할지 묻는 창 (14d 8장 6번)
   };
   // 그림 파일을 끌고 오거나(Ctrl+V 로 붙여 넣으면) 작업판이 '놓는 자리' 여섯 칸으로 (14b 10-2). 창이 떠 있으면 그 창이 받는다.
-  const benchFree = tab === 'bench' && !make.win && !imported;
+  const benchFree = tab === 'bench' && !make.win && !imported && !inkOn;
   useEffect(() => {
     if (!benchFree || !access.canUse) { setDrop(null); return; }
     const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
@@ -422,9 +425,16 @@ export default function BaeGyeongView() {
     ? { text: nowText(active), sec: working ? `${sec}초째` : '', busy: working, onBack: () => { setSelId(null); make.unfold(); }, onStop: working ? () => { void make.stop(); } : undefined }
     : fileWaits() ? { text: '불러온 그림에 적어 둔 것이 있어요', sec: '', busy: false, onBack: () => { fixer.lookFile(true); toTop(); } } : null;
   const big = bench && upscaleChild(bench.id, rows);
+  /** 작업판에 보이는, 고칠 그림 */
+  const rec = showActive ? null : benchRecord; const toFix = (): BaeFixTarget | null => filePic ?? (rec ? fixTargetOfRecord(rec, localBench) : active?.result ? fixTargetOfActive(active) : null);
+  /** 그려서 알려 주기. 이미 그렸으면 이어 그린다 */
+  const ink = () => {
+    const t = toFix(); if (!t) return; const has = marksOf(books, t.key);
+    if (has.length >= BAE_MARK.MAX && !has.some((m) => m.kind === 'ink')) toast(`한 번에 ${BAE_MARK.MAX}곳까지 찍을 수 있어요`); else setInkOn(t);
+  };
   /** 찍고 적은 것으로 고쳐 그리기 (단추 한 번) */
   const mend = () => {
-    const rec = showActive ? null : benchRecord; const t = filePic ?? (rec ? fixTargetOfRecord(rec, localBench) : active?.result ? fixTargetOfActive(active) : null); if (!t) return;
+    const t = toFix(); if (!t) return;
     // 지금 작업으로 돌아갔다가 넘어오는 것이 비치지 않게 먼저 그린다
     const back = () => { if (!filePic) { if (rec) setSelId((now) => now ?? rec.id); } else if (!selNow.current) fixer.lookFile(true); };
     void fixer.go(t, { onStarted: () => setSelId(null), onBack: () => flushSync(back) });
@@ -465,7 +475,7 @@ export default function BaeGyeongView() {
           loading={jobs.loading && !jobs.loaded}
           now={now}
           folded={folded}
-          book={{ marks: marksOf(books, bench?.id), whole: (bench && books[bench.id]?.whole) || '' }}
+          book={{ marks: marksOf(books, bench?.id), whole: (bench && books[bench.id]?.whole) || '', ink: bench ? books[bench.id]?.ink : undefined }}
           drop={dropView}
           actions={{
             onEditMat: () => { if (active?.kind === 'angle') reopenAngle(); else make.openMaterial(); },
@@ -480,6 +490,7 @@ export default function BaeGyeongView() {
               if (added && bench.stage === 'done') setFix({ id: bench.id, by: 'picture' });
             },
             onMend: mend,
+            onInk: ink,
             onRewind: rewind,
             onSave: () => { if (bench) void saveAs(bench.id, bench.title); },
             // 크게 보기: 작업판 그대로 두고 확대 보기 (휠 · 끌기 · 작은 지도 · 원본 크기)
@@ -524,6 +535,7 @@ export default function BaeGyeongView() {
         onChange={(e) => { const f = imageOf(e.target.files ? Array.from(e.target.files) : null); e.target.value = ''; if (f) setImported(f); }} />
       {imported ? <ImportPick file={imported} onTool={(t) => { setImported(null); if (t === 'fix') fixFile(imported); else onZone(t, imported); }} onClose={() => setImported(null)} /> : null}
       <BaeMakeLayer />
+      {inkOn ? <InkBoard pic={inkOn} start={books[inkOn.key]?.ink ?? null} onDone={(r) => { useBaeMarks.getState().putInk(inkOn.key, r); setInkOn(null); }} onClose={() => setInkOn(null)} /> : null}
       {zoom.viewer}
     </div>
   );

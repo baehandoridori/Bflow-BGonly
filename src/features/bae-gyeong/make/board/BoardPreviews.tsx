@@ -4,6 +4,7 @@ import type { Board } from './Board';
 
 const WIDE = 560;   // 화면 두 배까지 또렷하게
 const SAYS = [['그림 모델이 받는 그림', '빨간 메모는 빼고 보내요. 그래서 완성 그림에 빨간 글씨가 안 나와요.'], ['PD가 읽는 그림', '빨간 메모까지 보고 주문서를 써요.']] as const;
+const INK_SAYS = [['그림 모델이 받는 그림', '칠한 모양을 보고 진짜처럼 그려 넣어요. 빨간 것은 안 보여요.'], ['PD가 읽는 그림', '빨간 것까지 보고 무엇을 바꿀지 전해요.']] as const;
 
 /** ink = 깔아 둔 그림 위에 칠하는 종이라, 깔아 둔 그림도 함께 간다 */
 export function BoardPreviews({ board, ink = false }: { board: Board; ink?: boolean }) {
@@ -31,7 +32,7 @@ export function BoardPreviews({ board, ink = false }: { board: Board; ink?: bool
   }, [board, ink]);
   return (
     <div ref={box} className="bb-previews">
-      {SAYS.map(([t, say]) => <figure key={t} className="bb-preview"><canvas role="img" aria-label={t} /><figcaption><b>{t}</b><span>{say}</span></figcaption></figure>)}
+      {(ink ? INK_SAYS : SAYS).map(([t, say]) => <figure key={t} className="bb-preview"><canvas role="img" aria-label={t} /><figcaption><b>{t}</b><span>{say}</span></figcaption></figure>)}
     </div>
   );
 }
