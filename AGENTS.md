@@ -184,6 +184,22 @@ Supabase(PostgreSQL + Realtime)를 단일 진실의 원천(SSOT)으로 사용. G
 - 테스트 모드의 이어진 기록 열세 건은 `previewSeed.ts` 의 `baePreviewLines`(열쇠 `bflow:preview:bae-seed-lines1`)다. 이어짐의 모양을 더하면 여기에도 한 건 더한다.
 - 테스트는 `npm run test:bae`(`baeGyeongRecordModel` · `RecordFar` · `RecordLines` · `RecordBoard` · `RecordCard` · `RecordSide` · `RecordPrefs` · `RecordLink` · `RecordSeed` · `SetBase`).
 
+### BAE경 검수와 저장 경계 (v1.199.0)
+
+- **검수는 그림이 있는 자리에서 한다.** 적던 검수(`state/useBaeReviews.ts`)는 그림 번호마다 남고 '저장'과 '그만두기'에서만 비운다. 다른 그림을 보고 와도, 앱을 껐다 켜도 그대로다(초안 파일에 함께 적는다). 찍어 둔 번호(`useBaeMarks`)와는 다른 책이다: 검수에 찍은 것은 '이 표시로 고치기'를 눌러야 고칠 곳이 되고, 돈은 그다음 '고쳐 그리기'에서만 든다.
+- 기록의 `selfReview` 는 `readReview` 로만 읽고 `reviewRecord` 로만 적는다. 예전 검수의 `marks` 는 **표시한 수(숫자)** 이므로 형으로 단정하지 않고, 화면이 모르는 예전 칸은 그대로 둔다. 한 칸은 4,000자, 통로 `bae:job-patch` 는 2만 자까지다(동그라미 열두 개의 자리만 6,700자).
+- 검수의 표시는 만든 사람의 검수에만 있다. 검수자의 도장에는 넣지 않는다(서버의 도장 칸을 늘려야 한다).
+- 표시한 그림(`review.jpg`)은 통로 `bae:review-image` 가 그 이름 하나만 쓰고 지운다. 화면은 파일 이름도 자리도 넘기지 않는다.
+- **'PNG 저장'은 한 번 누르면 바로 저장된다.** 그 밖의 모양은 옆의 '다른 모양'에서 고르고, 무엇을 할 수 있는지는 `make/exportPictures.ts` 의 `recordSaves` 하나가 정한다. 1920×1080(세로는 1080×1920)은 자르지 않고 줄이기만 하며, 16:9 · 9:16 그림에서 이 PC 의 원본으로만 만든다. '러프와 나란히'는 원본이 없으면 1600 미리보기로 만들고 그렇다고 말한다. 고친 그림의 러프는 첫 그림의 것이다. 레이어 기록에는 PSD 만 남으므로 저장 단추를 두지 않는다(`hasPng`). 파일 이름은 화면의 제목이다(기록에서는 `saveOfRecord` — 이름이 빈 채로 넘기면 여러 그림이 한 이름으로 겹친다).
+- **기울인 컷의 저장된 러프(`rough.jpg` 와 서버의 미리보기)는 수평으로 돌려 보낸 것이다.** 완성 그림 옆에 놓을 때는 그린 자리로 되돌리고(`BaeSavesView.side.turn` → `baeFinishPicture`), 막 그린 그림은 그린 그대로의 것(`make/strip.ts` 의 `roughShown`)을 쓴다. 저장된 것을 그대로 겹치거나 놓으면 왼쪽만 기울고 흰 모서리가 붙는다.
+- 러프를 들고 있는 처음 그림이 받은 목록 밖이면 '러프가 없는 그림'이라고 하지 않는다(`home/looks/looks.ts` 의 `roughOwner` 가 `'far'` 를 돌려주고, 말은 `noRough` 하나).
+- 그 그림은 화면이 만들고, 메인(`bae:save-picture`)은 이름 · PNG 머리 · 크기(64MB)를 본 뒤 저장 창이 정한 자리에 쓰기만 한다. 화면이 경로를 넘기는 통로를 만들지 않는다.
+- **화면을 스스로 굴릴 때는 스크롤 칸(`main`) 하나만 굴린다**(`home/showTop.ts`). `scrollIntoView` 로 위를 맞추면 스크롤 막대가 없는 바깥 틀까지 밀려, 앱의 머리줄이 화면 밖으로 나가고 사람이 되돌릴 길이 없다. 숨긴 이름표(`.bae-vh`)가 스크롤 칸 밖에 매달려 그 틀을 늘리지 않게, 화면의 뿌리는 `.bae-page` 로 자리를 잡아 둔다.
+- 창이 좁아 한 줄로 쌓인 화면에서는 그림을 봐야 하는 상태로 바뀔 때만(`benchStage.ts` 의 `needsPicture`) 그림이 보이게 올린다. 그림을 눌러서 바뀐 것이면 올리지 않는다.
+- 재료 한 벌 · 적던 번호 · 적던 검수는 이 PC 에만 있다. 서버로 올리지 않는다(서버에는 1600 · 320 미리보기와 기록만).
+- **`canAccessBaeGyeong` 을 넓히기 전에 할 일**: 앱을 끄지 않고 계정만 바꾸면 앞 사람의 재료 · 찍어 둔 번호 · 적던 검수가 화면에 남아 다음 사람의 초안에 섞인다(초안 파일에는 주인이 적혀 있어, 앱을 껐다 켜면 다른 계정에는 돌려주지 않는다). 한 계정만 쓰는 동안은 문제가 없다. 열기 전에 계정이 바뀌면 `useBaeMake` · `useBaeMarks` · `useBaeReviews` 를 비우고 초안을 다시 읽게 한다.
+- 테스트는 `npm run test:bae`(`baeGyeongReviewMarks` · `ReviewSave` · `ReviewTask` · `ReviewFlow` · `ExportPictures` · `Looks` · `InkBack` · `ShowTop`).
+
 ### 리테이크 알림·바로가기 경계 (v1.116.0)
 
 - `bflow://retake/<revisionId>`는 공용 파서 → renderer 리스너 준비 확인 → 로그인/데이터 연결 대기 → ID로 최신 리테이크 단건 조회를 거쳐 소속 세트와 해당 항목을 연다. 창 로딩 중에는 main이 링크를 보관하며 조회 실패를 삭제된 항목으로 처리하지 않는다. 전체 리테이크 목록도 DB 행 제한에 잘리지 않도록 페이지 단위로 끝까지 조회한다.
