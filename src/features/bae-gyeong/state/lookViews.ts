@@ -4,6 +4,7 @@ import type { BaeEditRecord } from '@/shared/bae/edit/marks';
 import { baeEditChain } from '@/shared/bae/lineage';
 import { lookSources, roughOwner, type BaeLookFile } from '../home/looks/looks';
 import type { BaeChainCard, BaeLookPic, BaeLooksView } from '../home/benchTypes';
+import { fhdSize, sideRough, type BaeSavesView } from '../make/exportPictures';
 import { roughShown } from '../make/strip';
 import type { BaeActiveJob } from './useBaeMake';
 
@@ -34,6 +35,12 @@ export function activeLooks(j: BaeActiveJob, rows: Rows): BaeLooksView {
     : sameShape(rowOf(rows, from), r.w, r.h) ? { ...resultOf(from, rows), ...(j.fix ? { src: j.fix.src } : {}) } : null;
   const under: Under = j.angle ? { src: j.angle.rough, name: '밑그림', lines: false } : look ? roughOf(from ?? '', rows) : rough ? { src: roughShown(rough, false), name: '러프', lines: true } : null;
   return { before, under, edit: j.edit, share: r.inset && r.variant.alt ? r.inset : null };
+}
+
+/** 지금 작업을 다른 모양으로 저장할 때: 막 그린 그림은 러프가 아직 기록에 올라가지 않았을 수 있어 넣은 것을 쓴다 */
+export function activeSaves(j: BaeActiveJob, rows: Rows): BaeSavesView {
+  const r = j.result!; const rough = j.inputs?.rough; const was = j.edit?.by === 'picture' ? rowOf(rows, j.fix?.from ?? j.parentJobId) : null;
+  return { fhd: fhdSize(r.w, r.h), side: j.angle ? null : j.edit?.by === 'picture' ? was && sideRough(was, rows) : rough ? { jobId: j.id, src: roughShown(rough, false) } : null };
 }
 
 /** 이 그림에 부탁한 말 한 줄 */

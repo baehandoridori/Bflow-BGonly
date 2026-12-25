@@ -21,7 +21,8 @@ import { CompareView } from './looks/CompareView';
 import { DiffView, useDiff } from './looks/DiffView';
 import { lookWords, type BaeLook } from './looks/looks';
 import { ROUGH_PEN, RoughKnobs, RoughView } from './looks/RoughView';
-import { moreItems } from './menuItems';
+import type { BaeSavesView } from '../make/exportPictures';
+import { moreItems, saveItems } from './menuItems';
 import { PictureMenu } from './PictureMenu';
 import './looks/looks.css';
 
@@ -35,7 +36,7 @@ export interface PictureCardProps {
   /** 고쳐 그리는 중이면 이번에 고치는 자리 (보기만) */
   fixed: BaeMark[] | null;
   openId: string | null; hotId: string | null; onOpen(id: string | null): void;
-  tools: BaeResultToolsView | null;
+  tools: BaeResultToolsView | null; saves: BaeSavesView | null;
   /** 바로 고칠 수 없는 그림을 눌렀을 때 (4K 그림: 키우기 전 그림을 고칠지 묻는 자리로). 없으면 크게 보기 */
   onAsk?: () => void;
   a: BaeBenchActions;
@@ -43,7 +44,7 @@ export interface PictureCardProps {
 /** 다 고친 그림은 종이가 내려앉고 조금 뒤에 앞뒤 비교로 넘어간다 */
 const COMPARE_AFTER_MS = SHEET.DROP_MS + 280;
 
-export function PictureCard({ p, looks, stage, box, boxRef, book, fixed, openId, hotId, onOpen, tools, onAsk, a }: PictureCardProps) {
+export function PictureCard({ p, looks, stage, box, boxRef, book, fixed, openId, hotId, onOpen, tools, saves, onAsk, a }: PictureCardProps) {
   const { reduce } = useMotionPref();
   const [still] = useState(p.still);   // 그리는 동안 들어온 화면은 다 그린 뒤에도 작화지 그대로 (마지막 장이 내려오게)
   const [hint] = useState(() => !benchPrefs.get('lifted'));
@@ -70,9 +71,12 @@ export function PictureCard({ p, looks, stage, box, boxRef, book, fixed, openId,
   useEffect(() => { if (p.tint) { touched.current = true; setLook('fix'); } }, [p.tint]);   // 바꾼 시간대의 색은 '고치기'에서만 얹힌다
   const turn = (l: BaeLook) => { touched.current = true; setLook(l); setShow(null); if (l !== 'fix') onOpen(null); };
   const [pen, setPen] = useState(ROUGH_PEN); const diff = useDiff(at === 'diff', looks, top?.src ?? null, p.id);
-  const [more, setMore] = useState(false); const moreId = useId(); const moreBtn = useRef<HTMLButtonElement>(null);
-  const items = bar && tools ? moreItems(tools, a, !!looks.share) : []; const open = more && !!items.length;
-  const shut = () => { setMore(false); moreBtn.current?.focus({ preventScroll: true }); };
+  // 띠 자리에 펼치는 메뉴는 하나뿐: '더 하기' 아니면 저장의 '다른 모양'
+  const [menu, setMenu] = useState<'more' | 'save' | null>(null); const menuId = useId(); const from = useRef<HTMLButtonElement | null>(null);
+  const shut = () => { setMenu(null); from.current?.focus({ preventScroll: true }); };
+  const items = bar && tools ? moreItems(tools, a, !!looks.share) : []; const canSave = bar && !!a.onSave && stage !== 'done'; const shapes = canSave && saves && a.onSaveAs ? saveItems(saves, (k) => { shut(); a.onSaveAs!(k); }) : [];
+  const list = menu === 'more' ? items : menu === 'save' ? shapes : []; const open = !!list.length;
+  const turner = (which: 'more' | 'save', name: string) => <button type="button" className="bae-btn bae-btn-s bae-more-btn" aria-expanded={open && menu === which} aria-controls={menuId} onClick={(e) => { from.current = e.currentTarget; setMenu(menu === which ? null : which); }}>{name}<ChevronDown size={14} aria-hidden="true" /></button>;
 
   const band = box.w * (SHEET.PAD.t / sheetBox(1 / p.aspect).w); const tight = band < 30; const zoomH = Math.min(32, band - 6);
   // 그림 위쪽 여백에 두고, 그림이 작아 여백이 모자라면 그림 아래 줄로 내린다
@@ -108,11 +112,12 @@ export function PictureCard({ p, looks, stage, box, boxRef, book, fixed, openId,
         {bar || !p.clock ? null : <span className="bae-pic-clock bae-num">{p.clock}</span>}
         {!bar && p.sheets.length > 1 ? <HoldButton on={lamp} off={!below} title="누르고 있는 동안만 비쳐 보여요" onHold={setLamp}><ScanEye size={14} aria-hidden="true" />{p.under} 비춰 보기</HoldButton> : null}
         {tight ? zoom : null}
-        {bar && a.onSave && stage !== 'done' ? <button type="button" className="bae-btn bae-btn-s" title="원래 크기 그대로 저장해요" onClick={a.onSave}><Download size={14} aria-hidden="true" />PNG 저장</button> : null}
-        {items.length ? <button ref={moreBtn} type="button" className="bae-btn bae-btn-s bae-more-btn" aria-expanded={open} aria-controls={moreId} onClick={() => setMore(!open)}>더 하기<ChevronDown size={14} aria-hidden="true" /></button> : null}
+        {canSave ? <button type="button" className="bae-btn bae-btn-s" title="원래 크기 그대로 저장해요" onClick={a.onSave}><Download size={14} aria-hidden="true" />PNG 저장</button> : null}
+        {shapes.length ? turner('save', '다른 모양') : null}
+        {items.length ? turner('more', '더 하기') : null}
       </div>
       <div className="bae-pic-low">
-        {open ? <PictureMenu id={moreId} items={items} onClose={shut} /> : p.strip.length ? (
+        {open ? <PictureMenu key={menu} id={menuId} label={menu === 'save' ? '다른 모양으로 저장' : undefined} items={list} onClose={shut} /> : p.strip.length ? (
           <div className="bae-strip" role="group" aria-label="여기까지 온 그림">
             {p.strip.map((c) => (c.src ? (
               <button key={c.id} type="button" className="bae-strip-cell" aria-pressed={idOf(c) === now?.id} onClick={() => { const id = idOf(c); if (bar) turn('fix'); setShow(!id || id === top?.id ? null : { n: p.sheets.length, id }); }}>

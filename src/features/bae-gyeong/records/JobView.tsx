@@ -3,13 +3,14 @@
 // 결과 그림을 누르거나 '크게 보기'를 누르면 그림 크게 보기(확대 · 옮기기 · 길잡이 · 원본 크기)가 창 전체로 뜬다.
 // 코멘트는 오른쪽 가장자리의 접는 칸 — 기본은 접힘, 손잡이에 코멘트 수가 보이고, 알림으로 들어오면 저절로 펼친다.
 import { useState } from 'react';
-import { AlertTriangle, ArrowLeft, CopyPlus, Download, FolderOpen, Layers, Loader2, Maximize2, Rotate3d } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, CopyPlus, FolderOpen, Layers, Loader2, Maximize2, Rotate3d } from 'lucide-react';
 import { isBaeCommentJobId } from '@/shared/bae/comments';
 import type { BaeJobViewProps } from '../home/benchTypes';
 import { FactsDl, InlineFacts, MaterialsBlock, OrderBlock, ResultFrame, ResultTools } from '../home/BenchParts';
 import { MarkList } from '../home/MarkList';
 import { OrderPane } from '../home/OrderPane';
 import { ReviewNote } from '../home/ReviewTask';
+import { SaveButtons } from '../home/SaveButtons';
 import { MarkLayer } from '../make/MarkLayer';
 import { StampPanel } from './StampPanel';
 import { BaeJobCommentsDock } from '../comments/BaeJobCommentsDock';
@@ -146,10 +147,9 @@ export function JobView(p: BaeJobViewProps) {
           {(p.onSave || p.onShowPsd) && p.result ? (
             <div className="bae-tool-group bae-end" role="group" aria-labelledby="bae-jv-out">
               <p className="bae-tool-name" id="bae-jv-out">내보내기</p>
-              <div className="bae-tool-row">
+              <SaveButtons small saves={p.saves} onSave={p.onSave} onSaveAs={p.onSaveAs}>
                 {p.onShowPsd ? <button type="button" className="bae-btn bae-btn-s bae-tool bae-tool-layers" onClick={p.onShowPsd}><FolderOpen size={14} aria-hidden="true" />PSD가 있는 폴더 열기</button> : null}
-                {p.onSave ? <button type="button" className="bae-btn bae-btn-s" onClick={p.onSave}><Download size={14} aria-hidden="true" />PNG 저장</button> : null}
-              </div>
+              </SaveButtons>
             </div>
           ) : null}
         </div>

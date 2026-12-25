@@ -14,7 +14,9 @@ import { useBaeStore, baeGw, type BaeTab } from './useBaeStore';
 import { ImportPick, type ImportTool } from './home/ImportPick';
 import { InkBoard } from './home/InkBoard';
 import { Workbench, type BaeStartKind } from './home/Workbench';
-import type { BaeDropView, BaeDropZone, BaeNowView, BaeRecordListProps, BaeReviewActions } from './home/benchTypes';
+import type { BaeDropView, BaeDropZone, BaeJobViewProps, BaeNowView, BaeRecordListProps, BaeReviewActions } from './home/benchTypes';
+import { recordSaves } from './make/exportPictures';
+import { savePng, saveShape } from './state/savePicture';
 import { recGraph } from './records/model';
 import { RecordList } from './records/RecordList';
 import type { RecordSideProps } from './records/RecordSide';
@@ -388,20 +390,17 @@ export default function BaeGyeongView() {
     loading: jobs.loading && !jobs.loaded, error: jobs.error, onRetry: () => { void jobs.load(true); }, emptyText: '위의 새 배경 만들기로 시작하면 여기에 쌓여요.',
     more: baeJobsMore(jobs) ? { onMore: () => { void jobs.loadMore(); }, loading: jobs.loadingMore, label: '더 오래된 그림 불러오기' } : null, recent: jobs.total > jobs.rows.length, ...own,
   });
-  const saveAs = async (id: string, title: string) => {
-    try {
-      const name = `BAE경_${title.replace(/[\\/:*?"<>|]/g, '').slice(0, 40) || id.slice(0, 8)}.png`;
-      const where = await baeGw().saveAs(id, name);
-      if (where) toast.success('저장했어요'); else if (where === null && !window.baeGyeongAPI) toast.message('테스트 모드에서는 파일로 저장하지 않아요.');
-    } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
+  /** 기록 한 건을 파일로: 원래 크기 그대로, 또는 다른 모양으로 */
+  const savesFor = (j: BaeJob): Pick<BaeJobViewProps, 'saves' | 'onSave' | 'onSaveAs'> => {
+    const saves = recordSaves(j, rows); const title = j.name ?? '';
+    return { saves, onSave: () => { void savePng(j.id, title); }, onSaveAs: (kind) => { void saveShape(kind, { id: j.id, title, saves, src: j.images.result ?? null }); } };
   };
   /** 팀 기록 한 건 (검수자): 도장 칸이 오른쪽에. 다른 사람의 원본은 이 PC 에 없어서 PNG 저장 · 다듬기는 내 작업일 때만. */
   const teamJobView = (j: BaeJob) => {
     const mine = j.userId === currentUser?.id;
     const p = jobViewProps(j, rate, mine ? localTeam : null, {
       backLabel: '팀 기록으로', onBack: () => { setTeamSel(null); setFocusComment(null); },
-      onSave: mine ? () => { void saveAs(j.id, j.name ?? ''); } : undefined,
-      review: null,
+      ...(mine ? savesFor(j) : {}), review: null,
       onNoise: mine ? () => noiseFor(targetOf(j), localTeam, j, j.name ?? '') : undefined,
       onLock: mine ? () => { const t = targetOf(j); if (t) void tools.toggleLock(t); } : undefined,
       onUpscale: mine ? () => upscaleRecord(j, localTeam, j.name ?? '') : undefined,
@@ -561,7 +560,8 @@ export default function BaeGyeongView() {
             onMend: mend,
             onInk: ink,
             onRewind: rewind,
-            onSave: () => { if (bench) void saveAs(bench.id, bench.title); },
+            onSave: () => { if (bench) void savePng(bench.id, bench.title); },
+            onSaveAs: (kind) => { if (bench?.saves) void saveShape(kind, { id: bench.id, title: bench.title, saves: bench.saves, src: showActive ? null : benchRecord?.images.result ?? null }); },
             // 크게 보기: 작업판 그대로 두고 확대 보기 (휠 · 끌기 · 작은 지도 · 원본 크기)
             onZoom: (src) => { if (bench) zoom.open({ src, alt: bench.pic.alt, title: bench.title }); },
             review: reviewed ? reviewOn(reviewed) : undefined,
@@ -586,7 +586,7 @@ export default function BaeGyeongView() {
         : <TeamRecords scope={scopeSeg} rate={rate} actorId={currentUser.id} busy={working} picked={teamAt} onPick={setTeamAt} onOpen={openRec} onZoom={bigger} onAct={recAct} />)}
       {activeTab === 'records' && !(recScope === 'team' && access.canReview) && (recordPicked
         ? <JobView {...withUpscaleFact(jobViewProps(recordPicked, rate, localRec, {
-          backLabel: '기록으로', onBack: () => { setRecSel(null); setFocusComment(null); }, onSave: () => { void saveAs(recordPicked.id, recordPicked.name ?? ''); },
+          backLabel: '기록으로', onBack: () => { setRecSel(null); setFocusComment(null); }, ...savesFor(recordPicked),
           review: recReview ? { v: recReview, onEdit: () => { setTab('bench'); pickRecord(recordPicked.id); openReview(recordPicked); } } : null,
           onNoise: () => noiseFor(targetOf(recordPicked), localRec, recordPicked, recordPicked.name ?? ''),
           onLock: () => { const t = targetOf(recordPicked); if (t) void tools.toggleLock(t); },

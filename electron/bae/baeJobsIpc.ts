@@ -30,6 +30,7 @@ const LOCAL_READ_NAMES = new Set([
 ]);
 const picture = (b: unknown, nullable = false) => (nullable && b == null) || (b instanceof Uint8Array && b.byteLength > 0 && b.byteLength <= MAX_PICTURE_BYTES);
 /** 저장할 파일 이름. 경로가 될 수 있는 글자가 있으면 쓰지 않는다. */
+const PNG_HEAD = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const pngName = (v: unknown) => (typeof v === 'string' && /^[^\\/:*?"<>|]{1,120}\.png$/.test(v) ? v : 'BAE경.png');
 /** 화면이 보낸 초안 · 재료 한 벌에 주인을 적는다. 다른 계정에는 돌려주지 않는다. */
 function ownedDraft(owner: string, draft: unknown) {
@@ -138,6 +139,11 @@ export function registerBaeJobsIpc(deps: BaeJobsIpcDeps): void {
     originFor(epoch);
     // 파일 이름은 사용자가 고르는 저장 창의 처음 값일 뿐 — 경로는 창이 정한다.
     return deps.saveAs(pngName(defaultName), await resultOf(jobId));
+  });
+  /** 화면이 만든 PNG 를 저장 창으로 (다른 모양으로 저장하기). 그만두면 null. */
+  deps.ipc.handle('bae:save-picture', async (_e, defaultName, png, epoch) => {
+    originFor(epoch); if (!picture(png) || !PNG_HEAD.every((b, i) => (png as Uint8Array)[i] === b)) throw new Error('PNG 그림만 저장할 수 있어요.');
+    return deps.saveAs(pngName(defaultName), png as Uint8Array);
   });
   /** 저절로 저장할 폴더: 지금 것의 이름 · 고르기 (그만두면 null). */
   deps.ipc.handle('bae:save-folder', async (_e, action, epoch) => {

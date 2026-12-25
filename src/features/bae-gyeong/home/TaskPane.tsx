@@ -2,13 +2,14 @@
  * 지금 할 일 칸 (설계 5.1 의 표). 상태마다 할 일만 놓는다. 토막마다 열쇠가 있어서, 주문서가 오거나 다 그려지는 순간에도 적던 칸이 그대로 남는다.
  */
 import { useEffect, useRef } from 'react';
-import { AlertTriangle, Download, Loader2, Wrench } from 'lucide-react';
+import { AlertTriangle, Loader2, Wrench } from 'lucide-react';
 import { fixCount, type BaeMark } from '@/shared/bae/edit/marks';
 import { AfterDone, AfterPick } from './AfterPick';
 import { MarkList } from './MarkList';
 import { FixPane } from './FixPane';
 import { AutoDraw, OrderAsk, OrderSheet, PdRead } from './OrderPane';
 import { ReviewDoor, ReviewTask } from './ReviewTask';
+import { SaveButtons } from './SaveButtons';
 import type { BaeBenchActions, BaeBenchView, BaeBookView, BaeFixedView } from './benchTypes';
 
 export interface TaskPaneProps {
@@ -50,10 +51,9 @@ export function TaskPane({ b, a, book, fixed, openId, onOpen, onHot }: TaskPaneP
           <h4 className="bae-sec-h">{b.fixed?.title ?? '다 그렸어요'}</h4>
           {b.fixed ? <Fixed v={b.fixed} /> : null}
           {b.pic.clock ? <p className="bae-hint bae-num">{b.pic.clock}</p> : null}
-          <div className="bae-sec-acts">
+          <SaveButtons saves={b.saves} onSave={a.onSave} onSaveAs={a.onSaveAs}>
             {b.pic.canMark && a.onFix ? <button type="button" className={`bae-btn${n ? ' bae-btn-primary' : ' bae-btn-tint'}`} onClick={a.onFix}><Wrench size={16} aria-hidden="true" />{n ? `찍어 둔 ${n}곳 고치기` : '여기서 바로 고치기'}</button> : null}
-            {a.onSave ? <button type="button" className="bae-btn" onClick={a.onSave}><Download size={16} aria-hidden="true" />PNG 저장</button> : null}
-          </div>
+          </SaveButtons>
         </section>
       ) : null}
       {s !== 'done' && b.fixed ? (

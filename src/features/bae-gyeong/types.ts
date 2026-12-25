@@ -80,6 +80,8 @@ export interface BaeGateway {
   active(): Promise<Array<{ jobId: string; phase: 'order' | 'draw'; startedAt: number }>>;
   localFile(jobId: string, name: string): Promise<Uint8Array | null>;
   saveAs(jobId: string, defaultName: string): Promise<string | null>;
+  /** 화면이 만든 PNG 를 저장 창으로 (1920×1080 · 러프와 나란히). 저장한 자리, 그만두면 null. */
+  savePicture(defaultName: string, png: Uint8Array): Promise<string | null>;
   /** 끝나면 저절로 저장할 폴더의 이름. pick 은 폴더 고르는 창을 띄운다 (그만두면 null). */
   saveFolder(action: 'get' | 'pick'): Promise<string | null>;
   /** 그 작업의 지금 그림을 고른 폴더에. 적은 파일 이름을 돌려준다. */

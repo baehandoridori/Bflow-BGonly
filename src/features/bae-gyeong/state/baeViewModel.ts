@@ -22,7 +22,8 @@ import { useBaeTools } from './useBaeTools';
 import { useBaeAfter } from './useBaeAfter';
 import { AWAY_NOTE, fixGate } from './fixGate';
 import { screenWords } from './screenWords';
-import { NO_LOOKS, activeLooks, chainCards, recordLooks } from './lookViews';
+import { recordSaves } from '../make/exportPictures';
+import { NO_LOOKS, activeLooks, activeSaves, chainCards, recordLooks } from './lookViews';
 import { matOwners } from './matSource';
 import { matPaneView, roughShot, tintOf } from './matView';
 import { BAE_UPSCALE_MODES, baeUpscaleButton, baeUpscaleEngineLabel, baeUpscalePlan } from '@/shared/bae/upscaleView';
@@ -350,7 +351,7 @@ export function activeBench(q: BenchLook): BaeBenchView {
     tools: r ? toolsView({ variant: r.variant, hasLock: !a && r.hasLock, moved: a ? 0 : r.moved, noiseSec: r.noiseSec, note: r.note, busy: q.toolBusy, away: false,
       size: { w: r.w, h: r.h, ratio: a ? null : s.ratio }, upBusy: q.upBusy }) : null,
     read: a ? { summary: angleOrderText(a.memo), notes: [] } : null, orderPane: activeOrderPane(j, q.seconds, q.usual),
-    looks: r ? activeLooks(j, q.rows) : NO_LOOKS, chain: chainCards(r ? j.id : j.fix?.from ?? '', q.rows), gate: null,
+    saves: r ? activeSaves(j, q.rows) : null, looks: r ? activeLooks(j, q.rows) : NO_LOOKS, chain: chainCards(r ? j.id : j.fix?.from ?? '', q.rows), gate: null,
     edit: stage === 'mending' || (j.fix && !r) ? j.edit : null, mend: r ? fixViewOf(fixTargetOfActive(j), { ...q, busy: '' }) : null, fixed, rewind: stage === 'ordered' && j.fix?.back !== undefined,
     auto: !j.fix && (stage === 'ordering' || stage === 'ordered') ? autoView(q.usual) : null,
     review: mine.review, failed: mendFail(j.id) ?? activeFail(j, q.usual),
@@ -493,7 +494,7 @@ export function recordBench(j: BaeJob, rate: number, localResult: string | null,
     id: j.id, title: recordTitle(j), kindLabel: angle?.label ? `다른 각도 ${angle.label}` : KIND_LABEL[j.kind], when: whenText(j.createdAt), stage: benchStage({ job: null, fixing: false, record: true, reviewing }), by: 'auto',
     mat: recordLook(j, q.rows), matPane: matPaneView({ id: j.id, at: 'done', target: canFix ? target : null, rec: j, rows: q.rows, mine: q.mine, facts: winFacts() }), matAct: '', pic, tools: src ? recordTools(j, localResult, q.toolBusy, q.upBusy) : null,
     read: angle ? { summary: angleOrderText(angle.memo), notes: j.pd?.notesKo ?? [] } : null, orderPane: recordOrderPane(j, q.edit), edit: null,
-    looks: src ? recordLooks(j, q.rows) : NO_LOOKS, chain: chainCards(j.id, q.rows), gate,
+    saves: src && q.mine ? recordSaves(j, q.rows) : null, looks: src ? recordLooks(j, q.rows) : NO_LOOKS, chain: chainCards(j.id, q.rows), gate,
     mend: canFix && target ? fixViewOf(target, { rows: q.rows, rate, usual: q.usual, busy: baeBusyBlock() && '지금 그리는 그림이 끝나면 고칠 수 있어요.' }) : null,
     fixed: src ? fixedView({ jobId: j.id, edit: sm.edit ?? null, variant: baeJobVariant(j), inset: j.result.finish?.inset ?? null, heard: sm.edit?.heard ?? '', away: q.away || !q.mine, record: true }) : null, rewind: false, auto: null,
     review,
@@ -511,7 +512,7 @@ function gateOf(j: BaeJob, q: { mine: boolean; rows: readonly BaeJob[] }): BaeGa
 /** 작업대 — 불러온 그림 고치기 (기록에 없는 그림) */
 export function fileBench(t: BaeFixTarget, q: Omit<FixLook, 'busy'>): BaeBenchView {
   return {
-    id: t.key, title: t.label, kindLabel: KIND_LABEL.import, when: '', stage: 'record', by: 'auto', matAct: '', matPane: { edit: null, say: '', resume: null, onUndo: null }, tools: null, looks: NO_LOOKS, chain: [], gate: null,
+    id: t.key, title: t.label, kindLabel: KIND_LABEL.import, when: '', stage: 'record', by: 'auto', matAct: '', matPane: { edit: null, say: '', resume: null, onUndo: null }, tools: null, saves: null, looks: NO_LOOKS, chain: [], gate: null,
     mat: { rough: { src: t.src, alt: '불러온 그림', name: '불러온 그림', sub: '' }, refs: [], refMax: 0, bases: [], baseMax: BAE_BASE_MAX, sheet: null, stripSrc: BAE_STRIP_SRC, styleRow: '', descLabel: '파일', desc: t.label, facts: [] },
     pic: { id: t.key, aspect: pictureAspect(t.w, t.h), alt: '불러온 그림', sheets: [{ id: 'done', src: t.src, kind: 'picture' }], under: '', strip: [], waiting: false, still: true, canMark: true, tint: null, words: [], clock: '', facts: [{ k: '크기', v: `${t.w}×${t.h}` }] },
     read: null, orderPane: null, edit: null, mend: fixViewOf(t, { ...q, busy: baeBusyBlock() && '지금 그리는 그림이 끝나면 고칠 수 있어요.' }), fixed: null, rewind: false, auto: null, review: null, failed: mendFail(t.key),
@@ -573,7 +574,7 @@ export function stampPanelView(j: BaeJob, history: BaeStampEvent[] | undefined, 
 function fixList({ summary: { edit } }: BaeJob): BaeFixListView | null {
   return edit ? { title: edit.scope === 'marks' ? '표시한 곳만 고쳤어요' : '그림 전체를 다시 그렸어요', marks: edit.marks.map(({ n, ...m }) => ({ ...m, id: `e${n}` })), whole: edit.whole, changed: edit.changed ?? [], heard: edit.heard ?? '' } : null;
 }
-export function jobViewProps(j: BaeJob, rate: number, localResult: string | null, extra: Pick<BaeJobViewProps, 'backLabel' | 'onBack' | 'review' | 'onSave' | 'onNoise' | 'onLock' | 'onUpscale' | 'onUseBase' | 'onLayers' | 'onAngle' | 'onShowPsd'>,
+export function jobViewProps(j: BaeJob, rate: number, localResult: string | null, extra: Pick<BaeJobViewProps, 'backLabel' | 'onBack' | 'review' | 'saves' | 'onSave' | 'onSaveAs' | 'onNoise' | 'onLock' | 'onUpscale' | 'onUseBase' | 'onLayers' | 'onAngle' | 'onShowPsd'>,
   busy?: BaeToolBusy, upBusy = false): BaeJobViewProps {
   const pd = j.pd; const look = byPicture(j);   // 그림을 보고 고친 그림에는 새 주문서가 없다
   const src = localResult ?? j.images.result ?? null;

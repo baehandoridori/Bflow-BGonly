@@ -1166,6 +1166,7 @@ contextBridge.exposeInMainWorld('baeGyeongAPI', {
   active: () => ipcRenderer.invoke('bae:active', canonicalSessionEpoch),
   localFile: (jobId: string, name: string) => ipcRenderer.invoke('bae:local-file', jobId, name, canonicalSessionEpoch),
   saveAs: (jobId: string, defaultName: string) => ipcRenderer.invoke('bae:save-as', jobId, defaultName, canonicalSessionEpoch),
+  savePicture: (defaultName: string, png: Uint8Array) => ipcRenderer.invoke('bae:save-picture', defaultName, png, canonicalSessionEpoch),
   saveFolder: (action: 'get' | 'pick') => ipcRenderer.invoke('bae:save-folder', action, canonicalSessionEpoch),
   saveAuto: (jobId: string, defaultName: string) => ipcRenderer.invoke('bae:save-auto', jobId, defaultName, canonicalSessionEpoch),
   kitSave: (jobId: string, createdAt: string, kit: unknown) => ipcRenderer.invoke('bae:kit-save', jobId, createdAt, kit, canonicalSessionEpoch),

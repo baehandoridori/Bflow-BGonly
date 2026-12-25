@@ -289,7 +289,7 @@ export function createPreviewMake(ctx: PreviewMakeContext): PreviewMakeMethods {
     },
     active: async () => [...[...running.entries()].map(([jobId, e]) => ({ jobId, phase: e.phase, startedAt: e.startedAt })), ...edit.active()],
     localFile: async (jobId, name) => files.get(jobId)?.[name] ?? null,
-    saveAs: async () => null,
+    saveAs: async () => null, savePicture: async () => null,
     saveFolder: async (action) => (action === 'pick' ? (folder = '시험용 폴더') : folder),
     saveAuto: async (jobId, name) => { if (!folder || !files.get(jobId)?.['result.png']) throw new Error('이 PC 에 원본이 없어요. 만든 PC 에서 저장해 주세요.'); return name; },
     kitSave: async (jobId, _createdAt, kit) => { kits.set(jobId, kit); return true; },

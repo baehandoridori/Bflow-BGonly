@@ -98,7 +98,7 @@ export function WorkBoard({ b, a, book }: { b: BaeBenchView; a: BaeBenchActions;
   );
   const picture = (
     <section key="pic" className="bae-pane bae-pane-pic" aria-label="그림">
-      <PictureCard key={b.pic.id} p={b.pic} looks={b.looks} stage={b.stage} box={lay.box} boxRef={pic} book={book} fixed={fixed} openId={openId} hotId={hotId} onOpen={setOpenId} tools={b.tools} a={a}
+      <PictureCard key={b.pic.id} p={b.pic} looks={b.looks} stage={b.stage} box={lay.box} boxRef={pic} book={book} fixed={fixed} openId={openId} hotId={hotId} onOpen={setOpenId} tools={b.tools} saves={b.saves} a={a}
         onAsk={b.gate?.again ? () => { const ask = task.current?.querySelector<HTMLElement>('.bae-gate button'); ask?.focus(); ask?.scrollIntoView({ block: 'nearest' }); } : undefined} />
     </section>
   );

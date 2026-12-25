@@ -1,5 +1,6 @@
 // 작업대 · 기록 목록 · 한 건 보기 · 그림체 기준 창 부품의 약속 (props). 부품은 보여 주기만 하고,
 // 글자와 숫자(언제 · 걸린 시간 · 비용 · 요약)는 상태 쪽이 만들어 넘긴다. 버튼 이름 같은 고정 글자만 부품이 쓴다.
+import type { BaeSaveKind, BaeSavesView } from '../make/exportPictures';
 import type { ReactNode } from 'react';
 import type { BaeEditRecord, BaeMark } from '@/shared/bae/edit/marks';
 import type { BaeLookFile } from './looks/looks';
@@ -142,6 +143,7 @@ export interface BaeBenchView {
   looks: BaeLooksView;
   chain: BaeChainCard[];         // 고친 순서 (고친 적이 없으면 [])
   gate: BaeGateView | null;
+  saves: BaeSavesView | null;    // 다른 모양으로 저장할 수 있는 것 (null = 아직 그림이 없다)
   tools: BaeResultToolsView | null;   // 결과 다듬기 (null = 아직 그림이 없다)
   /** PD 가 이해한 내용. 주문서가 없으면(다른 각도 · 주문서 쓰는 중) orderPane 대신 이것을 보인다 (null = 보일 것 없음) */
   read: { summary: string; notes: string[] } | null;
@@ -234,6 +236,7 @@ export interface BaeBenchActions {
   onZoom?(src: string): void;    // 지금 보이는 장 크게 보기
   review?: BaeReviewActions;     // 그 자리에서 검수하기
   onSave?(): void;               // PNG 저장
+  onSaveAs?(kind: BaeSaveKind): void;   // 다른 모양으로 저장
   onRetry?(): void;              // 실패 글의 단추
   onFold?(): void;               // 작게 보기
   onStop?(): void;               // 그만두기
@@ -360,6 +363,7 @@ export interface BaeJobViewProps {
   orderPane?: BaeOrderPaneView | null;
   review?: { v: BaeReviewPaneView; onEdit(): void } | null;   // 내 검수: 그림 위 표시와 적은 말. 고치는 곳은 작업대다
   onSave?(): void;               // PNG 저장
+  saves?: BaeSavesView | null; onSaveAs?(kind: BaeSaveKind): void;   // 다른 모양으로 저장
   onNoise?(): void;              // 다듬기: 노이즈 제거
   onLock?(): void;               // 다듬기: 색 맞춤 켜고 끄기
   onUpscale?(): void;            // 다듬기: 4K로 키우기 (창)
