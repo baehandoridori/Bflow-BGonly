@@ -62,12 +62,10 @@
 .bae-tool-denoise { --bae-tool: var(--bae-tool-denoise); }
 .bae-tool-same { --bae-tool: var(--bae-accent-text); }
 .bae-tool > svg { color: rgb(var(--bae-tool)); }
-.bae-btn-tool { border-color: color-mix(in srgb, rgb(var(--bae-tool)) 32%, rgb(var(--color-bg-border))); background: color-mix(in srgb, rgb(var(--bae-tool)) 9%, rgb(var(--color-bg-card))); }
 @media (hover: hover) {
   .bae-btn:hover { background: color-mix(in srgb, rgb(var(--color-bg-border)) 50%, rgb(var(--color-bg-card))); }
   .bae-btn-primary:hover { border-color: color-mix(in srgb, rgb(var(--color-accent)) 86%, rgb(15 17 23)); background: color-mix(in srgb, rgb(var(--color-accent)) 86%, rgb(15 17 23)); }
   .bae-btn-tint:hover { background: color-mix(in srgb, rgb(var(--color-accent)) 20%, transparent); }
-  .bae-btn-tool:hover { border-color: color-mix(in srgb, rgb(var(--bae-tool)) 60%, rgb(var(--color-bg-border))); background: color-mix(in srgb, rgb(var(--bae-tool)) 18%, rgb(var(--color-bg-card))); }
   .bae-btn-ghost:hover { background: color-mix(in srgb, rgb(var(--color-bg-border)) 50%, transparent); color: rgb(var(--color-text-primary)); }
 }
 
@@ -88,10 +86,8 @@
 .bae-pc.is-not-ready svg { color: rgb(var(--bae-warn)); }
 
 /* start row */
-.bae-start { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; }
-.bae-start-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bae-start { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .bae-push { margin-left: auto; }
-.bae-group-label { margin-right: 4px; font-size: 0.75rem; color: rgb(var(--color-text-secondary)); white-space: nowrap; }
 
 /* the bench: 재료 · 지금 할 일 · 그림 (뼈대는 home/board.css) */
 .bae-bench { position: relative; overflow: clip; container-type: inline-size; border: 1px solid rgb(var(--color-bg-border)); border-radius: 12px; background: rgb(var(--color-bg-card)); }

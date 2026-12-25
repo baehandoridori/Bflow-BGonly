@@ -4,7 +4,7 @@ import { useState, type ReactNode } from 'react';
 import { CopyPlus, Eraser, Layers, Plus, Rotate3d, Scaling } from 'lucide-react';
 import type { BaeDropView, BaeDropZone } from './benchTypes';
 
-const ZONES: Record<BaeDropZone, { name: string; text: string; icon: ReactNode; tool: string }> = {
+export const ZONES: Record<BaeDropZone, { name: string; text: string; icon: ReactNode; tool: string }> = {
   rough: { name: '새 배경의 러프로', text: '그림판에 러프로 올려요.', icon: <Plus size={18} aria-hidden="true" />, tool: '' },
   base: { name: '같은 장소의 기준 배경으로', text: '이 그림과 같은 곳의 다른 컷을 만들어요.', icon: <CopyPlus size={18} aria-hidden="true" />, tool: 'bae-tool-same' },
   layers: { name: '레이어로 나누기', text: '레이어 세 층으로 나눠 PSD로 내보내요.', icon: <Layers size={18} aria-hidden="true" />, tool: 'bae-tool-layers' },

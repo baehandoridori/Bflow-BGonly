@@ -3,10 +3,11 @@
  * 기다리기 · 다 그린 뒤 · 고치기 · 기록 보기를 모두 작업판(WorkBoard)이 맡는다 (설계 5.1).
  * 보여 주기만 한다: 글자 · 숫자는 상태 쪽이 만들어 넘기고, 누른 것은 actions 로 알린다.
  */
-import { ClipboardPaste, CopyPlus, Eraser, ImageDown, Layers, Pencil, Plus, Rotate3d, Scaling, Upload } from 'lucide-react';
+import { ClipboardPaste, ImageDown, Pencil, Upload } from 'lucide-react';
 import type { BaeStartKind, BaeWorkbenchProps } from './benchTypes';
 import { DropZones } from './DropZones';
 import { NowLine } from './NowLine';
+import { StartRow } from './StartRow';
 import { WorkBoard } from './WorkBoard';
 import { RecordList } from '../records/RecordList';
 import './bench.css';
@@ -18,19 +19,7 @@ export type { BaeStartKind } from './benchTypes';
 export function Workbench({ onStart, bench, loading, now, folded, actions, book, log, drop }: BaeWorkbenchProps) {
   return (
     <>
-      <section className="bae-start" aria-label="시작하기">
-        <div className="bae-start-group">
-          <button type="button" className="bae-btn bae-btn-primary" onClick={() => onStart('new')}><Plus size={16} aria-hidden="true" />새 배경 만들기</button>
-          <button type="button" className="bae-btn bae-btn-tint bae-tool bae-tool-same" onClick={() => onStart('same')}><CopyPlus size={16} aria-hidden="true" />같은 장소 다른 컷</button>
-        </div>
-        <div className="bae-start-group bae-push" role="group" aria-labelledby="bae-tools-label">
-          <span className="bae-group-label" id="bae-tools-label">그림 불러와 도구만</span>
-          <button type="button" className="bae-btn bae-btn-tool bae-tool bae-tool-layers" onClick={() => onStart('layers')}><Layers size={16} aria-hidden="true" />레이어로 나누기</button>
-          <button type="button" className="bae-btn bae-btn-tool bae-tool bae-tool-angle" onClick={() => onStart('angle')}><Rotate3d size={16} aria-hidden="true" />다른 각도로</button>
-          <button type="button" className="bae-btn bae-btn-tool bae-tool bae-tool-upscale" onClick={() => onStart('upscale')}><Scaling size={16} aria-hidden="true" />4K로 키우기</button>
-          <button type="button" className="bae-btn bae-btn-tool bae-tool bae-tool-denoise" onClick={() => onStart('denoise')}><Eraser size={16} aria-hidden="true" />노이즈 제거</button>
-        </div>
-      </section>
+      <StartRow onStart={onStart} />
 
       {now ? <NowLine now={now} /> : null}
       {folded && !drop ? null : (

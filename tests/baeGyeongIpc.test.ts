@@ -300,15 +300,18 @@ test('stages 5 · 7: baeMain registers both (same session · right · key · sto
 test('stages 5 · 7: the screen opens both tools from the start row, the drop zones, the bench result and the job view (no more "N단계에서 열려요")', () => {
   const view = readFileSync('src/features/bae-gyeong/BaeGyeongView.tsx', 'utf8');
   assert.doesNotMatch(view, /단계에서 열려요|onLater|LATER/);
-  assert.match(view, /kind === 'layers'\) layersFileRef\.current\?\.click\(\)/);
-  assert.match(view, /else angleFileRef\.current\?\.click\(\)/);
+  // 시작 줄은 셋. 도구 넷은 '불러온 그림 손보기'로 그림 하나를 고른 뒤 작은 창에서 간다 (놓는 자리와 같은 함수로)
+  const start = readFileSync('src/features/bae-gyeong/home/StartRow.tsx', 'utf8');
+  assert.deepEqual([...start.matchAll(/onStart\('([a-z]+)'\)[^\n]*\/>([^<]+)</g)].map((m) => [m[1], m[2]]), [['new', '새 배경 만들기'], ['same', '같은 장소 다른 컷'], ['import', '불러온 그림 손보기']]);
+  const pick = readFileSync('src/features/bae-gyeong/home/ImportPick.tsx', 'utf8');
+  assert.match(pick, /\['upscale', 'denoise', 'layers', 'angle'\]/); assert.match(pick, /onClick=\{\(\) => onTool\(t\)\}/);
+  assert.match(view, /<ImportPick file=\{imported\} onTool=\{\(t\) => \{ setImported\(null\); if \(t !== 'fix'\) onZone\(t, imported\); \}\}/);
   assert.match(view, /zone === 'layers'\) void useBaeAngle\.getState\(\)\.openLayersFile\(file\)/);
   assert.match(view, /else void useBaeAngle\.getState\(\)\.openAngleFile\(file\)/);
   assert.equal((view.match(/onLayers:/g) ?? []).length, 3, 'bench result, my record, my team record');
   assert.equal((view.match(/onAngle:/g) ?? []).length, 3, 'bench result, my record, my team record');
-  // 그림 고르기 칸 순서: 레이어 · 각도 · 4K · 노이즈 제거 (3단계 화면 시험이 마지막 칸 = 노이즈 제거를 쓴다)
   const picks = [...view.matchAll(/data-pick="([a-z]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(picks, ['layers', 'angle', 'upscale', 'denoise']);
+  assert.deepEqual(picks, ['import'], '그림 고르기 칸은 하나');
   const job = readFileSync('src/features/bae-gyeong/records/JobView.tsx', 'utf8');
   assert.match(job, /onClick=\{p\.onLayers\}/); assert.match(job, /onClick=\{p\.onAngle\}/); assert.match(job, /onClick=\{p\.onShowPsd\}/);
   assert.match(job, /이어서 만들기/); assert.match(job, /PSD가 있는 폴더 열기/);

@@ -9,6 +9,7 @@ import { toast } from 'sonner';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { baeJobHasLock, baeJobVariant, type BaeJob, type BaeUsageSummary } from '@/shared/bae/jobs';
 import { useBaeStore, baeGw, type BaeTab } from './useBaeStore';
+import { ImportPick } from './home/ImportPick';
 import { Workbench, type BaeStartKind } from './home/Workbench';
 import { filterBaeRecordRows, type BaeDropView, type BaeDropZone, type BaeNowView, type BaeRecordListProps, type BaeReviewView } from './home/benchTypes';
 import { RecordList } from './records/RecordList';
@@ -56,10 +57,8 @@ export default function BaeGyeongView() {
   /** 4K로 키우는 중인 그림이 나온 기록 (그 기록의 4K 버튼이 '키우는 중') */
   const upParent = upscale.up && baeUpRunning(upscale.up.phase) ? upscale.up.parentJobId : null;
   const [drop, setDrop] = useState<{ mode: 'drag' | 'paste'; file: File | null } | null>(null);
-  const denoiseFileRef = useRef<HTMLInputElement>(null);
-  const upscaleFileRef = useRef<HTMLInputElement>(null);
-  const layersFileRef = useRef<HTMLInputElement>(null);
-  const angleFileRef = useRef<HTMLInputElement>(null);
+  const importFileRef = useRef<HTMLInputElement>(null);
+  const [imported, setImported] = useState<File | null>(null);   // '불러온 그림 손보기'로 고른 그림
   const [selId, setSelId] = useState<string | null>(null);
   const [recSel, setRecSel] = useState<string | null>(null);
   const [view, setView] = useState<'grid' | 'list'>('grid');
@@ -225,13 +224,10 @@ export default function BaeGyeongView() {
   const onStart = (kind: BaeStartKind) => {
     if (kind === 'new') { setSelId(null); make.openMaterial('new'); }
     else if (kind === 'same') { setSelId(null); void make.openSame(); }
-    else if (kind === 'denoise') denoiseFileRef.current?.click();   // 14d 8장 6번: 먼저 그림을 고르고, 고르면 창
-    else if (kind === 'upscale') { if (!upscaleBusyShown(null)) upscaleFileRef.current?.click(); }
-    else if (kind === 'layers') layersFileRef.current?.click();   // 레이어 · 각도도 먼저 그림을 고르고, 고르면 창
-    else angleFileRef.current?.click();
+    else importFileRef.current?.click();   // 먼저 그림을 고르고, 고르면 무엇을 할지 묻는 창 (14d 8장 6번)
   };
   // 그림 파일을 끌고 오거나(Ctrl+V 로 붙여 넣으면) 작업판이 '놓는 자리' 여섯 칸으로 (14b 10-2). 창이 떠 있으면 그 창이 받는다.
-  const benchFree = tab === 'bench' && !make.win;
+  const benchFree = tab === 'bench' && !make.win && !imported;
   useEffect(() => {
     if (!benchFree || !access.canUse) { setDrop(null); return; }
     const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
@@ -488,15 +484,9 @@ export default function BaeGyeongView() {
         : <RecordList {...log((id) => setRecSel(id), '자세히 보기')} title="내 기록" onAll={undefined} scope={scopeSeg} />)}
       {activeTab === 'costs' && access.canReview && <CostTab rate={rate} />}
       {activeTab === 'settings' && <BaeSettingsTab />}
-      {/* 그림 고르기 (시작 줄의 도구). 노이즈 제거 칸이 맨 뒤 — 3단계 화면 시험이 마지막 칸을 쓴다 */}
-      <input ref={layersFileRef} data-pick="layers" className="bae-vh" type="file" accept="image/*" tabIndex={-1} aria-hidden="true"
-        onChange={(e) => { const f = imageOf(e.target.files ? Array.from(e.target.files) : null); e.target.value = ''; if (f) void useBaeAngle.getState().openLayersFile(f); }} />
-      <input ref={angleFileRef} data-pick="angle" className="bae-vh" type="file" accept="image/*" tabIndex={-1} aria-hidden="true"
-        onChange={(e) => { const f = imageOf(e.target.files ? Array.from(e.target.files) : null); e.target.value = ''; if (f) void useBaeAngle.getState().openAngleFile(f); }} />
-      <input ref={upscaleFileRef} data-pick="upscale" className="bae-vh" type="file" accept="image/*" tabIndex={-1} aria-hidden="true"
-        onChange={(e) => { const f = imageOf(e.target.files ? Array.from(e.target.files) : null); e.target.value = ''; if (f) void upscale.open({ blob: f, label: f.name }); }} />
-      <input ref={denoiseFileRef} data-pick="denoise" className="bae-vh" type="file" accept="image/*" tabIndex={-1} aria-hidden="true"
-        onChange={(e) => { const f = imageOf(e.target.files ? Array.from(e.target.files) : null); e.target.value = ''; if (f) void tools.openDenoise({ blob: f, label: f.name }); }} />
+      <input ref={importFileRef} data-pick="import" className="bae-vh" type="file" accept="image/*" tabIndex={-1} aria-hidden="true"
+        onChange={(e) => { const f = imageOf(e.target.files ? Array.from(e.target.files) : null); e.target.value = ''; if (f) setImported(f); }} />
+      {imported ? <ImportPick file={imported} onTool={(t) => { setImported(null); if (t !== 'fix') onZone(t, imported); }} onClose={() => setImported(null)} /> : null}
       <BaeMakeLayer />
       {zoom.viewer}
     </div>

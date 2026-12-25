@@ -6,7 +6,7 @@ import type { SheetItem } from '../make/sheet/sheetPlayer';
 import type { StripCell } from '../make/strip';
 import type { BenchStage } from './benchStage';
 
-export type BaeStartKind = 'new' | 'same' | 'layers' | 'angle' | 'upscale' | 'denoise';
+export type BaeStartKind = 'new' | 'same' | 'import';
 
 /** 이름 · 값 한 쌍 ('비율' · '16:9', 'PD 비용' · '43원') */
 export interface BaeFactView { k: string; v: string }
