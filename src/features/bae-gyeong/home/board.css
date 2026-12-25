@@ -63,13 +63,13 @@
 .bae-pic-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-height: 40px; }
 .bae-pic-clock { margin-left: auto; font-size: 0.875rem; color: rgb(var(--color-text-secondary)); }
 .bae-pic-low { display: flex; align-items: flex-start; gap: 12px; min-height: 80px; }
-.bae-pic-acts { display: flex; flex: 1; flex-wrap: wrap; justify-content: flex-end; gap: 8px 6px; min-width: 0; }
+.bae-pic-acts { display: flex; flex: 1 1 260px; flex-wrap: wrap; justify-content: flex-end; gap: 8px 6px; min-width: 0; }
 .bae-pic-line > :first-child:not(.bae-pic-clock, .bae-lamp) { margin-right: auto; }
 .bae-lamp { touch-action: none; }
 .bae-lamp[aria-pressed="true"] { border-color: color-mix(in srgb, rgb(var(--color-accent)) 45%, rgb(var(--color-bg-card))); background: color-mix(in srgb, rgb(var(--color-accent)) 14%, rgb(var(--color-bg-card))); color: rgb(var(--bae-accent-text)); }
 
 /* 여기까지 온 그림 */
-.bae-strip { display: flex; flex: 0 1 376px; gap: 8px; min-width: 0; }
+.bae-strip { display: flex; flex: 0 3 376px; gap: 8px; min-width: 0; }
 .bae-strip-cell { display: flex; flex: 0 1 88px; flex-direction: column; gap: 4px; min-width: 40px; padding: 0; border: 0; background: none; color: rgb(var(--color-text-secondary)); font: inherit; font-size: 0.75rem; line-height: 1.3; text-align: center; }
 button.bae-strip-cell { cursor: pointer; }
 .bae-strip-pic { display: grid; place-items: center; overflow: hidden; width: 100%; aspect-ratio: 16 / 9; border: 1px solid rgb(var(--color-bg-border)); border-radius: 6px; background: rgb(var(--color-bg-primary)); }

@@ -54,6 +54,22 @@ export function WorkBoard({ b, a, book }: { b: BaeBenchView; a: BaeBenchActions;
     if (old.task !== now.task) animateEl(t, [{ transform: `translateX(${old.task - now.task}px)` }, { transform: 'none' }], how, reduce);
   });
 
+  // 한 줄로 쌓은 화면에서는 단추가 그림 아래에 있다: 그리기 시작하면 그림이 보이게 올려 준다
+  const drawing = b.stage === 'drawing' || b.stage === 'mending'; const wasDrawing = useRef(drawing);
+  useEffect(() => {
+    if (lay.stack && drawing && !wasDrawing.current) root.current?.scrollIntoView({ block: 'start', behavior: reduce ? 'auto' : 'smooth' });
+    wasDrawing.current = drawing;
+  }, [drawing]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 누른 단추가 사라지면 포커스도 갈 곳을 잃는다: 상태가 바뀔 때 지금 할 일의 첫 제목으로 옮긴다 (다른 것을 누르거나 적는 중이면 그대로 둔다)
+  const at = useRef(key);
+  useEffect(() => {
+    if (at.current === key) return; at.current = key;
+    const on = document.activeElement; const t = task.current;
+    if (!t || document.querySelector('[role="dialog"], dialog[open]') || (on && on !== document.body && !(t.contains(on) && on.matches('.bae-sec-h')))) return;
+    const h = t.querySelector<HTMLElement>('.bae-sec-h'); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); }
+  }, [key]);
+
   const [openId, setOpenId] = useState<string | null>(null); const [hotId, setHotId] = useState<string | null>(null);
   useEffect(() => { setOpenId(null); setHotId(null); }, [b.id]);
   const fixed = useMemo(() => b.edit?.marks.map(({ n, ...m }) => ({ ...m, id: `e${n}` })) ?? null, [b.edit]);
