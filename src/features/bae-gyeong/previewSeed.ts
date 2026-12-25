@@ -76,8 +76,8 @@ const line = (n: number) => `5eed0000-0000-4000-8000-1${String(n).padStart(11, '
 const sketch = (d: string) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180"><rect width="320" height="180" fill="#fff"/><path d="${d}" fill="none" stroke="#333" stroke-width="3"/></svg>`)}`;
 const ROOM = sketch('M0 150H320M60 0V150M260 0V150M60 40H260M90 150V100H190V150M205 60H245V110H205Z'), STORE = sketch('M0 140H320M40 140V50H280V140M40 80H280M70 140V95H120V140M150 95H250V130H150Z');
 /**
- * 테스트 모드의 이어진 기록 열두 건 (시험 계정 1): 이어진 그림 · 모으기 · 러프 묶음 · 참고 점선이 테스트 모드에서도 보이게.
- * 고친 갈래 셋, 다른 각도(같은 방 그림 둘), 4K, 같은 러프의 저녁과 밤, 참고로만 쓰인 그림, 이어짐 칸이 없는 예전 기록이 하나씩 들어 있다.
+ * 테스트 모드의 이어진 기록 열세 건 (시험 계정 1): 이어진 그림 · 모으기 · 러프 묶음 · 참고 점선이 테스트 모드에서도 보이게.
+ * 고친 갈래 셋, 다른 각도(같은 방 그림 둘), 4K, 같은 러프의 저녁과 밤, 참고로만 쓰인 그림, 이어짐 칸이 없는 예전 기록, 기준이 목록 밖에 있는 그림이 하나씩 들어 있다.
  */
 export function baePreviewLines(now: Date, images: string[]): BaeJob[] {
   const img = (i: number) => (images.length ? images[i % images.length] : undefined);
@@ -97,6 +97,7 @@ export function baePreviewLines(now: Date, images: string[]): BaeJob[] {
     [10, 'new', null, '편의점 앞 밤', 26, 2, { request: '같은 러프로 사람 없는 밤.', placeName: '편의점 앞', time: 'night', ...from([], [9, 11], 'preview-store') }, STORE],
     [11, 'import', null, '젖은 바닥 사진', 30, 3, { source: '젖은 바닥.jpg' }],
     [12, 'new', null, '학교 복도', 170, 0, { request: '긴 학교 복도, 오른쪽에 창문.', time: 'day' }],
+    [13, 'edit', 99, '지하철역 밤', 120, 2, { request: '막차가 떠난 지하철역 승강장.', placeName: '지하철역', placeKept: true, time: 'night', ...edit('marks', '안내판 글자 지우기') }],
   ];
   const at = (hours: number) => new Date(now.getTime() - hours * 3600_000).toISOString();
   return specs.map(([n, kind, parent, name, hours, image, summary, rough]): BaeJob => {

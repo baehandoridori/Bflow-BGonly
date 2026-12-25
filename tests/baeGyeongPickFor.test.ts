@@ -54,7 +54,7 @@ test('손볼 그림은 내 그림이나 파일만. 다른 사람의 그림은 �
 test('파일을 기준 배경 자리에 놓아도 이름이 남는다', async () => { const { g } = await open(); await g().openSame([PNG('교실 뒤.png')]); assert.equal(g().bases[0].name, '교실 뒤'); });
 test("기록의 '같은 장소 새 컷'도 고르는 창과 같은 규칙이다: 아직 그리지 않았으면 더하고, 이미 그림이 됐으면 새것이 대신한다", async () => {
   const { g } = await open(); const from = (jobId: string) => ({ jobId, name: jobId, blob: PNG(), preview: false, w: 0, h: 0 }); const ids = () => g().bases.map((b: any) => b.jobId ?? b.name);
-  await g().openSame([from('a')]); assert.deepEqual([g().win, g().kind, ids()], ['material', 'same', ['a']]); await g().openSame([from('r')]); assert.deepEqual(ids(), ['a', 'r'], '아직 그리지 않았다'); await g().openSame([from('a')]); assert.deepEqual(ids(), ['a', 'r'], '같은 그림은 두 번 들지 않는다');
+  await g().openSame([from('a')]); assert.deepEqual([g().win, g().kind, ids()], ['material', 'same', ['a']]); await g().openSame([from('r')]); assert.deepEqual(ids(), ['a', 'r'], '아직 그리지 않았다'); assert.match(world.toasts.at(-1)![1], /고르던 기준 배경에 더했어요/, '앞의 것이 남아 있다고 말한다'); world.toasts = []; await g().openSame([from('a')]); assert.deepEqual(world.toasts, []); assert.deepEqual(ids(), ['a', 'r'], '같은 그림은 두 번 들지 않는다');
   g().setBaseNote(g().bases[1].id, '옆쪽'); await g().submitOrder(); await g().draw(); await g().openSame([from('r')]); assert.deepEqual(g().bases.map((b: any) => [b.jobId, b.note]), [['r', '옆쪽']], '앞 장소의 것은 빠지고, 남는 것에 적어 둔 말은 그대로');
   await g().submitOrder(); await g().draw(); await g().openSame([PNG('새 교실.png') as File]); assert.deepEqual(ids(), ['새 교실'], '파일도 같다');
 });

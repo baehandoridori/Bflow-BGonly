@@ -2,7 +2,8 @@
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
-import { clearWorld, doneRecord, nap, startApp, until, world } from './helpers/baeMakeRig.ts';
+import { baePlaceNameOf } from '../src/shared/bae/lineage.ts';
+import { clearWorld, doneRecord, nap, pin, startApp, until, world } from './helpers/baeMakeRig.ts';
 
 beforeEach(() => { clearWorld(); localStorage.clear(); });
 const from = (o: object = {}) => ({ bases: [], refs: [], ...o });
@@ -36,6 +37,23 @@ test('저장하지 못하면 화면도 돌아가고 까닭을 말한다', async 
   const { row, ask } = await open(); world.fail.patch = "Error invoking remote method 'bae:job-patch': Error: 인터넷 연결을 확인해 주세요."; await (await ask('x')).take('a'); assert.equal(row('x').summary.from, undefined); assert.deepEqual(world.toasts.at(-1), ['error', '인터넷 연결을 확인해 주세요.']);
 });
 
+test('맨 처음 그림의 이름을 바꾸면 거기서 고친 그림도 따라간다: 고친 그림은 물려받은 이름을 물려받은 것으로 적는다', async () => {
+  const a = doneRecord('a', { name: '거실 낮', summary: { request: '거실', ratio: '16:9', tier: 'm', placeName: '거실', refNotes: [], picks: [] } }); world.rows = [a]; const app = await startApp(); app.useBaeMarks.getState().put('a', { marks: [pin('시계 떼기')], whole: '' });
+  await app.useBaeFix.getState().go(app.fixTargetOfRecord(a, 'blob:local')); await until(() => world.lastEdit, '고쳐 그리기'); const { summary } = world.lastEdit; assert.deepEqual([summary.placeName, summary.placeKept], ['거실', true]);
+  world.rows.push(doneRecord('b', { kind: 'edit', parentJobId: 'a', summary })); await app.namePlace('a', '할머니 집'); assert.equal(baePlaceNameOf('b', new Map(world.rows.map((r) => [r.id, r]))), '할머니 집');
+});
+test('재료에 적힌 이름도 그 그림의 이름을 따라간다. 다른 이름을 적어 두었으면 그대로 둔다', async () => {
+  const { app } = await open(); const g = () => app.useBaeMake.getState(); await g().resumeFrom('b'); assert.equal(g().placeName, '거실', '물려받은 이름이 재료에도 보인다'); await app.namePlace('a', '할머니 집'); assert.equal(g().placeName, '할머니 집');
+  g().setPlaceName('옥상'); await app.namePlace('a', '거실'); assert.equal(g().placeName, '옥상');
+});
+test('주문서로 그릴 때도 기준과 같은 이름이면 물려받은 것으로, 다른 이름이면 이 그림의 이름으로 남는다', async () => {
+  const { app } = await open(); const g = () => app.useBaeMake.getState(); const draw = async (place: string) => { await g().openSame([{ jobId: 'a', name: '거실 낮', blob: new Blob([new Uint8Array([1])], { type: 'image/png' }), w: 0, h: 0, preview: false }]); g().setPlaceName(place); await g().submitOrder(); await g().draw(); const { placeName, placeKept } = world.lastDraw.summary; return [placeName, placeKept]; };
+  assert.deepEqual(await draw('거실'), ['거실', true]); assert.deepEqual(await draw('옥상'), ['옥상', undefined]);
+});
+test('다시 정한 뒤에 앞 알림의 되돌리기를 누르면, 새로 정한 것을 지우지 않고 까닭을 말한다', async () => {
+  const { row, ask } = await open(); await (await ask('x')).take('a'); const first = world.act!; await (await ask('x')).take('b'); const n = world.patches.length; first.onClick(); await nap(10); assert.equal(world.patches.length, n); assert.equal(row('x').summary.from.set, 'b'); assert.match(world.toasts.at(-1)![1], /다시 정해서/);
+});
+
 /* ── 목록 받기 ── */
 const at = (i: number) => new Date(Date.UTC(2026, 10, 1) + i * 60000).toISOString(); const job = (i: number) => ({ id: `j${i}`, updatedAt: at(i), createdAt: at(i), status: 'done', summary: {}, hidden: false });
 const code = build({
@@ -66,3 +84,9 @@ test('두 번 눌러도 한 번만 받고, 못 받으면 있던 것이 그대로
 test('목록 밖의 한 건은 물을 때 한 번만 받고, 목록에 섞지 않는다. 지워졌으면 null', async () => {
   const { g, s } = await jobs(420); const was = g.asked.length; assert.equal((await s().peek('j5')).id, 'j5'); await s().peek('j5'); assert.equal(g.asked.length, was + 1); assert.equal(s().rows.length, 100); assert.equal(await s().peek('없음'), null); await nap(0);
 });
+test('저장하는 사이에 온 소식이 화면에서 고친 것을 지우지 않고, 그 줄이 서버에서 바뀌면 서버의 것을 쓴다', async () => {
+  const { g, s } = await jobs(5); const row = s().rows.find((r: any) => r.id === 'j2'); s().putLocal({ ...row, summary: { placeName: '거실' }, updatedAt: at(900) }); await s().load(); assert.equal(s().local.j2?.summary.placeName, '거실', '서버의 줄은 아직 그대로다');
+  g.all = g.all.map((j: any) => (j.id === 'j2' ? { ...j, summary: { placeName: '골목' }, updatedAt: at(901) } : j)); await s().load(); assert.equal(s().local.j2, undefined); assert.equal(s().rows.find((r: any) => r.id === 'j2').summary.placeName, '골목');
+  const fresh = { ...job(9), updatedAt: at(902) }; s().putLocal(fresh); g.all = [fresh, ...g.all]; await s().load(); assert.equal(s().local.j9, undefined, '방금 만든 그림은 서버 줄이 오면 그것으로 바뀐다');
+});
+test('목록을 다시 받아 달라고 했으면 서버의 것으로', async () => { const { s } = await jobs(3); s().putLocal({ ...s().rows[0], summary: { placeName: '거실' }, updatedAt: at(900) }); await s().load(true); assert.deepEqual(s().local, {}); });

@@ -13,7 +13,7 @@ interface BaeJobsState {
   loaded: boolean;
   loading: boolean;
   error: string | null;
-  /** 이 PC 에서 방금 만든 것 (서버에 아직 안 올라간 것 포함) — 서버 줄이 오면 그것으로 바뀐다. */
+  /** 이 PC 에서 방금 만들거나 고친 것 (서버에 아직 안 올라간 것 포함) — 서버의 그 줄이 새로 오면 그것으로 바뀐다. */
   local: Record<string, BaeJob>;
   /** 한 건 보기용 (PD 글 포함). 목록은 가볍게 받고, 열 때만 이것을 받는다. */
   details: Record<string, BaeJob>;
@@ -79,8 +79,9 @@ export const useBaeJobs = create<BaeJobsState>((set, get) => ({
           const fresh = await g.jobsMine(null, 300); if (my !== gen) return;
           rows = mergeBaeJobs([], fresh.rows); total = fresh.total;
         }
-        const local = { ...get().local };
-        for (const r of rows) delete local[r.id];
+        // 화면에서 고친 것은 서버의 그 줄이 바뀔 때까지 지킨다: 저장하는 사이에(인터넷이 없으면 못 보낸 채로) 온 다른 소식이 지우지 않게
+        const had = new Map(get().rows.map((r) => [r.id, r.updatedAt])); const local = { ...get().local };
+        for (const r of rows) if (force || had.get(r.id) !== r.updatedAt) delete local[r.id];
         set({ rows, total, loaded: true, loading: false, error: null, local });
       } catch (e) { if (my === gen) set({ loading: false, error: message(e) }); }
     };

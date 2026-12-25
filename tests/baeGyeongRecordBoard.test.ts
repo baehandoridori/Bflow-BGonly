@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { recGraph, recGroups, type RecBy } from '../src/features/bae-gyeong/records/model.ts';
 import { layFrames, layList, layTree, type RecLayout } from '../src/features/bae-gyeong/records/layout.ts';
-import { foldAny, foldFlip, foldOpen, itemKey, recFlights, recOnTray, recRole, recStep, type RecFold } from '../src/features/bae-gyeong/records/boardMath.ts';
+import { foldAny, foldFlip, foldOpen, itemKey, recCols, recFlights, recOnTray, recReveal, recRole, recStep, recStop, type RecFold } from '../src/features/bae-gyeong/records/boardMath.ts';
 
 const rec = (id: string, o: { parent?: string; at?: number; refs?: string[]; rough?: string; place?: string } = {}): any => ({
   id, kind: 'new', status: 'done', parentJobId: o.parent ?? null, name: null, createdAt: new Date(+new Date(2026, 10, 5, 9) + (o.at ?? 0) * 60e3).toISOString(), userName: '', images: {}, result: { w: 16, h: 9 },
@@ -52,6 +52,19 @@ test('포개지며 뒤로 사라지는 그림은 옅어지고, 펼치면 다시 
   const g = G(); const open = frames(g), shut = frames(g, { open: (id) => id !== 'a' }); assert.equal(recFlights(open, shut, -1e9, 1e9).find((f) => f.id === 'd')!.fade, 'out'); assert.equal(recFlights(shut, open, -1e9, 1e9).find((f) => f.id === 'd')!.fade, 'in'); assert.equal(recFlights(open, shut, -1e9, 1e9).find((f) => f.id === 'b')!.fade, null);
 });
 
+test('찾아간 그림은 아래에 붙은 칸을 뺀 자리의 가운데로 온다. 이미 다 보이면 그대로', () => {
+  assert.equal(recReveal(300, 150, { top: 0, height: 840, cover: 0 }), null); assert.equal(recReveal(1000, 150, { top: 0, height: 840, cover: 0 }), 655); assert.equal(recReveal(100, 150, { top: 400, height: 840, cover: 0 }), -245);
+  assert.equal(recReveal(600, 150, { top: 0, height: 840, cover: 240 }), 375, '창 안이라도 아래에 붙은 칸에 가렸으면 옮긴다');
+});
 test('고른 그림에서 본 자리: 기준 · 참고 · 처음', () => {
   const g = G(); assert.equal(recRole(g, 'c', 'b'), 'base'); assert.equal(recRole(g, 'c', 'a'), 'first'); assert.equal(recRole(g, 'b', 'a'), 'base'); assert.equal(recRole(g, 'd', 'r'), 'ref'); assert.equal(recRole(g, 'b', 'c'), 'near'); assert.equal(recRole(g, 'r', 'd'), 'near'); assert.equal(recRole(g, 'b', 'd'), null); assert.equal(recRole(g, 'b', 'b'), null); assert.equal(recRole(g, null, 'b'), null);
+});
+test('Tab 이 서는 한 곳: 마지막에 있던 곳, 고른 그림, 맨 처음. 포갠 묶음 안의 그림이면 그 묶음에 선다', () => {
+  const l = frames(); assert.equal(recStop(l, null, null), 'head:a'); assert.equal(recStop(l, null, 'x'), 'card:x'); assert.equal(recStop(l, 'card:d', 'x'), 'card:d'); assert.equal(recStop(l, 'card:지운 그림', null), 'head:a');
+  const shut = frames(G(), { open: () => false }); assert.equal(recStop(shut, null, 'x'), 'head:lone', '모두 포개도 Tab 으로 들어갈 수 있다'); assert.equal(recStop(shut, 'card:d', null), 'head:a'); assert.equal(recStop(shut, 'card:a', 'x'), 'head:a', '맨 위에 보이는 그림도 묶음이다'); assert.equal(recStop(null, null, null), null);
+});
+test('목록의 칸은 판의 너비에서 한 번 정한다: 좁으면 참고 · 만든 때 · 만든 사람 · 도장 · 기준의 차례로 빠지고, 이름은 늘 읽힌다', () => {
+  const at = (w: number, maker = false, indent = 0) => recCols(w, 98, indent, maker); assert.deepEqual(at(1100), ['base', 'refs', 'when', 'stamp']); assert.deepEqual(at(1100, true), ['base', 'refs', 'maker', 'when', 'stamp']); assert.deepEqual(at(390), []);
+  const seen = new Set<string>(); for (let w = 1300; w >= 300; w--) seen.add(at(w, true).join(' ')); assert.deepEqual([...seen], ['base refs maker when stamp', 'base maker when stamp', 'base maker stamp', 'base stamp', 'base', '']);
+  const W = { base: 180, refs: 150, maker: 84, when: 116, stamp: 92 }; for (let w = 480; w <= 1300; w += 7) for (const deep of [0, 72]) { const c = at(w, true, deep); const name = w - 44 - deep - 98 - 14 * (c.length + 1) - c.reduce((n, k) => n + W[k], 0); assert.ok(name >= 170 || !c.length, `${w} ${c}`); }
 });

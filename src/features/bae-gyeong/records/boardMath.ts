@@ -1,4 +1,4 @@
-/** 기록 판의 셈 (설계 5.7): 화살표로 옮겨 가기 · 포개기 · 자리를 옮길 그림 · 고른 그림에서 본 자리 · 어느 크기의 그림을 읽나. 화면은 RecordBoard.tsx. */
+/** 기록 판의 셈 (설계 5.7): 화살표로 옮겨 가기 · Tab 이 서는 곳 · 목록의 칸 · 포개기 · 자리를 옮길 그림 · 고른 그림에서 본 자리 · 어느 크기의 그림을 읽나. 화면은 RecordBoard.tsx. */
 import type { RecBox, RecItem, RecLayout } from './layout';
 import type { RecGraph } from './model';
 
@@ -29,6 +29,33 @@ export function recStep(l: RecLayout, at: string, key: Arrow): string | null {
   for (const s of spots) { const dy = key === 'ArrowDown' ? s.y - me.y : me.y - s.y; if (dy < 8) continue; const far = dy * 4 + Math.abs(s.mid - me.mid); if (far < low) { low = far; best = s.key; } }
   return best;
 }
+
+/** Tab 으로 들어오는 한 곳: 마지막에 있던 곳, 없으면 고른 그림, 그것도 없으면 맨 처음. 포갠 묶음 안의 그림이면 그 묶음의 단추에 선다. */
+export function recStop(l: RecLayout | null, at: string | null, picked: string | null): string | null {
+  if (!l) return null; let head: string | null = null; const stops = new Map<string, string>();
+  for (const i of l.items) { const key = itemKey(i); if (i.kind === 'head') head = key; const under = i.kind === 'card' && l.boxes.get(i.id)!.pile !== undefined; stops.set(key, under && head ? head : key); }
+  return (at && stops.get(at)) || (picked && stops.get(`card:${picked}`)) || [...stops.values()][0] || null;
+}
+
+/** 찾아간 그림이 다 보이려면 어디로 굴릴까 (null = 이미 다 보인다). cover = 아래에 붙은 칸이 가리는 높이. */
+export function recReveal(top: number, h: number, v: { top: number; height: number; cover: number }): number | null {
+  const see = v.height - v.cover; return top >= v.top && top + h <= v.top + see ? null : top - (see - h) / 2;
+}
+
+/** 목록에서 이름 곁에 서는 칸과 그 너비. 판의 너비에서 한 번만 정하고 제목 줄과 모든 줄이 같이 쓴다 (줄마다 정하면 들여 쓴 줄이 어긋난다). */
+const COL = { base: 180, refs: 150, maker: 84, when: 116, stamp: 92 } as const;
+export type RecCol = keyof typeof COL;
+/** 좁을 때 빠지는 차례. 만든 때와 만든 사람은 이름 아래 줄로, 도장은 그림 위로 옮겨 간다 (RecordCard) */
+const LEAVE: RecCol[] = ['refs', 'when', 'maker', 'stamp', 'base'];
+/** NAME 이름 칸에 적어도 남길 너비, SPACE 칸 사이, EDGE 줄의 양쪽 여백 (records.css 와 같다) */
+const NAME = 170, SPACE = 14, EDGE = 44;
+/** pic = 그림 너비, indent = 가족을 들여 쓴 가장 깊은 너비 */
+export function recCols(width: number, pic: number, indent: number, maker: boolean): RecCol[] {
+  let cols = (Object.keys(COL) as RecCol[]).filter((c) => maker || c !== 'maker'); const name = () => width - EDGE - indent - pic - SPACE * (cols.length + 1) - cols.reduce((n, c) => n + COL[c], 0);
+  for (const c of LEAVE) { if (name() >= NAME) break; cols = cols.filter((x) => x !== c); }
+  return cols;
+}
+export const recTracks = (cols: readonly RecCol[]): string => ['minmax(0, 1fr)', ...cols.map((c) => `${COL[c]}px`)].join(' ');
 
 /** dx · dy = 앞 자리에서 새 자리까지. fade = 새로 나타나거나(in) 포개지며 뒤로 사라진다(out) */
 export interface RecFlight { id: string; dx: number; dy: number; fade: 'in' | 'out' | null }

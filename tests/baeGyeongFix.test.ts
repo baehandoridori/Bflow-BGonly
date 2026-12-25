@@ -49,7 +49,7 @@ test('그림을 보고 고친 그림의 재료는 부모의 것이다. 재료가
 });
 test('고친 그림의 기록에는 무엇을 그린 그림인지가 남고, 바꾼 것만 바뀐다', () => {
   const base: any = { request: '거실', ratio: '16:9', place: 'interior', time: 'day', timeLabel: '낮', placeName: '한솔네', refNotes: ['소파'], picks: ['L2'], edit: EDIT, from: { bases: ['x'], refs: [] } };
-  assert.deepEqual(fixSummary(base, { label: '거실', size: [2048, 1152], tier: 'm', refs: [] }), { request: '거실', ratio: '16:9', place: 'interior', time: 'day', timeLabel: '낮', placeName: '한솔네', size: [2048, 1152], tier: 'm', refNotes: [], from: { bases: [], refs: [] } });
+  assert.deepEqual(fixSummary(base, { label: '거실', size: [2048, 1152], tier: 'm', refs: [] }), { request: '거실', ratio: '16:9', place: 'interior', time: 'day', timeLabel: '낮', placeName: '한솔네', placeKept: true, size: [2048, 1152], tier: 'm', refNotes: [], from: { bases: [], refs: [] } });
   const night = fixSummary(base, { label: '거실', size: [2048, 1152], tier: 'm', time: { id: 'night', label: '밤' }, refs: [{ note: '이 등처럼', jobId: 'r1' }] });
   assert.deepEqual([night.time, night.timeLabel, night.refNotes, night.from], ['night', '밤', ['이 등처럼'], { bases: [], refs: ['r1'] }]);
   assert.equal(fixSummary({}, { label: '복도.png', size: [2048, 1152], tier: 'm', refs: [] }).source, '복도.png');

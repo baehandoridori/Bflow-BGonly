@@ -19,6 +19,7 @@ import { recGraph } from './records/model';
 import { RecordList } from './records/RecordList';
 import type { RecordSideProps } from './records/RecordSide';
 import { RecordAside } from './records/RecordSideParts';
+import { recWay } from './records/side';
 import { showKin } from './records/useRecLook';
 import { JobView } from './records/JobView';
 import { closePick, usePick, type PickedPicture } from './pick/usePick';
@@ -104,6 +105,10 @@ export default function BaeGyeongView() {
     const was = wasOpen.current; wasOpen.current = opened; if (!!was === !!opened) return;
     if (opened) { toTop(); return; } const f = requestAnimationFrame(() => mainOf()?.scrollTo({ top: spot.current })); return () => cancelAnimationFrame(f);   // 판이 제 높이가 된 뒤에
   }, [opened]);
+  // 목록의 높이가 창과 비슷하면 스크롤바가 생겼다 없어졌다 하며 판의 너비가 끝없이 흔들린다: 이 화면이 있는 동안 그 자리를 비워 둔다
+  useLayoutEffect(() => {
+    const main = mainOf(); if (!main) return; const was = main.style.getPropertyValue('scrollbar-gutter'); main.style.setProperty('scrollbar-gutter', 'stable'); return () => { main.style.setProperty('scrollbar-gutter', was); };
+  }, []);
   const team = useBaeTeam();
   const users = useAuthStore((s) => s.users);
   const stampIds = useBaeStamps((s) => s.ids);
@@ -473,12 +478,12 @@ export default function BaeGyeongView() {
 
   /** 기록에서 고른 그림으로 시작하는 다음 일 (오른쪽 칸) */
   const recAct: RecordSideProps['onAct'] = (act, j) => {
-    const live = j.userId === currentUser?.id && (j.status === 'drawing' || j.status === 'ordering' || j.status === 'ordered');   // 남이 그리는 그림은 내 작업대에 없다
-    if (act === 'fix' || (act === 'open' && live)) { setTab('bench'); pickRecord(j.id); if (act === 'fix' && j.id === active?.id) setFix({ id: j.id, by: 'button' }); }
-    else if (act === 'open') openRec(j.id);
-    else if (act === 'angle') angleRecord(j, baeRecordTitle(j));
-    else if (act === 'same') useBaseFrom(() => readPicture(j.id).then((p) => p.blob), j.id, baeRecordTitle(j));
-    else if (act === 'setBase') void askBase(j.id);
+    const way = recWay(act, j, { active: active?.id ?? null, me: currentUser?.id ?? null, listed: (id) => rows.some((r) => r.id === id) });
+    if (way.to === 'bench') { if (way.add) useBaeJobs.getState().putLocal(j); setTab('bench'); pickRecord(j.id); if (way.fix && j.id === active?.id) setFix({ id: j.id, by: 'button' }); }
+    else if (way.to === 'open') openRec(j.id);
+    else if (way.to === 'angle') angleRecord(j, baeRecordTitle(j));
+    else if (way.to === 'same') useBaseFrom(() => readPicture(j.id).then((p) => p.blob), j.id, baeRecordTitle(j));
+    else if (way.to === 'setBase') void askBase(j.id);
     else if (recScope === 'team') showKin(j.id, recGraph(team.rows, baeRecordTitle).family.get(j.id) ?? j.id, 'team');
     else showKin(j.id, graph.family.get(j.id) ?? j.id, 'mine');
   };

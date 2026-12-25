@@ -55,11 +55,11 @@ export function nearTier(w: number, h: number): TierId {
   return (['s', 'm', 'l', 'x'] as const).reduce<TierId>((best, t) => (far(t) < far(best) ? t : best), 's');
 }
 
-/** 그림을 보고 고친 기록의 요약: 무엇을 그린 그림인지는 고치기 전 것을 잇고, 이번에 정한 것만 새로 적는다 (표시와 말은 메인이 얹는다). */
+/** 그림을 보고 고친 기록의 요약: 무엇을 그린 그림인지는 고치기 전 것을 잇고, 이번에 정한 것만 새로 적는다 (표시와 말은 메인이 얹는다). 장소 이름은 고치기 전 그림에서 물려받은 것으로 적는다. */
 export function fixSummary(was: BaeJobSummary, o: { label: string; size: [number, number]; tier: string; time?: { id: string; label: string }; refs: readonly { note: string; jobId?: string | null }[] }): BaeJobSummary {
   const out: BaeJobSummary = { size: o.size, tier: o.tier, refNotes: o.refs.map((r) => r.note), from: { bases: [], refs: o.refs.map((r) => r.jobId ?? null) } };
   const { request, ratio, place, placeName, persp, perspLabel, time, timeLabel, source } = was;
-  const kept = { request, ratio, place, placeName, persp, perspLabel, time: o.time?.id ?? time, timeLabel: o.time?.label ?? timeLabel, source: source ?? (request?.trim() ? undefined : o.label) };
+  const kept = { request, ratio, place, placeName, placeKept: placeName ? true : undefined, persp, perspLabel, time: o.time?.id ?? time, timeLabel: o.time?.label ?? timeLabel, source: source ?? (request?.trim() ? undefined : o.label) };
   for (const [k, v] of Object.entries(kept)) if (v !== undefined) (out as Record<string, unknown>)[k] = v;
   return out;
 }

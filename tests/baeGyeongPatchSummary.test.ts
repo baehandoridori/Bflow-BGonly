@@ -30,3 +30,13 @@ test('바뀐 것이 없으면 보내지 않는다', async () => { const d = rig(
 test('장소 이름', () => {
   assert.equal(withPlace({}, '  편의점 앞 ').placeName, '편의점 앞'); assert.ok(!('placeName' in withPlace({ placeName: '골목' }, ''))); assert.equal(withPlace({}, 'ㄱ'.repeat(50)).placeName!.length, 40);
 });
+test('그사이 같은 칸을 다시 고쳤으면 앞의 되돌리기는 아무것도 하지 않고, 하지 않았다고 답한다', async () => {
+  const d = rig({ summary: {} }); const first = await patchSummary(d, 'x', (s) => withBase(s, 'a')); const second = await patchSummary(d, 'x', (s) => withBase(s, 'b')); const n = d.sent.length;
+  assert.equal(await first(), false); assert.deepEqual([d.sent.length, d.row().summary.from.set], [n, 'b']); assert.equal(await second(), true); assert.equal(d.row().summary.from.set, 'a');
+});
+test('저장하지 못하는 사이 그 줄이 사라졌어도 저장하지 못한 까닭이 전해진다', async () => {
+  const d = rig({ fail: true }); const row = d.row; let gone = false; d.row = () => (gone ? undefined : row()); d.send = async () => { gone = true; throw new Error('저장하지 못했어요.'); }; await assert.rejects(patchSummary(d, 'x', (s) => withPlace(s, '골목')), /저장하지 못했어요/);
+});
+test('기준에서 물려받는 이름과 같은 이름을 적으면 물려받은 것으로 남는다', () => {
+  assert.deepEqual(withPlace({ request: '밤' }, '거실', '거실'), { request: '밤', placeName: '거실', placeKept: true }); assert.deepEqual(withPlace({ placeName: '거실', placeKept: true }, '골목', '거실'), { placeName: '골목' }); assert.deepEqual(withPlace({ placeName: '거실', placeKept: true }, '', '거실'), {});
+});

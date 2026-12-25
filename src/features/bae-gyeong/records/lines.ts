@@ -26,7 +26,7 @@ export function recLines(g: RecGraph, l: RecLayout, view: 'frames' | 'tree', by:
   const up = (id: string) => { const n = g.byId.get(id)!; if (n.base) base(n.base, spot(n.base), id, g.kids.get(n.base)!.length); };
   if (view === 'tree' || by === 'kin') {
     for (const n of g.nodes) up(n.id);
-    for (const r of l.roughs) { const from = g.nodes.filter((n) => n.rough === r.key && !n.base && g.family.get(n.id) === g.family.get(r.id)); for (const n of from) base(`rough:${r.key}`, r, n.id, from.length); }
+    for (const r of l.roughs) { const from = g.nodes.filter((n) => n.rough === r.key && !n.base && !n.far && g.family.get(n.id) === g.family.get(r.id)); for (const n of from) base(`rough:${r.key}`, r, n.id, from.length); }
   } else if (picked && spot(picked)) for (const id of recChain(g, picked)) up(id);
   const out = share(plans);
   const p = picked ? spot(picked) : null; if (!p || !picked) return out;

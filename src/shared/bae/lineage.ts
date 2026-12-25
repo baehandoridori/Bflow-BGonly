@@ -2,7 +2,7 @@
  * BAE경 그림이 무엇에서 나왔는지 읽기 (설계 6장). 적는 쪽은 state/drawRecord.ts, 읽는 규칙은 여기 하나뿐이다.
  * 예전 기록에는 `summary.from` 이 없다. 그때도 부모 칸과 '다른 각도로' 기록으로 이어진다.
  */
-import type { BaeJob } from './jobs';
+import type { BaeJob, BaeJobSummary } from './jobs';
 
 export interface BaeFrom {
   /** 기준 배경 순서대로, 기록 id. 파일에서 넣은 것은 null */
@@ -47,8 +47,13 @@ function upLine<T>(id: string, byId: ReadonlyMap<string, BaeLineJob>, read: (j: 
   for (const at of [id, ...baeAncestors(id, byId)]) { const j = byId.get(at); const v = j ? read(j) : null; if (v) return v; }
   return null;
 }
+/**
+ * 이 그림에서 정한 장소 이름. 기준에서 물려받아 적어 둔 것(placeKept)은 기준이 곁에 있으면 세지 않는다: 기준의 이름을 바꾸면 함께 바뀌어야 한다.
+ * 기준이 받은 목록 밖이면 적어 둔 것을 쓴다.
+ */
+export const baeOwnPlace = (s: BaeJobSummary | undefined, hasBase: boolean): string | null => (s?.placeKept && hasBase ? null : s?.placeName?.trim() || null);
 /** 장소 이름: 고친 그림이나 다른 각도에는 안 적혀 있어도, 나온 그림에 적은 이름을 그대로 쓴다. */
-export const baePlaceNameOf = (id: string, byId: ReadonlyMap<string, BaeLineJob>): string | null => upLine(id, byId, (j) => j.summary?.placeName?.trim());
+export const baePlaceNameOf = (id: string, byId: ReadonlyMap<string, BaeLineJob>): string | null => upLine(id, byId, (j) => baeOwnPlace(j.summary, byId.has(baeBaseIdOf(j) ?? '')));
 /** 시간대 id ('day' …) */
 export const baeTimeOf = (id: string, byId: ReadonlyMap<string, BaeLineJob>): string | null => upLine(id, byId, (j) => j.summary?.time);
 

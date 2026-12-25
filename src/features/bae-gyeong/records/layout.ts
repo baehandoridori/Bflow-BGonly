@@ -2,7 +2,7 @@
  * 기록의 자리 (설계 5.7): 카드 · 묶음 제목 · 받침 · 러프 카드가 놓일 곳을 정한다. 화면 없이 돈다.
  * 나란히 선 묶음들은 그림의 높이를 맞춘다. 그래야 줄 사이가 끝까지 비어 있어서 선이 지나갈 수 있다 (lines.ts).
  */
-import { REC_LONE, recGroups, type RecGraph, type RecGroup, type RecSort } from './model.ts';
+import { recGroups, type RecGraph, type RecGroup, type RecSort } from './model.ts';
 
 export type RecView = 'frames' | 'tree' | 'list';
 /** GAP 칸 사이, TREE 이어진 그림의 칸 사이, ROW 줄 사이, HEAD 제목 높이, LEAD 제목과 첫 줄 사이(선이 지나간다), SLIM 이보다 좁으면 여백을 줄인다 */
@@ -77,16 +77,16 @@ export function layFrames(_g: RecGraph, groups: readonly RecGroup[], o: RecLayOp
   return { view: 'frames', width: W, gap: G, items, boxes, heads, trays, roughs, height: y };
 }
 
-/** 이어진 그림: 장소마다 받침 하나. 갈래는 왼쪽에서 오른쪽으로 가고, 오른쪽 끝에 닿으면 다음 줄로 내려온다. 장소를 안 적은 가족은 저희끼리 받침 하나. */
+/** 이어진 그림: 장소마다 받침 하나. 갈래는 왼쪽에서 오른쪽으로 가고, 오른쪽 끝에 닿으면 다음 줄로 내려온다. 장소를 안 적은 가족은 저희끼리 받침 하나, 곁에 이어진 그림이 없는 것들은 받침 없이 뒤에. */
 export function layTree(g: RecGraph, o: RecLayOpts & { hit: (id: string) => boolean; sort: RecSort }): RecLayout {
   const G = REC.TREE, W = o.width; const { L, n, w, ih, h, row } = grid(W, o.size, true, G);
   const boxes = new Map<string, RecBox>(); const heads: RecHead[] = [], trays: RecTray[] = [], roughs: RecRough[] = [], items: RecItem[] = []; let y = 0;
   interface Sec { id: string; title: string; kin: RecGroup[]; ones: string[] }
-  const groups = recGroups(g, { by: 'kin', sort: o.sort, hit: o.hit }); const secs = new Map<string, Sec>(); const lone: Sec = { id: 'lone', title: REC_LONE, kin: [], ones: [] };
+  const groups = recGroups(g, { by: 'kin', sort: o.sort, hit: o.hit }); const secs = new Map<string, Sec>(); const rest: Sec[] = [];
   for (const x of groups) if (x.kin) { const place = g.byId.get(x.id)!.place; const id = place ? `place:${place}` : x.id; const s = secs.get(id); if (s) s.kin.push(x); else secs.set(id, { id, title: place ?? x.title, kin: [x], ones: [] }); }
-  for (const id of groups.find((x) => x.lone)?.units.flat() ?? []) (secs.get(`place:${g.byId.get(id)!.place}`) ?? lone).ones.push(id);
-  for (const s of [...secs.values(), ...(lone.ones.length ? [lone] : [])]) {
-    const open = o.open(s.id); const on = s !== lone; items.push({ kind: 'head', id: s.id }); heads.push({ id: s.id, title: s.title, note: `${s.kin.reduce((c, x) => c + x.count, s.ones.length)}장`, span: '', open, pile: false, x: on ? 8 : 0, y: y + 6, w: W - (on ? 16 : 0), h: REC.HEAD });
+  for (const x of groups) if (x.lone) { const s: Sec = { id: x.id, title: x.title, kin: [], ones: [] }; for (const id of x.units.flat()) (secs.get(`place:${g.byId.get(id)!.place}`) ?? s).ones.push(id); if (s.ones.length) rest.push(s); }
+  for (const s of [...secs.values(), ...rest]) {
+    const open = o.open(s.id); const on = !rest.includes(s); items.push({ kind: 'head', id: s.id }); heads.push({ id: s.id, title: s.title, note: `${s.kin.reduce((c, x) => c + x.count, s.ones.length)}장`, span: '', open, pile: false, x: on ? 8 : 0, y: y + 6, w: W - (on ? 16 : 0), h: REC.HEAD });
     if (!open) { if (on) trays.push({ id: s.id, x: 0, y, w: W, h: REC.HEAD + 12, rail: L - 12 }); y += REC.HEAD + 12 + 16; continue; }
     const y0 = y + 6 + REC.HEAD + REC.LEAD; const put = (r: number, c: number) => ({ x: L + c * (w + G), y: y0 + r * row, w, ih, h }); const card = (id: string, r: number, c: number) => { items.push({ kind: 'card', id }); boxes.set(id, { id, ...put(r, c) }); };
     /** 나온 그림들을 놓고 마지막 줄을 돌려준다: 갈래가 이어지는 것은 저마다 한 줄, 나머지는 나란히 */
@@ -100,7 +100,7 @@ export function layTree(g: RecGraph, o: RecLayOpts & { hit: (id: string) => bool
     const flat = (ids: readonly string[], r: number): number => { ids.forEach((id, i) => card(id, r + Math.floor(i / n), i % n)); return r + Math.ceil(ids.length / n); };
     let r = 0;
     for (const x of s.kin) {
-      const tops = x.units.flat().filter((id) => !g.byId.get(id)!.base); const same = x.rough ? tops.filter((id) => g.byId.get(id)!.rough === x.rough) : [];
+      const tops = x.units.flat().filter((id) => !g.byId.get(id)!.base); const same = x.rough ? tops.filter((id) => { const n = g.byId.get(id)!; return n.rough === x.rough && !n.far; }) : [];
       if (same.length) { items.push({ kind: 'rough', id: x.id }); roughs.push({ key: x.rough!, id: x.id, ...put(r, 0) }); r = grow(same, r, 0) + 1; }
       const rest = tops.filter((id) => !same.includes(id)); for (const id of rest) { const kids = g.kids.get(id); if (kids?.length) { card(id, r, 0); r = grow(kids, r, 0) + 1; } }
       r = flat(rest.filter((id) => !g.kids.get(id)?.length), r);

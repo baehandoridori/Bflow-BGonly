@@ -11,7 +11,7 @@ const oops = (e: unknown) => toast.error(cleanIpcErrorMessage(e, '기준을 정�
 export async function setBase(id: string, base: string | null, name = ''): Promise<void> {
   try {
     const undo = await patchSummary(summaryDeps, id, (s) => withBase(s, base));
-    toast.success(base ? `“${name}”에 이었어요` : '이제 다른 그림에 이어지지 않아요', { action: { label: '되돌리기', onClick: () => { void undo().catch(oops); } } });
+    toast.success(base ? `“${name}”에 이었어요` : '이제 다른 그림에 이어지지 않아요', { action: { label: '되돌리기', onClick: () => { void undo().then((done) => { if (!done) toast('그 뒤에 기준을 다시 정해서 되돌리지 않았어요'); }, oops); } } });
   } catch (e) { oops(e); }
 }
 /** 고르는 창에서 기준을 고른다. 자기와 자기에게서 나온 그림은 고를 수 없고, 이미 이어져 있으면 '잇지 않기'도 할 수 있다. */

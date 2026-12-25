@@ -36,6 +36,7 @@ import { useBaeLocal, useBaeTools } from './useBaeTools';
 import { BAE_LIBRARY_DEFAULT } from '@/shared/bae/library';
 import { BAE_DEFAULT_QUALITY, BAE_IMAGE_QUALITIES } from '@/shared/bae/imageChoice';
 import type { BaeJob } from '@/shared/bae/jobs';
+import { baeBaseIdOf, baePlaceNameOf } from '@/shared/bae/lineage';
 import { BAE_ROUGH_SAME_MAX, baeGrayDiff, baeOrderFromRecord, baeRecordReviseBlock } from '@/shared/bae/order/fromRecord';
 import type { BaeProgress } from '@/shared/bae/makeCalls';
 import type { BaeAngleDrawCall } from '@/shared/bae/angle/calls';
@@ -43,6 +44,7 @@ import { baeAngleGw } from '../angleAccess';
 import { createBoard, type Board } from '../make/board';
 import { createInputsCache, prepareInputs, currentList, libThumbs, orderInputsOf, listPngBytes, type BaeInputs, type InputsSources } from '../make/inputs';
 import { baeGw, useBaeStore } from '../useBaeStore';
+import { withPlace } from './patchSummary';
 import { useBaeJobs, visibleBaeJobs } from './useBaeJobs';
 import { useAppStore } from '@/stores/useAppStore';
 
@@ -192,7 +194,6 @@ interface MakeState {
   setRefNote(id: number, note: string): void;
   removeRef(id: number): void;
   addBases(list: readonly (File | Blob | PickedPicture)[]): Promise<void>;
-  /** 결과 그림 · 불러온 그림을 기준 배경으로 (HTML btnUseBase). jobId = 만든 그림이면 그 기록. 넣었으면 참. */
   setBaseNote(id: number, note: string): void;
   removeBase(id: number): void;
   /** 되살리지 못한 기준 배경 없이 하기 */
@@ -213,8 +214,7 @@ interface MakeState {
   openImgEdit(kind: 'ref' | 'base', id: number): void;
   backFromImgEdit(): void;
   applyImgEdit(blob: Blob, shapeChanged: boolean): Promise<boolean>;
-  /** '같은 장소 다른 컷' 재료 창 (src 가 있으면 그 그림을 기준 배경으로 넣어서, 만든 그림이면 그 기록 번호도) */
-  /** 같은 장소: 재료 창을 열고 이 그림들을 기준 배경으로. 앞의 기준 배경이 이미 그림이 됐으면 새것이 대신하고(두 장소가 섞이지 않게), 아직 그리지 않았으면 더한다. */
+  /** 같은 장소: 재료 창을 열고 이 그림들을 기준 배경으로. 앞의 기준 배경이 이미 그림이 됐으면 새것이 대신하고(두 장소가 섞이지 않게), 아직 그리지 않았으면 더하고 그렇다고 말한다. */
   openSame(list: readonly (Blob | PickedPicture)[]): Promise<void>;
   submitOrder(fix?: FixFresh): Promise<boolean>;
   revise(text?: string, fix?: FixWith): Promise<boolean>;
@@ -688,8 +688,8 @@ export const useBaeMake = create<MakeState>((set, get) => ({
       if (!got) { toast.error('이 그림의 러프를 열지 못했어요. 인터넷이 되는지 보고 다시 눌러 주세요.'); return; }
       // 이어받은 채 손대지 않은 재료는 그 그림에 그대로 있다: 들고 있던 것을 두고 이것까지 들지는 않는다
       const was = held; const before = hasDraft() && (!was.length || baeResumeAsk()) ? await draftBox() : null; if (stop()) return;   // 여는 사이 그리기 시작했다
-      const { time, placeName } = shown.summary ?? {};   // 고치면서 바꾼 시간대와 이름은 보고 있는 그림의 것이다
-      await putBox({ ...got.data, ...(time ? { time } : {}), ...(placeName ? { placeName } : {}) }, got.images);
+      const { time } = shown.summary ?? {};   // 고치면서 바꾼 시간대와 이름은 보고 있는 그림의 것이다 (이름은 기준에서 물려받은 것까지)
+      await putBox({ ...got.data, ...(time ? { time } : {}), placeName: baePlaceNameOf(jobId, byId) ?? '' }, got.images);
       draftIs(from.id); held = (before ? [...was, before] : was).slice(-HELD_MAX); set({ resumed: !!held.length }); scheduleDraftSave();
     } catch (e) { toast.error(msg(e)); } finally { set({ resuming: false }); }
   },
@@ -749,6 +749,7 @@ export const useBaeMake = create<MakeState>((set, get) => ({
     get().openMaterial('same'); const was = get().bases; const at = (x: Blob | PickedPicture) => ('blob' in x ? x.jobId : null);
     if (!keep) for (const b of was) if (!list.some((x) => at(x) && at(x) === b.jobId)) get().removeBase(b.id);
     await get().addBases(list.filter((x) => !at(x) || !was.some((b) => b.jobId === at(x))));
+    if (keep && was.length && get().bases.length > was.length) toast('고르던 기준 배경에 더했어요. 다른 장소를 그리려면 앞의 것을 빼 주세요');
   },
 
   submitOrder: async (fix) => {
@@ -956,7 +957,8 @@ export const useBaeMake = create<MakeState>((set, get) => ({
     const from = baeFromOf(s.bases, s.refs, await printOf(images[0]).catch(() => ''));
     if (!onIt(j)) return;   // 보낼 그림을 준비하는 사이 이미 시작했거나(두 번 누름) 그만뒀다
     partialCut = z.tilt ? { jobId: j.id, make: async (p) => (await baeFinishPicture(p, z, null, false)).blob } : null;
-    const summary: BaeJobSummary = { request: s.request, ratio: s.ratio, tier: s.tier, size, time: s.time, timeLabel: time?.label ?? s.time, place: s.place, ...(s.placeName.trim() ? { placeName: s.placeName.trim().slice(0, 40) } : {}), persp: s.persp, perspLabel: persp?.label ?? s.persp,
+    const up = baeBaseIdOf({ id: j.id, parentJobId: as.parentJobId, summary: { from } }); const above = up && baePlaceNameOf(up, new Map(visibleBaeJobs(useBaeJobs.getState()).map((r) => [r.id, r])));
+    const summary: BaeJobSummary = { request: s.request, ratio: s.ratio, tier: s.tier, size, time: s.time, timeLabel: time?.label ?? s.time, place: s.place, ...withPlace({}, s.placeName, above), persp: s.persp, perspLabel: persp?.label ?? s.persp,
       tilt: b.tilt(), refNotes: s.refs.map((x) => x.note), roughNotes: inp?.rough.notesText ?? '', styleMode: s.styleMode, picks: j.order.picks, manualVer: j.order.manualVer, fixedVer: j.order.blocksVer,
       ...(place ? { base: baePlaceRecord(place, s.bases), lockOn: s.lockOn } : {}),
       from, ...(j.orderSec != null ? { orderSec: j.orderSec } : {}), ...(j.edit ? { edit: j.edit } : {}) };

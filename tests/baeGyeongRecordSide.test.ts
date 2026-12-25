@@ -25,3 +25,14 @@ test('무엇에서 나왔는지와 여기서 나온 그림이 보이고, 다음 
 test('내가 그리는 중이면 작업대로, 남이 그리는 중이면 자세히 보기로', () => {
   const live = [rec('a', { status: 'drawing', images: {} })]; assert.deepEqual(buttons(side(live, 'a')), ['작업대에서 보기']); assert.deepEqual(buttons(side(live, 'a', { mine: false })), ['이어진 것 모아 보기', '자세히 보기'], '남의 그림은 내 작업대에 올릴 수 없다');
 });
+test('기준이 목록 밖에만 있으면 이어진 그림이 없다고 하지 않는다', () => {
+  const off = (jobs: any[], id: string) => side(jobs, id).match(/aria-disabled="true"[^>]*title="([^"]*)"/)?.[1]; assert.equal(off([rec('x', { parentJobId: 'gone' })], 'x'), '이어진 그림이 목록 밖에 있어요'); assert.equal(off([rec('z')], 'z'), '아직 이어진 그림이 없어요');
+  assert.equal(off([rec('x', { parentJobId: 'gone' }), rec('y', { parentJobId: 'gone' })], 'x'), undefined, '같은 기준에서 나온 그림이 있으면 모아 볼 수 있다');
+});
+test('나온 그림이 많으면 몇 장이 더 있는지 적힌 단추가 있다', () => {
+  const kids = (n: number) => [rec('a'), ...Array.from({ length: n }, (_, i) => rec(`k${i}`, { parentJobId: 'a' }))]; const outs = (n: number) => { const h = side(kids(n), 'a').split('bae-rs-outs')[1].split('</section>')[0]; return [h.match(/bae-num">(\d+)/)![1], [...h.matchAll(/<button/g)].length, h.match(/\+(\d+)/)?.[1]]; };
+  assert.deepEqual(outs(12), ['12', 12, undefined]); assert.deepEqual(outs(20), ['20', 12, '9'], '열한 장과 단추 하나');
+});
+test('기준 · 참고 · 나온 그림은 한 줄로 묶여 있다 (좁은 화면에서는 옆으로 넘기는 띠). 이어진 것이 없으면 그 줄도 없다', () => {
+  const h = side([rec('a'), rec('b', { parentJobId: 'a', kind: 'same' }), rec('c', { parentJobId: 'b' })], 'b'); const links = h.split('bae-rs-links')[1]; assert.ok(links && links.indexOf('bae-rs-froms') < links.indexOf('bae-rs-outs') && links.indexOf('bae-rs-outs') < links.indexOf('bae-rs-acts')); assert.doesNotMatch(side([rec('z')], 'z'), /bae-rs-links/);
+});

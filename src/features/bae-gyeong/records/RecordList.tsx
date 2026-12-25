@@ -46,12 +46,11 @@ export function RecordList(p: BaeRecordListProps) {
   else if (!total) body = <div className="bae-log-msg"><p className="bae-msg-title">{p.emptyTitle ?? '아직 만든 그림이 없어요'}</p><p className="bae-msg-text">{p.emptyText ?? '위의 새 배경 만들기로 시작하면 여기에 쌓여요.'}</p></div>;
   else {
     const main = shown ? (
-      <>{view === 'list' ? <div className={`bae-rec-cols${team ? ' has-maker' : ''}`} aria-hidden="true"><span>그림</span><span>기준</span><span className="is-refs">참고</span>{team ? <span className="is-maker">만든 사람</span> : null}<span className="is-when">만든 때</span><span>도장</span></div> : null}
       <RecordBoard
         graph={graph} groups={groups} view={view} by={by} sort={sort} size={look.recSize} query={q} hit={hit} open={open} fold={q ? '' : JSON.stringify(fold ?? '')} onFold={(id) => refold(foldFlip(fold, id))}
-        picked={p.picked ?? null} quiet={p.quiet} label={title} pickLabel={p.pickLabel} rowOf={rowOf} onPick={p.onPick} onOpen={p.onOpen} onClear={p.onClear} onRename={p.onRename} onRough={p.onRough} select={p.select}
+        picked={p.picked ?? null} quiet={p.quiet} label={title} pickLabel={p.pickLabel} maker={team} rowOf={rowOf} onPick={p.onPick} onOpen={p.onOpen} onClear={p.onClear} onRename={p.onRename} onRough={p.onRough} select={p.select}
         seek={look.seek} onSought={() => useRecLook.setState({ seek: null })}
-      /></>
+      />
     ) : <div className="bae-log-msg"><p className="bae-msg-text">찾는 기록이 없어요. 다른 말로 찾아 보세요.</p><button type="button" className="bae-btn bae-btn-s" onClick={() => p.onQuery('')}>찾기 지우기</button></div>;
     const more = p.more ? (
       <div className="bae-rec-more">
