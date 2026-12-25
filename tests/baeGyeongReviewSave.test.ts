@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BaeMark } from '../src/shared/bae/edit/marks.ts';
 import { saveReview } from '../src/features/bae-gyeong/state/saveReview.ts';
-import { useBaeReviews } from '../src/features/bae-gyeong/state/useBaeReviews.ts';
+import { readReview, useBaeReviews } from '../src/features/bae-gyeong/state/useBaeReviews.ts';
 
 // 검수 남기기 (설계 5.8): 화면부터 바뀌고, 남기지 못하면 되돌아오고 적던 것이 그대로다. 표시한 그림은 만든 사람의 작업 폴더에만.
 const R = () => useBaeReviews.getState();
@@ -42,6 +42,10 @@ test('바뀐 것이 없으면 보내지 않고, 모두 비우면 지운다', asy
   const was = { rate: '좋음', good: '빛', bad: '' }; const w = world({ review: was }); R().open('a', { ...none, rate: '좋음', good: '빛' }); assert.equal(await saveReview(w.d, 'a', 'x'), undefined); assert.deepEqual([w.log, R().drafts], [[], {}]);
   R().open('a', none); R().put('a', { rate: '', good: ' ' }); assert.equal(await saveReview(w.d, 'a', 'x'), null); assert.deepEqual([w.now().selfReview, w.log], [null, ['send null', 'keep null']]);
   assert.equal(await saveReview(w.d, 'a', 'x'), undefined, '적던 것이 없으면 아무 일도 하지 않는다');
+});
+test('서버를 다녀와 칸의 차례가 바뀐 검수도, 열어만 보고 저장하면 다시 보내지 않는다', async () => {
+  const was = { bad: '', good: '빛', rate: '좋음', marks: [{ n: 1, x: 0.5, y: 0.5, say: '여기', kind: 'pin' }] }; const w = world({ review: was }); R().open('a', readReview(was));
+  assert.equal(await saveReview(w.d, 'a', 'x'), undefined); assert.deepEqual([w.log, w.shown, R().drafts], [[], [], {}]);
 });
 test('표시한 그림을 못 만들면 앞의 그림을 지우고, 검수는 남는다', async () => {
   const w = world({ noDraw: true }); R().open('a', none); R().put('a', { marks: [pin('m', '여기')] }); assert.ok(await saveReview(w.d, 'a', 'x')); assert.deepEqual(w.log, ['send 1', 'keep null']);

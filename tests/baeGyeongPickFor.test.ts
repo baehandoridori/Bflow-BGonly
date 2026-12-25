@@ -71,6 +71,7 @@ test('기록 번호와 이름이 없는 앞 버전의 초안도 그대로 열리
 test('장소 이름을 비워 두면 물려받을 이름이 칸에 흐리게 보인다', async () => {
   const { app, g, take } = await open(); const ask = () => app.materialProps({ usual: app.benchUsual([], 1400) }).placeAsk; assert.equal(ask(), '예) 편의점 앞, 거실');
   await take(app.pickBases, 'r'); assert.equal(ask(), '예) 편의점 앞, 거실', '이름이 없는 기준'); g().removeBase(g().bases[0].id); await take(app.pickBases, 'a'); assert.equal(ask(), '비우면 기준과 같은 ‘편의점 앞’');
+  g().removeBase(g().bases[0].id); await g().addBases([PNG() as File]); await take(app.pickBases, 'a'); assert.deepEqual([g().bases.map((b: any) => b.jobId ?? null), ask()], [[null, 'a'], '예) 편의점 앞, 거실'], '첫 기준이 파일이면 물려받지 않는다: 지키지 못할 말을 하지 않는다');
 });
 test('팀 그림을 기준으로 넣었어도 그 장소의 그림이 먼저 보인다', async () => {
   const { app, take, o } = await open(); app.useBaeTeam.setState({ rows: [doneRecord('t', { userId: 'u9', summary: { placeName: '옥상' } })] }); await take(app.pickBases, 't'); void app.pickRefs(); assert.equal(o().here, '옥상'); app.closePick();

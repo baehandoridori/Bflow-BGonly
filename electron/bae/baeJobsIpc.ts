@@ -29,8 +29,8 @@ const LOCAL_READ_NAMES = new Set([
   'rough.jpg', 'rough_notes.jpg', 'ref_1.jpg', 'ref_2.jpg', 'ref_3.jpg', 'ref_4.jpg', 'base_1.jpg', 'base_2.jpg', 'base_3.jpg', 'sheet.jpg',
 ]);
 const picture = (b: unknown, nullable = false) => (nullable && b == null) || (b instanceof Uint8Array && b.byteLength > 0 && b.byteLength <= MAX_PICTURE_BYTES);
-/** 저장할 파일 이름. 경로가 될 수 있는 글자가 있으면 쓰지 않는다. */
 const PNG_HEAD = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+/** 저장할 파일 이름. 경로가 될 수 있는 글자가 있으면 쓰지 않는다. */
 const pngName = (v: unknown) => (typeof v === 'string' && /^[^\\/:*?"<>|]{1,120}\.png$/.test(v) ? v : 'BAE경.png');
 /** 화면이 보낸 초안 · 재료 한 벌에 주인을 적는다. 다른 계정에는 돌려주지 않는다. */
 function ownedDraft(owner: string, draft: unknown) {

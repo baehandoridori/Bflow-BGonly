@@ -146,7 +146,6 @@
 .bae-rs-acts .bae-btn { min-width: 0; padding: 0 8px; white-space: nowrap; }
 .bae-rs-acts svg { flex: none; }
 .bae-rs-acts .bae-btn-tint { grid-column: 1 / -1; justify-content: center; }
-.bae-rs-acts .bae-btn[aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
 .bae-rs-acts .bae-btn[aria-pressed="true"] { border-color: color-mix(in srgb, rgb(var(--color-accent)) 35%, rgb(var(--color-bg-card))); background: color-mix(in srgb, rgb(var(--color-accent)) 10%, rgb(var(--color-bg-card))); color: rgb(var(--bae-accent-text)); }
 @media (hover: hover) { .bae-rs-from:hover { background: color-mix(in srgb, rgb(var(--color-bg-border)) 55%, transparent); } .bae-rs-outs button:hover { box-shadow: 0 0 0 2px rgb(var(--bae-field-edge)); } }
 @container log (max-width: 900px) {

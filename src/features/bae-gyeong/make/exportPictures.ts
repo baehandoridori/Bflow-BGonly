@@ -2,8 +2,13 @@
 import type { BaeJob } from '../../../shared/bae/jobs';
 import { roughOwner } from '../home/looks/looks.ts';
 
-/** fhd = 줄일 크기, side = 옆에 놓을 러프를 들고 있는 작업과 그 그림. null 이면 할 수 없다 */
-export interface BaeSavesView { fhd: [number, number] | null; side: { jobId: string; src: string } | null }
+/** 기울인 컷의 러프는 수평으로 돌려 보낸 것이다. 그린 자리로 되돌릴 때 쓰는 값 */
+export interface BaeTurn { ratio: string; tier: string; tilt: number }
+/**
+ * fhd = 줄일 크기, side = 옆에 놓을 러프. null 이면 할 수 없다 (far = 러프가 있는 처음 그림이 받은 목록 밖이다).
+ * side.jobId = 이 PC 의 러프 파일을 들고 있는 작업 (null 이면 src 를 그대로 쓴다)
+ */
+export interface BaeSavesView { fhd: [number, number] | null; side: { jobId: string | null; src: string; turn?: BaeTurn } | null; far?: true }
 export type BaeSaveKind = 'fhd' | 'side';
 interface Rect { x: number; y: number; w: number; h: number }
 type Size = Pick<Rect, 'w' | 'h'>;
@@ -24,9 +29,11 @@ export function exportName(title: string, what?: [number, number] | 'side'): str
   return ['BAE경', title.replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40), what === 'side' ? '러프와 나란히' : what?.join('x')].filter(Boolean).join('_') + '.png';
 }
 /** 이 그림을 그릴 때의 러프를 들고 있는 기록 (그림을 보고 고친 것은 처음 그린 그림의 러프). 다른 각도의 밑그림은 러프가 아니다 */
-export function sideRough(j: BaeJob, rows: readonly BaeJob[]): BaeSavesView['side'] {
-  const r = roughOwner(j.id, new Map([...rows, j].map((x) => [x.id, x]))); return r && r.kind !== 'angle' && r.images.rough ? { jobId: r.id, src: r.images.rough } : null;
+export function sideRough(j: BaeJob, rows: readonly BaeJob[]): Pick<BaeSavesView, 'side' | 'far'> {
+  const r = roughOwner(j.id, new Map([...rows, j].map((x) => [x.id, x]))); if (r === 'far') return { side: null, far: true };
+  if (!r || r.kind === 'angle' || !r.images.rough) return { side: null }; const { ratio = '16:9', tier = 'm', tilt } = r.summary;
+  return { side: { jobId: r.id, src: r.images.rough, ...(tilt ? { turn: { ratio, tier, tilt } } : {}) } };
 }
 /** 이 PC 에 그림 원본(result.png)이 남는 기록인가. 레이어로 나눈 기록에는 PSD 만 있다 */
 export const hasPng = (j: Pick<BaeJob, 'kind'>): boolean => j.kind !== 'layers';
-export const recordSaves = (j: BaeJob, rows: readonly BaeJob[]): BaeSavesView => (hasPng(j) ? { fhd: fhdSize(j.result.w ?? 0, j.result.h ?? 0), side: sideRough(j, rows) } : { fhd: null, side: null });
+export const recordSaves = (j: BaeJob, rows: readonly BaeJob[]): BaeSavesView => (hasPng(j) ? { fhd: fhdSize(j.result.w ?? 0, j.result.h ?? 0), ...sideRough(j, rows) } : { fhd: null, side: null });

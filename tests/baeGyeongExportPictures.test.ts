@@ -7,11 +7,12 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { saveItems } from '../src/features/bae-gyeong/home/menuItems.ts';
 import { exportName, fhdSize, hasPng, recordSaves, sideBySide } from '../src/features/bae-gyeong/make/exportPictures.ts';
 import { shapeOf } from '../src/features/bae-gyeong/make/saveShape.ts';
+import { startApp } from './helpers/baeMakeRig.ts';
 
 // 다른 모양으로 저장하기 (설계 5.8): 1920×1080 과 러프와 나란히. 화면이 그림을 만들고, 메인은 저장 창과 쓰기만 한다.
 let nonce = 0;
 async function load(entry: string) {
-  const r = await build({ entryPoints: [entry], bundle: true, format: 'esm', platform: 'node', write: false, external: ['electron'] });
+  const r = await build({ entryPoints: [entry], bundle: true, format: 'esm', platform: 'node', write: false, external: ['electron'], alias: { '@': './src' } });
   return import(`data:text/javascript;base64,${Buffer.from(r.outputFiles[0].text).toString('base64')}#${nonce++}`);
 }
 const rec = (id: string, o: Record<string, unknown> = {}) => ({ id, kind: 'new', status: 'done', parentJobId: null, summary: {}, images: {}, ...o }) as never;
@@ -37,6 +38,24 @@ test('러프가 없으면 까닭을 말하고, 고친 그림은 처음 그린 �
   assert.deepEqual(say(n), [['1920×1080으로', false, '자르지 않고 크기만 줄여요'], ['러프와 나란히', false, '러프와 그림을 한 장에 담아요']]); assert.deepEqual(say(u), [['1920×1080으로', false, '자르지 않고 크기만 줄여요'], ['러프와 나란히', true, '러프가 없는 그림이에요']]);
   assert.deepEqual(say(i), [], '할 수 있는 것이 하나도 없으면 단추도 없다'); assert.equal(saveItems({ fhd: [1080, 1920], side: null }, () => undefined)[0].name, '1080×1920으로'); items(n).forEach((x) => x.go()); assert.deepEqual(went, ['fhd', 'side']);
 });
+test('러프를 들고 있는 처음 그림이 목록 밖이면 러프가 없다고 하지 않고 목록 밖이라고 말한다', () => {
+  const far = (o: object = {}) => rec('u', { kind: 'upscale', parentJobId: 'gone', result: { w: 3840, h: 2160 }, ...o }); const say = (j: never) => saveItems(recordSaves(j, [j]), () => undefined).map((x) => [x.name, x.off, x.text]);
+  assert.deepEqual(say(far())[1], ['러프와 나란히', true, '러프가 있는 처음 그림이 목록 밖에 있어요']);
+  assert.deepEqual(say(far({ kind: 'edit', summary: { edit: { by: 'picture' } }, result: { w: 1536, h: 1024 } })), [['러프와 나란히', true, '러프가 있는 처음 그림이 목록 밖에 있어요']], '줄일 수 없는 비율이어도 까닭은 보인다');
+});
+test('기울인 컷의 러프는 수평으로 돌려 보낸 것이다: 그린 자리로 되돌려 놓고, 막 그린 그림은 그린 그대로의 것을 쓴다', async () => {
+  const size = { result: { w: 1152, h: 2048 } }; const turn = { ratio: '9:16', tier: 'l', tilt: -8 }; const n = rec('n', { summary: turn, images: { rough: 'x' }, ...size }); const e = rec('e', { kind: 'edit', parentJobId: 'n', summary: { edit: { by: 'picture' } }, ...size });
+  assert.deepEqual([recordSaves(n, [n]).side, recordSaves(e, [n, e]).side], [{ jobId: 'n', src: 'x', turn }, { jobId: 'n', src: 'x', turn }]);
+  assert.deepEqual(recordSaves(rec('o', { summary: { tilt: 5 }, images: { rough: 'x' }, ...size }), []).side?.turn, { ratio: '16:9', tier: 'm', tilt: 5 }, '비율과 크기를 안 적은 예전 기록');
+  const w = shaping({ rough: true }); await shapeOf(w.d, 'side', { ...T, saves: { ...T.saves, side: { ...T.saves.side, turn } } }); assert.deepEqual(w.log, ['BAE경_골목_러프와 나란히.png: 되돌린(-8) 러프 r + 원본 n']);
+  const { activeSaves } = await load('src/features/bae-gyeong/state/lookViews.ts'); const now = (tilt: number) => activeSaves({ id: 'j', result: { w: 2048, h: 1152 }, edit: null, inputs: { rough: { small: 'data:보낸 것', orig: tilt ? 'data:그린 것' : null, annotated: null, tilt } } }, []);
+  assert.deepEqual([now(0).side, now(8).side], [{ jobId: 'j', src: 'data:보낸 것' }, { jobId: null, src: 'data:그린 것' }]);
+  const just = shaping({ rough: true }); await shapeOf(just.d, 'side', { ...T, saves: now(8) }); assert.deepEqual(just.log, ['BAE경_골목_러프와 나란히.png: 받은 data:그린 것 + 원본 n'], '이 PC 의 파일은 돌려진 것이라 읽지 않는다');
+});
+test('기록에서 저장하는 파일의 이름은 화면의 제목이다: 이름을 안 붙인 그림들이 한 이름으로 겹치지 않는다', async () => {
+  const { saveOfRecord } = await startApp(); const j = (id: string, o: object) => rec(id, { name: null, images: { result: `/${id}.jpg` }, result: { w: 2048, h: 1152 }, ...o }); const a = j('a', { summary: { request: '편의점 앞, 비 그친 저녁' } });
+  assert.deepEqual([a, j('b', { summary: { request: '옥상' } }), j('c', { name: '골목' })].map((x) => saveOfRecord(x, []).title), ['편의점 앞, 비 그친 저녁', '옥상', '골목']); assert.deepEqual(saveOfRecord(a, []), { id: 'a', title: '편의점 앞, 비 그친 저녁', src: '/a.jpg', saves: { fhd: [1920, 1080], side: null } });
+});
 test('레이어 기록에는 그림 원본이 따로 없다: PSD 폴더만 열고, 눌러도 안 되는 저장 단추는 두지 않는다', () => {
   const n = rec('n', { images: { rough: 'x' }, result: { w: 2048, h: 1152 } }); const l = rec('l', { kind: 'layers', parentJobId: 'n', result: { w: 2048, h: 1152 } });
   assert.deepEqual(recordSaves(l, [n, l]), { fhd: null, side: null }); assert.deepEqual([hasPng(l), hasPng(n), hasPng(rec('u', { kind: 'upscale' }))], [false, true, true]);
@@ -45,7 +64,7 @@ function shaping(o: { own?: boolean; rough?: boolean; cancel?: boolean } = {}) {
   const log: string[] = []; const text = async (b: Blob) => b.text();
   const d = {
     file: async (id: string, name: string) => (name === 'result.png' ? (o.own === false ? null : new TextEncoder().encode(`원본 ${id}`)) : o.rough ? new TextEncoder().encode(`러프 ${id}`) : null),
-    get: async (url: string) => new Blob([`받은 ${url}`]), fhd: async (p: Blob) => new Blob([`줄인 ${await text(p)}`]), side: async (r: Blob, p: Blob) => new Blob([`${await text(r)} + ${await text(p)}`]),
+    back: async (r: Blob, t: { tilt: number }) => new Blob([`되돌린(${t.tilt}) ${await text(r)}`]), get: async (url: string) => new Blob([`받은 ${url}`]), fhd: async (p: Blob) => new Blob([`줄인 ${await text(p)}`]), side: async (r: Blob, p: Blob) => new Blob([`${await text(r)} + ${await text(p)}`]),
     save: async (name: string, png: Uint8Array) => { log.push(`${name}: ${new TextDecoder().decode(png)}`); return o.cancel ? null : 'C:/그림.png'; },
   };
   return { d, log };

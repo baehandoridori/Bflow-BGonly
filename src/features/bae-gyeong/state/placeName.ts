@@ -19,10 +19,10 @@ export const summaryDeps: PatchSummaryDeps = {
 };
 
 export const placeOf = (id: string | null | undefined): string | null => (id ? baePlaceNameOf(id, shownJobs()) : null);
-/** 이 기준 배경들의 장소 이름: 새 그림의 장소 이름을 비워 두면 물려받는다 */
+/** 고르는 창의 '지금 장소': 기준 배경 가운데 기록에서 고른 첫 그림의 장소 */
 export const placeOfBases = (bases: readonly { jobId?: string | null }[]): string | null => placeOf(bases.find((b) => b.jobId)?.jobId);
-/** 비어 있는 장소 이름 칸에 흐리게 적는 말 */
-export const placeAsk = (bases: readonly { jobId?: string | null }[]): string => { const up = placeOfBases(bases); return up ? `비우면 기준과 같은 ‘${up}’` : '예) 편의점 앞, 거실'; };
+/** 비어 있는 장소 이름 칸에 흐리게 적는 말. 비우면 물려받는 것은 첫 기준 배경의 장소다 (drawRecord 의 baeDrawKind 와 같은 것) */
+export const placeAsk = (bases: readonly { jobId?: string | null }[]): string => { const up = placeOf(bases[0]?.jobId); return up ? `비우면 기준과 같은 ‘${up}’` : '예) 편의점 앞, 거실'; };
 
 export async function namePlace(jobId: string, name: string): Promise<void> {
   // 막 그린 그림은 아직 목록에 없을 수 있다

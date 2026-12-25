@@ -33,15 +33,18 @@ export function lookWords(before: { name?: '밑그림' | '기준' } | null): { w
   };
 }
 
-/** 밑에 깔 러프(다른 각도면 밑그림)를 들고 있는 작업: 그림을 보고 고친 것 · 키운 것 · 노이즈를 뺀 것은 부모를 따라 올라간다. */
-export function roughOwner<T extends Job>(id: string, byId: ReadonlyMap<string, T>): T | null {
+/** 밑에 깔 러프(다른 각도면 밑그림)를 들고 있는 작업: 그림을 보고 고친 것 · 키운 것 · 노이즈를 뺀 것은 부모를 따라 올라간다. 올라가다 받은 목록 밖으로 나가면 'far' */
+export function roughOwner<T extends Job>(id: string, byId: ReadonlyMap<string, T>): T | 'far' | null {
   const seen = new Set<string>();
-  for (let j = byId.get(id); j && !seen.has(j.id); j = byId.get(j.parentJobId ?? '')) {
+  for (let j = byId.get(id); j && !seen.has(j.id);) {
     seen.add(j.id); if (!lookSources(j).under) return null;
     if (j.kind !== 'upscale' && j.kind !== 'denoise' && !byPicture(j)) return j;
+    const up: string | null = j.parentJobId; j = up ? byId.get(up) : undefined; if (up && !j) return 'far';
   }
   return null;
 }
+/** 러프가 없는 까닭. far = 있는데 받은 목록 밖이다 */
+export const noRough = (far: boolean | undefined, none: string): string => (far ? '러프가 있는 처음 그림이 목록 밖에 있어요' : none);
 
 /** 앞뒤를 가르는 자리(0~100)를 키로 옮긴다. 모르는 키면 null */
 export function compareKey(at: number, key: string): number | null {

@@ -23,6 +23,7 @@ import { useBaeAfter } from './useBaeAfter';
 import { AWAY_NOTE, fixGate } from './fixGate';
 import { screenWords } from './screenWords';
 import { recordSaves } from '../make/exportPictures';
+import type { ShapeOf } from '../make/saveShape';
 import { NO_LOOKS, activeLooks, activeSaves, chainCards, recordLooks } from './lookViews';
 import { matOwners } from './matSource';
 import { matPaneView, roughShot, tintOf } from './matView';
@@ -475,6 +476,8 @@ const recordDesc = (j: BaeJob) => ((j.summary.request ?? '').trim() ? baeTitleOf
 const recordTitle = (j: BaeJob) => j.name || recordDesc(j);
 /** 기록의 제목 (붙인 이름, 없으면 설명 · '다른 각도 오른쪽 45°' · '레이어: 파일 이름'). */
 export const baeRecordTitle = recordTitle;
+/** 기록 한 건을 파일로 저장할 때 넘기는 것. 파일 이름은 화면의 제목을 따른다 */
+export const saveOfRecord = (j: BaeJob, rows: readonly BaeJob[]): ShapeOf => ({ id: j.id, title: recordTitle(j), src: j.images.result ?? null, saves: recordSaves(j, rows) });
 /** 작업대 — 기록에서 고른 그림. mine = 내가 만든 것 (고칠 곳 찍기 · 검수는 만든 사람만). */
 export function recordBench(j: BaeJob, rate: number, localResult: string | null, q: { mine: boolean; usual: BaeUsual; rows: readonly BaeJob[]; /** 이 PC 에 원본이 없는 것을 확인했다 */ away: boolean; toolBusy?: BaeToolBusy; upBusy?: boolean; edit?: BaeRecordEdit }): BaeBenchView {
   const sm = j.summary; const angle = j.kind === 'angle' && sm.angle ? sm.angle : null; const done = j.status === 'done';

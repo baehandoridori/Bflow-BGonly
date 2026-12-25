@@ -25,9 +25,10 @@ test('검수하는 칸: 고른 것 · 적은 말 · 표시 목록과 할 수 있
 });
 test('아무것도 안 적었으면 저장이 흐리고, 바로 고칠 수 없는 그림이나 표시가 없으면 고치기로 넘기지 않는다', () => {
   const blank = { rate: '', good: '', bad: '', marks: [] }; const h = draw(M.ReviewTask, { v: { saved: null, draft: blank }, a, openId: null, onOpen: no, onHot: no });
-  assert.match(h, /aria-disabled="true"[^>]*>저장</); assert.deepEqual(names(h).slice(-2), ['저장', '그만두기']); assert.match(h, /그림을 누르면 번호가 붙고/);
+  assert.match(h, /aria-disabled="true"[^>]*title="고르거나 적은 것이 아직 없어요"[^>]*>저장</); assert.deepEqual(names(h).slice(-2), ['저장', '그만두기']); assert.match(h, /그림을 누르면 번호가 붙고/);
   assert.match(draw(M.ReviewTask, { v: { saved: draft, draft: blank }, a, openId: null, onOpen: no, onHot: no }), /aria-disabled="false"[^>]*>저장</, '남긴 것을 비우는 것도 저장이다');
   assert.ok(!names(draw(M.ReviewTask, { v: { saved: null, draft }, a: { ...a, onFix: undefined }, openId: null, onOpen: no, onHot: no })).includes('이 표시로 고치기'));
+  const wiped = { ...draft, marks: [pin('m', ' ')] }; assert.ok(!names(draw(M.ReviewTask, { v: { saved: null, draft: wiped }, a, openId: null, onOpen: no, onHot: no })).includes('이 표시로 고치기'), '말을 지운 번호만 있으면 옮길 것이 없다');
 });
 test('검수로 들어가는 자리: 처음 · 적던 것 · 남긴 것', () => {
   const door = (v: object) => { const h = draw(M.ReviewDoor, { v, onOpen: no }); return [names(h)[0], h.match(/bae-hint">([^<]*)/)![1]]; };
@@ -49,4 +50,8 @@ test('한 건 보기: 남긴 말과 표시, 그림 위 표시를 끄는 스위�
 test('보는 법의 첫 칸 이름이 하는 일을 따라간다', () => {
   const first = (o: object) => names(draw(M.LookBar, { look: 'fix', onLook: no, v: { before: null, under: null, share: null }, canMark: true, review: false, ...o }))[0];
   assert.deepEqual([first({}), first({ review: true }), first({ canMark: false })], ['고치기', '검수', '그림']);
+});
+test('겹쳐 볼 러프가 없는 까닭: 처음부터 없는 것과 처음 그림이 목록 밖인 것을 갈라 말한다', () => {
+  const why = (far?: true) => draw(M.LookBar, { look: 'fix', onLook: no, v: { before: null, under: null, share: null, far }, canMark: true, review: false }).match(/title="([^"]*)"[^>]*>러프 겹치기</)![1];
+  assert.deepEqual([why(), why(true)], ['겹쳐 볼 러프가 없는 그림이에요', '러프가 있는 처음 그림이 목록 밖에 있어요']);
 });

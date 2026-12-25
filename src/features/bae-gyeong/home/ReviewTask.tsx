@@ -4,7 +4,7 @@
  */
 import { useId } from 'react';
 import { ClipboardCheck, Wrench } from 'lucide-react';
-import type { BaeMark } from '@/shared/bae/edit/marks';
+import { isBlankMark, type BaeMark } from '@/shared/bae/edit/marks';
 import { BAE_REVIEW_SAY, isBlankReview } from '../state/useBaeReviews';
 import { MarkList } from './MarkList';
 import type { BaeReviewActions, BaeReviewPaneView, BaeReviewRate, BaeReviewView } from './benchTypes';
@@ -17,7 +17,7 @@ const doorSay = (v: BaeReviewPaneView): string => (v.draft ? '이어서 검수�
 
 /** 검수하는 중의 칸 */
 export function ReviewTask({ v, a, openId, onOpen, onHot }: { v: BaeReviewPaneView; a: BaeReviewActions; openId: string | null; onOpen(id: string | null): void; onHot(id: string | null): void }) {
-  const id = useId(); const d = v.draft!; const put = a.onEdit; const marks = (next: { marks?: BaeMark[] }) => { if (next.marks) put({ marks: next.marks }); };
+  const id = useId(); const d = v.draft!; const put = a.onEdit; const blank = !v.saved && isBlankReview(d); const marks = (next: { marks?: BaeMark[] }) => { if (next.marks) put({ marks: next.marks }); };
   return (
     <section className="bae-sec bae-review" aria-labelledby={`${id}h`}>
       <h4 className="bae-sec-h" id={`${id}h`}>검수</h4>
@@ -33,10 +33,10 @@ export function ReviewTask({ v, a, openId, onOpen, onHot }: { v: BaeReviewPaneVi
         <div key={k} className="bae-field"><label className="bae-label" htmlFor={id + k}>{name}</label><textarea className="bae-textarea bae-review-text" id={id + k} rows={2} maxLength={BAE_REVIEW_SAY} value={d[k]} onChange={(e) => put({ [k]: e.target.value })} /></div>
       ))}
       <div className="bae-sec-acts">
-        <button type="button" className="bae-btn bae-btn-primary" aria-disabled={!v.saved && isBlankReview(d)} onClick={a.onSave}>저장</button>
+        <button type="button" className="bae-btn bae-btn-primary" aria-disabled={blank} title={blank ? '고르거나 적은 것이 아직 없어요' : undefined} onClick={a.onSave}>저장</button>
         <button type="button" className="bae-btn bae-btn-ghost" onClick={a.onStop}>그만두기</button>
       </div>
-      {a.onFix && d.marks.length ? <button type="button" className="bae-btn bae-btn-tint bae-btn-block" title="표시한 곳을 고칠 곳으로 옮겨요. 돈은 들지 않아요" onClick={a.onFix}><Wrench size={16} aria-hidden="true" />이 표시로 고치기</button> : null}
+      {a.onFix && d.marks.some((m) => !isBlankMark(m)) ? <button type="button" className="bae-btn bae-btn-tint bae-btn-block" title="표시한 곳을 고칠 곳으로 옮겨요. 돈은 들지 않아요" onClick={a.onFix}><Wrench size={16} aria-hidden="true" />이 표시로 고치기</button> : null}
     </section>
   );
 }

@@ -1,6 +1,8 @@
 /** 그림을 파일로 저장하기: 원래 크기 그대로, 또는 다른 모양으로 (설계 5.8). 저장 창은 메인이 띄운다. */
 import { toast } from 'sonner';
+import { drawSizes, type RatioId, type TierId } from '@/shared/bae/order';
 import { cleanIpcErrorMessage } from '@/utils/ipcErrorMessage';
+import { baeFinishPicture } from '../engines';
 import { drawFhd, drawSide } from '../make/exportDraw';
 import { exportName, type BaeSaveKind } from '../make/exportPictures';
 import { shapeOf, type ShapeDeps, type ShapeOf } from '../make/saveShape';
@@ -9,7 +11,8 @@ import { baeGw } from '../useBaeStore';
 const deps: ShapeDeps = {
   file: (id, name) => baeGw().localFile(id, name).catch(() => null),
   get: async (url) => { const r = await fetch(url).catch(() => null); if (!r?.ok) throw new Error('그림을 불러오지 못했어요. 인터넷이 되는지 보고 다시 눌러 주세요.'); return r.blob(); },
-  fhd: drawFhd, side: drawSide, save: (name, png) => baeGw().savePicture(name, png),
+  fhd: drawFhd, side: drawSide, back: async (rough, t) => (await baeFinishPicture(rough, drawSizes(t.ratio as RatioId, t.tier as TierId, t.tilt), null, false)).blob,
+  save: (name, png) => baeGw().savePicture(name, png),
 };
 /** 그만두면 아무 말도 하지 않는다 */
 function say(where: string | null, more = '') {

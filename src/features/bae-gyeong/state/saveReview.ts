@@ -5,7 +5,7 @@
 import type { BaeEditMark } from '../../../shared/bae/edit/marks.ts';
 import type { BaeJob } from '../../../shared/bae/jobs';
 import { readMarks } from '../../../shared/bae/edit/marks.ts';
-import { reviewRecord, useBaeReviews } from './useBaeReviews.ts';
+import { reviewRecord, reviewTouched, useBaeReviews } from './useBaeReviews.ts';
 
 export interface SaveReviewDeps {
   row(id: string): BaeJob | undefined;
@@ -21,8 +21,9 @@ export interface SaveReviewDeps {
 /** src = 지금 보이는 그림의 주소. 돌려주는 것은 남긴 검수 (null = 비워서 지웠다, undefined = 바뀐 것이 없다) */
 export async function saveReview(d: SaveReviewDeps, id: string, src: string | null): Promise<Record<string, unknown> | null | undefined> {
   const { drafts, drop } = useBaeReviews.getState(); const draft = drafts[id]; const j = d.row(id); if (!draft || !j) return undefined;
-  const was = (j.selfReview ?? null) as Record<string, unknown> | null; const next = reviewRecord(draft, was); drop(id);
-  if (JSON.stringify(next) === JSON.stringify(was)) return undefined;
+  const was = (j.selfReview ?? null) as Record<string, unknown> | null; drop(id);
+  if (!reviewTouched(was, draft)) return undefined;   // 글자로 견주지 않는다: 서버를 다녀오면 칸의 차례가 바뀐다
+  const next = reviewRecord(draft, was);
   const show = (selfReview: Record<string, unknown> | null) => d.put({ ...(d.row(id) ?? j), selfReview });
   show(next);
   try { await d.send(d.row(id) ?? j, next); } catch (e) { show(was); useBaeReviews.getState().open(id, draft); throw e; }

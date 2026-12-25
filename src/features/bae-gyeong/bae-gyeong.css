@@ -50,7 +50,7 @@
   transition: color var(--motion-base, 180ms) var(--ease-std, ease), background-color var(--motion-base, 180ms) var(--ease-std, ease), border-color var(--motion-base, 180ms) var(--ease-std, ease), transform var(--motion-fast, 120ms) var(--ease-snap, ease);
 }
 .bae-btn:active { transform: translateY(1px); }
-.bae-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.bae-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: not-allowed; }
 .bae-btn:focus-visible { outline: 2px solid rgb(var(--color-accent-sub)); outline-offset: 2px; }
 .bae-btn-primary { border-color: rgb(var(--color-accent)); background: rgb(var(--color-accent)); color: #fff; font-weight: 600; }
 .bae-btn-tint { border-color: color-mix(in srgb, rgb(var(--color-accent)) 35%, rgb(var(--color-bg-card))); background: color-mix(in srgb, rgb(var(--color-accent)) 10%, rgb(var(--color-bg-card))); color: rgb(var(--bae-accent-text)); }

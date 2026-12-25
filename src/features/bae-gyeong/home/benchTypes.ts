@@ -122,6 +122,7 @@ export interface BaeLookPic { src: string | null; file: BaeLookFile | null; name
 export interface BaeLooksView {
   before: BaeLookPic | null;     // 앞뒤 비교 · 달라진 곳의 앞 그림 (null = 견줄 것이 없다)
   under: { src: string; name: '러프' | '밑그림'; lines: boolean } | null;   // 겹쳐 볼 것. lines = 선만 보기가 되는 러프
+  far?: true;                    // 겹쳐 볼 러프가 있는 처음 그림이 받은 목록 밖이다
   edit: BaeEditRecord | null;    // 이번에 고친 것 (표시 안 · 밖을 가른다)
   share: { inside: number; outside: number } | null;   // 표시한 곳만 끼운 그림이면 끼울 때 잰 몫
 }

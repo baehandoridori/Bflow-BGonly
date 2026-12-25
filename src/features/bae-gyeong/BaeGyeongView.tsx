@@ -15,7 +15,7 @@ import { ImportPick, type ImportTool } from './home/ImportPick';
 import { InkBoard } from './home/InkBoard';
 import { Workbench, type BaeStartKind } from './home/Workbench';
 import type { BaeDropView, BaeDropZone, BaeJobViewProps, BaeNowView, BaeRecordListProps, BaeReviewActions } from './home/benchTypes';
-import { hasPng, recordSaves } from './make/exportPictures';
+import { hasPng } from './make/exportPictures';
 import { savePng, saveShape } from './state/savePicture';
 import { bookMarks } from './state/bookMarks';
 import { recGraph } from './records/model';
@@ -42,7 +42,7 @@ import { useBaePcCheck } from './state/useBaePcCheck';
 import { baeJobsMore, useBaeJobs, visibleBaeJobs } from './state/useBaeJobs';
 import { askBase } from './state/useBaeLine';
 import { BaeMakeLayer, useBenchUsual, useSeconds } from './state/BaeMakeLayer';
-import { KIND_LABEL, activeBench, activeRecord, activeRow, baeRecordTitle, fileBench, jobViewProps, myReview, nowText, recordBench, recordRow, stampPanelView, upscaleChild, upscaleChildFact, wonOf } from './state/baeViewModel';
+import { KIND_LABEL, activeBench, activeRecord, activeRow, baeRecordTitle, fileBench, jobViewProps, myReview, nowText, recordBench, recordRow, saveOfRecord, stampPanelView, upscaleChild, upscaleChildFact, wonOf } from './state/baeViewModel';
 import { useBaeAngle, baeAngleActiveTarget, baeAngleRecordTarget, baeLayersFromActive, baeLayersFromRecord } from './state/useBaeAngle';
 import type { AngleTarget } from './angle/controller';
 import { TeamRecords } from './records/TeamRecords';
@@ -393,8 +393,8 @@ export default function BaeGyeongView() {
   });
   /** 기록 한 건을 파일로: 원래 크기 그대로, 또는 다른 모양으로 */
   const savesFor = (j: BaeJob): Pick<BaeJobViewProps, 'saves' | 'onSave' | 'onSaveAs'> => {
-    if (!hasPng(j)) return {}; const saves = recordSaves(j, rows); const title = j.name ?? '';
-    return { saves, onSave: () => { void savePng(j.id, title); }, onSaveAs: (kind) => { void saveShape(kind, { id: j.id, title, saves, src: j.images.result ?? null }); } };
+    if (!hasPng(j)) return {}; const t = saveOfRecord(j, rows);
+    return { saves: t.saves, onSave: () => { void savePng(t.id, t.title); }, onSaveAs: (kind) => { void saveShape(kind, t); } };
   };
   /** 팀 기록 한 건 (검수자): 도장 칸이 오른쪽에. 다른 사람의 원본은 이 PC 에 없어서 PNG 저장 · 다듬기는 내 작업일 때만. */
   const teamJobView = (j: BaeJob) => {
