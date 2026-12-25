@@ -20,6 +20,7 @@ import { baeAutoSwatches, baeFinishPicture, baePlaceColors, type BaeFinished } f
 import { normalizeSrc } from '../make/board/image';
 import { baeBasesFromDraft, baeBasesToDraft, baeEmptySwatches, baePartsKey } from './baeBases';
 import { baeCallKind, baeDrawKind, baeEditOf, baeFromOf } from './drawRecord';
+import { useBaeMarks } from './useBaeMarks';
 import type { BaeEditRecord } from '@/shared/bae/edit/marks';
 import type { BaeMatSnap } from '@/shared/bae/edit/materials';
 import type { DrawSizes } from '@/shared/bae/order/sizes';
@@ -301,8 +302,16 @@ export async function draftBox(): Promise<{ data: unknown; images: Record<string
 }
 async function saveDraftNow() {
   if (draftSaving || !board) return; draftSaving = true;
-  try { await baeGw().draftSave(await draftBox()); } catch { /* 초안을 못 남겨도 그리는 일은 계속 */ } finally { draftSaving = false; }
+  try {
+    const { data, images } = await draftBox();
+    await baeGw().draftSave({ data: { ...(data as object), marks: useBaeMarks.getState().books }, images });
+  } catch { /* 초안을 못 남겨도 그리는 일은 계속 */ } finally { draftSaving = false; }
 }
+/** 그림에 찍어 둔 번호는 초안에 함께 담는다. 초안을 읽기 전에 적으면 앞의 초안을 덮으므로 다 읽은 뒤에. */
+let marksReading = false;
+useBaeMarks.subscribe(() => { if (!marksReading) void readBaeDraft().then(() => scheduleDraftSave()); });
+/** 이 PC 의 초안(재료 · 찍어 둔 번호)을 한 번 읽는다. 화면에 들어올 때 부른다. */
+export function readBaeDraft(): Promise<void> { baeBoard(); return loadDraftOnce(); }
 /** 이 그림의 재료 한 벌을 이 PC 의 그 작업 폴더에. 기다리지 않고, 못 남겨도 그리기는 계속한다. */
 function keepKit(jobId: string, createdAt: string) {
   useBaeMake.setState({ of: { job: jobId, snap: matSnap(), rev: baeBoard().rev() } });
@@ -317,6 +326,7 @@ async function loadDraft() {
   if (draftLoaded) return; draftLoaded = true;
   try {
     const d = await baeGw().draftLoad(); const data = d?.data as Record<string, any> | null | undefined;
+    marksReading = true; try { const m = useBaeMarks.getState(); m.restore({ ...data?.marks, ...m.books }); } finally { marksReading = false; }
     if (!data || data.v !== 1 || !board || board.hasContent() || useBaeMake.getState().bases.length) return;
     const paintBytes = d!.images['board_paint.png'];
     await board.restore({ ...data.board, paint: paintBytes ? new Blob([paintBytes as BlobPart], { type: 'image/png' }) : null });

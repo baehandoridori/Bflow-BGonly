@@ -96,6 +96,9 @@ export function readMarks(raw: unknown): BaeEditMark[] {
 /** 기록의 표시를 다시 고칠 수 있는 표시로 (번호 대신 새 id). */
 export const marksToBook = (list: readonly BaeEditMark[], newId: () => string): BaeMark[] => list.map(({ n: _n, ...m }) => ({ ...m, id: newId() }));
 
+/** 아무것도 안 적은 번호 (자리를 그려 둔 동그라미와 지킬 자리는 아니다). */
+export const isBlankMark = (m: BaeMark): boolean => m.kind === 'pin' && !m.keep && !m.say.trim();
+
 /** 보낼 표시: 말이 있거나 지킬 자리인 것. */
 export const sentMarks = (list: readonly BaeMark[]): BaeMark[] => list.filter((m) => m.keep || m.say.trim());
 
