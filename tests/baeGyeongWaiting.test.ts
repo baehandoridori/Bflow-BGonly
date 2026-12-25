@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BAE_MEASURED, baeUsual, middleHalf, secText, wonText } from '../src/features/bae-gyeong/make/usual.ts';
+import { BAE_MEASURED, aboutText, baeUsual, bothCost, middleHalf, secText, wonText } from '../src/features/bae-gyeong/make/usual.ts';
 import { clockText, waitNow, waitReads, waitWords, type WaitNow } from '../src/features/bae-gyeong/make/waitWords.ts';
 import { stripCells } from '../src/features/bae-gyeong/make/strip.ts';
 
@@ -30,11 +30,18 @@ test('같은 크기 · 품질 · 모델의 끝난 기록만, 종류마다 따로
   assert.deepEqual([wonText(paid.draw.won), wonText(paid.order.won), paid.order.sec], ['약 100~125원', '약 40원', [14, 16]]);
 });
 
+test('주문서를 고치고 이어서 그리면 둘을 더한 값을 말한다', () => {
+  const c = bothCost(BAE_MEASURED.order, BAE_MEASURED.draw);
+  assert.deepEqual(c, { sec: [41, 64], won: [140, 175] }); assert.equal(`${wonText(c.won)} · ${aboutText(c.sec)}`, '약 140~175원 · 1분쯤');
+  assert.deepEqual([aboutText([29, 42]), aboutText([80, 110]), aboutText([50, 56])], ['35초쯤', '2분쯤', '1분쯤']);
+});
+
 const N: WaitNow = { step: 'order', sec: 0, partials: 0, reads: [], orderSec: null, drawSec: null, won: null };
 const at = (step: WaitNow['step'], partials: number, reads: string[] = []): WaitNow => ({ ...N, step, partials, reads });
 test('말하는 차례', () => {
   assert.deepEqual(waitWords(at('order', 0)), ['PD가 러프를 읽는 중', '주문서 쓰는 중']);
   assert.deepEqual(waitWords(at('order', 0, ['빨간 메모 읽는 중'])), ['PD가 러프를 읽는 중', '빨간 메모 읽는 중', '주문서 쓰는 중']);
+  assert.deepEqual(waitWords(at('revise', 0)), ['PD가 고칠 곳 보는 중', '주문서 고치는 중']);
   assert.deepEqual(waitWords(at('draw', 0)), ['러프 따라 구도 잡는 중', '그림체 맞추는 중']);
   for (const s of ['draw', 'angle', 'mend'] as const) assert.deepEqual(waitWords(at(s, 1)), ['중간 그림이 왔어요', '조금만 더요'], s);
   assert.deepEqual(waitWords(at('memo', 0)), ['PD가 메모 읽는 중']); assert.deepEqual(waitWords(at('angle', 0)), ['입체 판 따라 구도 잡는 중', '원래 그림 색 맞추는 중', '새로 보이는 곳 칠하는 중']);
@@ -54,7 +61,7 @@ test('지금 어느 걸음인지', () => {
   const j = (o: object) => ({ phase: 'drawing', partials: [], orderSec: 20, inputs: null, finishing: null, angle: undefined, result: null, ...o }) as any;
   const step = (o: object) => waitNow(j(o), 7, true, 1400).step;
   assert.deepEqual([step({ phase: 'ordering' }), step({ phase: 'revising' }), step({}), step({ angle: { memo: 'reading' } }), step({ angle: { memo: 'done' } }), step({ angle: { memo: null } })],
-    ['order', 'order', 'draw', 'memo', 'angle', 'angle']);
+    ['order', 'revise', 'draw', 'memo', 'angle', 'angle']);
   assert.deepEqual(waitWords(waitNow(j({ finishing: '기울기만큼 돌리는 중', partials: ['1'] }), 7, true, 1400)), ['기울기만큼 돌리는 중']);
   const end = waitNow(j({ phase: 'done', result: { sec: 35, costUsd: 0.1043 } }), 0, true, 1400);
   assert.deepEqual([end.step, clockText(end, BAE_MEASURED)], ['done', '주문서 20초 · 그림 35초 · 146원']);
@@ -63,7 +70,7 @@ test('지금 어느 걸음인지', () => {
 test('시계에는 퍼센트가 없다', () => {
   const c = (n: Partial<WaitNow>) => clockText({ ...N, ...n }, BAE_MEASURED);
   assert.equal(c({ step: 'order', sec: 9 }), '주문서 9초째 · 보통 12~22초'); assert.equal(c({ step: 'draw', sec: 18 }), '그림 18초째 · 보통 29~42초');
-  assert.equal(c({ step: 'angle', sec: 7 }), '그림 7초째 · 보통 25~31초');
+  assert.equal(c({ step: 'revise', sec: 4 }), '주문서 4초째 · 보통 12~22초'); assert.equal(c({ step: 'angle', sec: 7 }), '그림 7초째 · 보통 25~31초');
   assert.equal(c({ step: 'mend', sec: 18 }), '고치는 중 18초째 · 보통 40~60초'); assert.equal(c({ step: 'memo', sec: 5 }), '메모 5초째'); assert.equal(c({ step: 'inset' }), '');
   assert.equal(c({ step: 'done', orderSec: 20, drawSec: 35, won: 146 }), '주문서 20초 · 그림 35초 · 146원'); assert.equal(c({ step: 'done', drawSec: 28, won: 95 }), '그림 28초 · 95원');
 });

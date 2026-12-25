@@ -3,24 +3,24 @@
  */
 import { useEffect, useRef } from 'react';
 import { Download, Wrench } from 'lucide-react';
-import { sentMarks } from '@/shared/bae/edit/marks';
-import type { BaeMark } from '@/shared/bae/edit/marks';
+import { fixCount, type BaeMark } from '@/shared/bae/edit/marks';
 import { AfterDone, AfterPick } from './AfterPick';
 import { ReviewPanel } from './BenchParts';
 import { MarkList } from './MarkList';
-import { OrderAsk, OrderSheet, PdRead } from './OrderPane';
+import { MendGo } from './MendGo';
+import { AutoDraw, OrderAsk, OrderSheet, PdRead } from './OrderPane';
 import type { BaeBenchActions, BaeBenchView, BaeBookView } from './benchTypes';
 
 export interface TaskPaneProps {
   b: BaeBenchView; a: BaeBenchActions; book: BaeBookView;
-  /** 고쳐 그리는 중이면 이번에 고치는 자리 */
+  /** 고쳐 그리는 중이거나 그러다 멈췄으면 이번에 고치는 자리 */
   fixed: BaeMark[] | null;
   openId: string | null; onOpen(id: string | null): void; onHot(id: string | null): void;
 }
 
 export function TaskPane({ b, a, book, fixed, openId, onOpen, onHot }: TaskPaneProps) {
   const s = b.stage; const v = b.orderPane; const root = useRef<HTMLDivElement>(null);
-  const fixing = s === 'fixing' || s === 'record'; const n = sentMarks(book.marks).length;
+  const fixing = s === 'fixing' || s === 'record'; const n = fixCount(book.marks);
   const asking = !!v && (s === 'ordered' || s === 'revising' || (s === 'failed' && !!v.draw));
   // 단추로 고치기를 열었으면 적을 칸으로 (그 단추는 사라진다)
   useEffect(() => { if (s === 'fixing' && b.by === 'button') root.current?.querySelector<HTMLElement>('.bae-ml input, .bae-ml-whole input')?.focus({ preventScroll: true }); }, [b.id, s, b.by]);
@@ -28,11 +28,12 @@ export function TaskPane({ b, a, book, fixed, openId, onOpen, onHot }: TaskPaneP
   const list = { marks: book.marks, openId, onOpen, onHot, onChange: (next: { marks?: BaeMark[]; whole?: string }) => a.onBook?.(next, false) };
   const summary = v?.summary ?? b.read?.summary ?? ''; const notes = v?.notes ?? b.read?.notes ?? [];
   const pending = s === 'ordering' ? '러프를 읽고 있어요. 주문서가 나오면 여기에 먼저 보여요.' : '';
-  const read = summary || notes.length || pending ? <PdRead key="read" summary={summary} notes={notes} pending={pending} readyAt={s === 'ordered' ? v?.readyAt : 0} /> : null;
+  const read = summary || notes.length || pending ? <PdRead key="read" summary={summary} notes={notes} pending={pending} readyAt={s === 'ordered' ? v?.readyAt : 0}>{s === 'ordering' && b.auto ? <AutoDraw v={b.auto} /> : null}</PdRead> : null;
   const marks = !b.pic.canMark || !a.onBook ? null : fixing ? (
     <section key="marks" className="bae-sec" aria-label="고칠 곳">
       <h4 className="bae-sec-h">고칠 곳</h4>
       <MarkList {...list} whole={book.whole} empty="그림을 누르면 번호가 붙고, 끌면 동그라미가 그려져요. 거기에 무엇을 바꿀지 적어요." />
+      {b.mend && a.onMend ? <MendGo v={b.mend} book={book} onGo={a.onMend} /> : null}
     </section>
   ) : s === 'mending' || (s !== 'ordering' && s !== 'drawing' && !book.marks.length) ? null : (
     <section key="marks" className="bae-sec" aria-label="다음에 고칠 것">
@@ -60,14 +61,14 @@ export function TaskPane({ b, a, book, fixed, openId, onOpen, onHot }: TaskPaneP
           {b.failed.act && a.onRetry ? <div className="bae-sec-acts"><button type="button" className="bae-btn bae-btn-s" onClick={a.onRetry}>{b.failed.act}</button>{b.failed.hint ? <span className="bae-hint">{b.failed.hint}</span> : null}</div> : null}
         </section>
       ) : null}
-      {s === 'mending' && b.edit ? (
+      {b.edit ? (
         <section key="edit" className="bae-sec" aria-label="이번에 고치는 것">
           <h4 className="bae-sec-h">이번에 고치는 것</h4>
           <MarkList marks={fixed ?? []} whole={b.edit.whole} empty="" readOnly onHot={onHot} />
           {b.edit.changed?.map((t) => <p key={t} className="bae-sec-p">{t}</p>)}
         </section>
       ) : null}
-      {fixing ? [marks, read] : [read, asking ? <OrderAsk key="ask" v={v!} /> : null, marks]}
+      {fixing ? [marks, read] : [read, asking ? <OrderAsk key="ask" v={v!} auto={s === 'ordered' ? b.auto : null} /> : null, marks]}
       {s === 'ordering' || s === 'drawing' || s === 'mending' ? <AfterPick key="after" scope={s === 'mending' ? b.edit?.scope ?? null : null} />
         : s === 'done' || fixing ? <AfterDone key={'after-' + b.id} jobId={b.id} running={fixing} /> : null}
       {v ? <OrderSheet key="sheet" v={v} revise={!asking} /> : null}

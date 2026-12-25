@@ -23,6 +23,9 @@ export function baeDrawKind(j: { edit: BaeEditRecord | null; parentJobId: string
 /** PD 에게 말하는 종류. 고치는 중이어도 재료는 '새 배경' 아니면 '같은 장소'다. */
 export const baeCallKind = (bases: readonly unknown[]): 'new' | 'same' => (bases.length ? 'same' : 'new');
 
+/** 주문서가 오면 바로 그릴까: 사람이 켜 뒀고, 쓰는 사이에 재료가 바뀌지 않았고, 주문서가 재료와 맞고, 주문서만 고친 것이 아닐 때만. */
+export const shouldAutoDraw = (s: { on: boolean; stale: boolean; misfit: boolean; revising: boolean }): boolean => s.on && !s.stale && !s.misfit && !s.revising;
+
 /** 함께 보낸 그림들이 어느 기록에서 왔는지 (순서대로). rough = 보낸 러프 그림의 지문. */
 export const baeFromOf = (bases: readonly Picked[], refs: readonly Picked[], rough: string): BaeFrom => ({ bases: bases.map(idOf), refs: refs.map(idOf), rough });
 

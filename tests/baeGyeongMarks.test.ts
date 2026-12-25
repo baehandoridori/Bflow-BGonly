@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BAE_MARK, markFromDrag, markPath, marksForRecord, marksText, marksToBook, readMarks, sentMarks, thinPoints, type BaeMark } from '../src/shared/bae/edit/marks.ts';
+import { BAE_MARK, editRecord, fixCount, markFromDrag, markPath, marksForRecord, marksText, marksToBook, readMarks, sentMarks, thinPoints, type BaeMark } from '../src/shared/bae/edit/marks.ts';
 
 const pin = (say: string, more: Partial<BaeMark> = {}): BaeMark => ({ id: 'i', kind: 'pin', x: 0.5, y: 0.5, say, ...more });
 
@@ -56,6 +56,19 @@ test('PD 에게 보내는 말', () => {
   assert.equal(marksText(list, '조금 더 밝게', ['시간대: 낮 → 밤']), '1번 자리: 간판을 지워 줘\n2번 자리: 이대로 지켜 줘\n그림 전체: 조금 더 밝게\n시간대: 낮 → 밤');
   assert.equal(marksText([pin('  ')], '  '), '');
   assert.equal(marksText([pin('창틀 색은 그대로', { keep: true })], ''), '1번 자리: 이대로 지켜 줘 (창틀 색은 그대로)');
+});
+
+test('찍어 둔 곳 고치기는 전체를 주문서부터 다시 그린 것으로 적히고, 말 없는 번호는 빠진다', () => {
+  const r = editRecord({ scope: 'all', by: 'order', marks: [pin('간판을 지워 줘'), pin(''), pin('', { keep: true })], whole: ' 조금 더 밝게 ' });
+  assert.deepEqual([r.v, r.scope, r.by, r.marks.length, r.marks[0].n, r.marks[1].n, r.marks[1].keep, r.whole], [1, 'all', 'order', 2, 1, 2, true, '조금 더 밝게']);
+  assert.deepEqual(['clean' in r, 'changed' in r], [false, false]);
+  const m = editRecord({ scope: 'marks', by: 'picture', marks: [pin('지워 줘')], whole: '가'.repeat(400), changed: ['시간대: 낮 → 밤'], clean: true });
+  assert.deepEqual([m.clean, m.changed, m.whole.length], [true, ['시간대: 낮 → 밤'], BAE_MARK.WHOLE]);
+});
+
+test('고칠 곳의 수에는 아무것도 안 적은 번호와 지킬 자리가 들지 않는다', () => {
+  assert.equal(fixCount([pin('지워 줘'), pin(''), pin('', { keep: true }), pin('창틀은 그대로', { keep: true }), pin('줄여 줘')]), 2);
+  assert.equal(fixCount([]), 0);
 });
 
 test('선으로 그리기: 번호는 동그란 테두리, 동그라미는 점 가운데를 잇는 부드러운 선', () => {

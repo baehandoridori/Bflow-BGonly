@@ -57,6 +57,7 @@ export interface MaterialWindowProps {
   onCarry(on: boolean): void;
   message: { tone: 'error' | 'warn' | 'info'; text: string } | null;
   submitting: boolean;
+  foot: string;                // 주문서 만들기에 드는 돈 (바로 그리기를 켰으면 그림까지)
   onSubmit(): void;            // 주문서 만들기
   onClose(): void;
 }

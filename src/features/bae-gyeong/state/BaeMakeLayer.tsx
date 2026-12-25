@@ -1,8 +1,8 @@
 // 만들기 창들 (재료 창 · 그림체 기준 창 · 부품 자르기 창 · 그림 고치기 창 · 노이즈 제거 창 · 4K로 키우기 창 · 다른 각도로 창 · 레이어로 나누기 창).
 // 창은 한 번에 하나 (14d 1장). 상태는 useBaeMake · useBaeTools · useBaeUpscale · useBaeAngle, 글자는 baeViewModel.
 import { useEffect, useMemo, useState } from 'react';
-import { useBaeMake } from './useBaeMake';
-import { baeBoard, baeReswatch, BAE_STRIP_SRC } from './useBaeMake';
+import { BAE_STRIP_SRC, baeBoard, baeReswatch, baeWorking, useBaeMake } from './useBaeMake';
+import { useBaeJobs } from './useBaeJobs';
 import { useBaeTools } from './useBaeTools';
 import { benchUsual, materialProps, styleEntries, stylePlaceHint } from './baeViewModel';
 import { useBaeStore } from '../useBaeStore';
@@ -66,7 +66,7 @@ export function BaeMakeLayer() {
   }
   // 그림 고치기 창에서 고치던 그림이 빠졌으면 재료 창으로 (빈 화면이 되지 않게)
   if (s.win === 'material' || s.win === 'imgedit') {
-    return <MaterialWindow {...materialProps({ onAddRefs: (files) => { void s.addRefs(files); }, isAdmin: settings.access.isAdmin })} board={<BoardView board={baeBoard()} />} />;
+    return <MaterialWindow {...materialProps({ onAddRefs: (files) => { void s.addRefs(files); }, isAdmin: settings.access.isAdmin, usual: benchUsual(useBaeJobs.getState().rows, rate) })} board={<BoardView board={baeBoard()} />} />;
   }
   if (s.win === 'parts' && s.bases.length) {
     return (
@@ -98,7 +98,7 @@ export function BaeMakeLayer() {
     const models = settings.row('models')?.value as { pdModel?: unknown } | undefined;
     const pd = (settings.row('prices')?.value as { pd?: Record<string, unknown> } | undefined)?.pd;
     const price = pd && typeof models?.pdModel === 'string' ? pd[models.pdModel] : null;
-    const busy = !!s.job && (s.job.phase === 'ordering' || s.job.phase === 'revising' || s.job.phase === 'drawing');
+    const busy = !!s.job && baeWorking(s.job);
     return (
       <AngleWindow
         target={ag.target} results={baeAngleResults()} resolveResult={baeAngleResolve} tier={s.tier} krwPerUsd={rate}

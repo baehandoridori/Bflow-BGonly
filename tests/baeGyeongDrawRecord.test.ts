@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { baeCallKind, baeDrawKind, baeEditOf, baeFromOf } from '../src/features/bae-gyeong/state/drawRecord.ts';
+import { baeCallKind, baeDrawKind, baeEditOf, baeFromOf, shouldAutoDraw } from '../src/features/bae-gyeong/state/drawRecord.ts';
 import { baeBasesFromDraft, baeBasesToDraft, baeEmptySwatches } from '../src/features/bae-gyeong/state/baeBases.ts';
 import type { BaeEditRecord } from '../src/shared/bae/edit/marks.ts';
 
@@ -13,6 +13,12 @@ test('종류와 부모', () => {
   assert.deepEqual(baeDrawKind({ edit: null, parentJobId: null, bases: [{}] }), { kind: 'same', parentJobId: null });   // 파일에서 넣었다
   assert.deepEqual(baeDrawKind({ edit: E, parentJobId: 'p', bases: [{ jobId: 'a' }] }), { kind: 'edit', parentJobId: 'p' });
   assert.equal(baeCallKind([{}]), 'same'); assert.equal(baeCallKind([]), 'new');
+});
+
+test('바로 그리기: 켰고, 재료가 그대로이고, 어긋난 것이 없을 때만', () => {
+  const ok = { on: true, stale: false, misfit: false, revising: false }; assert.equal(shouldAutoDraw(ok), true);
+  for (const k of ['stale', 'misfit', 'revising']) assert.equal(shouldAutoDraw({ ...ok, [k]: true }), false, k);
+  assert.equal(shouldAutoDraw({ ...ok, on: false }), false);
 });
 
 test('무엇에서 나왔는지는 순서대로, 파일은 null', () => {

@@ -35,7 +35,12 @@ export function baeUsual(rows: readonly BaeJob[], like: { tier: string; quality:
   };
 }
 
+/** 이어서 하는 두 가지의 값을 더한다 (주문서를 고치고 그리기). */
+export const bothCost = (a: BaeCost, b: BaeCost): BaeCost => ({ sec: [a.sec[0] + b.sec[0], a.sec[1] + b.sec[1]], won: [a.won[0] + b.won[0], a.won[1] + b.won[1]] });
+
 const between = ([a, b]: Span, unit: string) => (a === b ? `${a}${unit}` : `${a}~${b}${unit}`);
 export const secText = (s: Span): string => between([Math.round(s[0]), Math.round(s[1])], '초');
+/** '35초쯤' · '1분쯤' */
+export const aboutText = (s: Span): string => { const mid = (s[0] + s[1]) / 2; return mid < 50 ? `${Math.floor(mid / 5) * 5}초쯤` : `${Math.max(1, Math.round(mid / 60))}분쯤`; };
 /** 5원 단위 */
 export const wonText = (w: Span): string => '약 ' + between([Math.round(w[0] / 5) * 5, Math.round(w[1] / 5) * 5], '원');

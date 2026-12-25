@@ -56,7 +56,7 @@ export function WorkBoard({ b, a, book }: { b: BaeBenchView; a: BaeBenchActions;
 
   const [openId, setOpenId] = useState<string | null>(null); const [hotId, setHotId] = useState<string | null>(null);
   useEffect(() => { setOpenId(null); setHotId(null); }, [b.id]);
-  const fixed = useMemo(() => (b.stage === 'mending' && b.edit ? b.edit.marks.map(({ n, ...m }) => ({ ...m, id: `e${n}` })) : null), [b.stage, b.edit]);
+  const fixed = useMemo(() => b.edit?.marks.map(({ n, ...m }) => ({ ...m, id: `e${n}` })) ?? null, [b.edit]);
 
   const materials = (
     <aside key="mat" className={`bae-pane bae-pane-mat${open ? '' : ' is-fold'}`} aria-label="재료">

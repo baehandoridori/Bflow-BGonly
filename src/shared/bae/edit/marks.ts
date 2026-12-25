@@ -112,6 +112,17 @@ export function marksText(list: readonly BaeMark[], whole: string, changed: read
   return [...lines, ...changed].join('\n');
 }
 
+/** 고칠 곳이 몇 군데인지 (지킬 자리는 고칠 곳이 아니다). */
+export const fixCount = (list: readonly BaeMark[]): number => sentMarks(list).filter((m) => !m.keep).length;
+
+/** 기록에 적을 고치기 한 번. 보내는 표시만 추려 1부터 번호를 매긴다 (marksText · 표시한 그림과 같은 번호). */
+export function editRecord(o: { scope: 'marks' | 'all'; by: 'picture' | 'order'; marks: readonly BaeMark[]; whole: string; changed?: readonly string[]; clean?: boolean }): BaeEditRecord {
+  return {
+    v: 1, scope: o.scope, by: o.by, ...(o.clean ? { clean: true as const } : {}), marks: marksForRecord(sentMarks(o.marks)), whole: o.whole.trim().slice(0, BAE_MARK.WHOLE),
+    ...(o.changed?.length ? { changed: [...o.changed] } : {}),
+  };
+}
+
 /** 표시를 그림 크기의 선으로 (SVG path 의 d, 캔버스 Path2D 도 같은 글). */
 export function markPath(m: BaeMark | BaeEditMark, w: number, h: number): string {
   const f = (v: number) => v.toFixed(1);

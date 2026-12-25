@@ -3,7 +3,7 @@ import type { BaeActiveJob } from '../state/useBaeMake';
 import { secText, type BaeUsual } from './usual.ts';
 
 export interface WaitNow {
-  step: 'order' | 'draw' | 'memo' | 'angle' | 'mend' | 'inset' | 'done';
+  step: 'order' | 'revise' | 'draw' | 'memo' | 'angle' | 'mend' | 'inset' | 'done';
   /** 이 걸음이 시작된 뒤 몇 초 */
   sec: number; partials: number;
   /** 재료에 따라 붙는 말 (주문서), 이 PC 에서 마무리하는 일의 이름 (inset) */
@@ -15,7 +15,8 @@ export interface WaitNow {
 export function waitNow(j: BaeActiveJob, sec: number, hasLibrary: boolean, krwPerUsd: number): WaitNow {
   const n: Omit<WaitNow, 'step'> = { sec, partials: j.partials.length, reads: [], orderSec: j.orderSec, drawSec: null, won: null };
   if (j.phase === 'done' && j.result) return { ...n, step: 'done', drawSec: j.result.sec, won: j.result.costUsd == null ? null : Math.round(j.result.costUsd * krwPerUsd) };
-  if (j.phase === 'ordering' || j.phase === 'revising') return { ...n, step: 'order', reads: waitReads(j, hasLibrary) };
+  if (j.phase === 'ordering') return { ...n, step: 'order', reads: waitReads(j, hasLibrary) };
+  if (j.phase === 'revising') return { ...n, step: 'revise' };
   if (j.finishing) return { ...n, step: 'inset', reads: [j.finishing] };
   return { ...n, step: j.angle ? (j.angle.memo === 'reading' ? 'memo' : 'angle') : 'draw' };
 }
@@ -25,6 +26,7 @@ export function waitWords(n: WaitNow): string[] {
   if (n.partials > 0 && (n.step === 'draw' || n.step === 'angle' || n.step === 'mend')) return ['중간 그림이 왔어요', '조금만 더요'];
   switch (n.step) {
     case 'order': return ['PD가 러프를 읽는 중', ...n.reads, '주문서 쓰는 중'];
+    case 'revise': return ['PD가 고칠 곳 보는 중', '주문서 고치는 중'];
     case 'draw': return ['러프 따라 구도 잡는 중', '그림체 맞추는 중'];
     case 'memo': return ['PD가 메모 읽는 중'];
     case 'angle': return ['입체 판 따라 구도 잡는 중', '원래 그림 색 맞추는 중', '새로 보이는 곳 칠하는 중'];
@@ -47,7 +49,7 @@ export function waitReads(j: Pick<BaeActiveJob, 'inputs'>, hasLibrary: boolean):
 
 export function clockText(n: WaitNow, u: BaeUsual): string {
   switch (n.step) {
-    case 'order': return `주문서 ${n.sec}초째 · 보통 ${secText(u.order.sec)}`;
+    case 'order': case 'revise': return `주문서 ${n.sec}초째 · 보통 ${secText(u.order.sec)}`;
     case 'draw': return `그림 ${n.sec}초째 · 보통 ${secText(u.draw.sec)}`;
     case 'angle': return `그림 ${n.sec}초째 · 보통 ${secText(u.angle.sec)}`;
     case 'mend': return `고치는 중 ${n.sec}초째 · 보통 ${secText(u.mend.sec)}`;

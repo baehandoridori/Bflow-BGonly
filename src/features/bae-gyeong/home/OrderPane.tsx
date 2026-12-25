@@ -6,7 +6,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { AlertTriangle, ChevronDown, Info, Loader2, Sparkles, Wand2 } from 'lucide-react';
 import { firstSentence } from './benchStage';
-import type { BaeOrderPaneView } from './benchTypes';
+import type { BaeBenchView, BaeDrawOptsView, BaeOrderPaneView } from './benchTypes';
 import '../windows/bae-windows.css';
 import './order-pane.css';
 
@@ -47,27 +47,47 @@ function PdNotes({ notes }: { notes: string[] }) {
   return notes.length ? <ul className="bae-op-notes" aria-label="PD 메모">{notes.map((n, i) => <li key={i}>{n}</li>)}</ul> : null;
 }
 
+/** 주문서가 오면 바로 그리기 (주문서를 쓰는 동안과 온 뒤에. 켜 두면 다음부터 '주문서 만들기' 한 번에 그림까지 간다) */
+export function AutoDraw({ v }: { v: NonNullable<BaeBenchView['auto']> }) {
+  return (
+    <div className="bae-after-row">
+      <button type="button" className="bw-switch" role="switch" aria-checked={v.on} onClick={() => v.onTurn(!v.on)}><span className="bw-switch-track" />주문서가 오면 바로 그리기</button>
+      <span className="bae-hint bae-num">{v.cost}</span>
+    </div>
+  );
+}
+
+/** 크기 · 품질 · 그림 모델 고르기 */
+export function DrawOpts({ v }: { v: BaeDrawOptsView }) {
+  return (
+    <>
+      <div className="bae-op-opts">
+        <Pick label="크기" num value={v.tier} onPick={v.onTier} list={v.tiers.map((t) => ({ id: t.id, label: `${t.label} · ${t.size[0]}×${t.size[1]}`, note: t.note }))} />
+        <Pick label="품질" value={v.quality} onPick={v.onQuality} list={v.qualities} />
+        <Pick label="그림 모델" value={v.model} onPick={v.onModel} list={v.models} />
+      </div>
+      {v.hint ? <p className="bae-hint">{v.hint}</p> : null}
+    </>
+  );
+}
+
 /** 읽고 나서 할 일: 어긋났다는 알림 · 한국어로 고쳐 달라고 하기 · 크기 · 품질 · 모델 · 그림 만들기. */
-export function OrderAsk({ v }: { v: BaeOrderPaneView }) {
+export function OrderAsk({ v, auto }: { v: BaeOrderPaneView; auto: BaeBenchView['auto'] }) {
   const { draw: d, revise: r } = v; const warn = v.state === 'error' || v.state === 'misfit' || v.state === 'stale';
   return (
     <section className="bae-sec" aria-label="주문서대로 그리기">
       {warn && v.statusText ? (
         <p className={`bae-op-status is-${v.state === 'error' ? 'error' : 'warn'}`} role={v.state === 'error' ? 'alert' : 'status'}>
           <AlertTriangle size={14} aria-hidden="true" /><span>{v.statusText}</span>
-          {r?.onRemake && v.state !== 'error' ? <button type="button" className="bae-btn bae-btn-s" onClick={r.onRemake}>주문서 다시 만들기 ({r.cost})</button> : null}
+          {r?.onRemake && v.state !== 'error' ? <button type="button" className="bae-btn bae-btn-s" onClick={r.onRemake}>주문서 다시 만들기 ({r.remakeCost ?? r.cost})</button> : null}
         </p>
       ) : null}
       {r ? <ReviseLine r={r} /> : null}
       {d ? (
         <>
-          <div className="bae-op-opts">
-            <Pick label="크기" num value={d.tier} onPick={d.onTier} list={d.tiers.map((t) => ({ id: t.id, label: `${t.label} · ${t.size[0]}×${t.size[1]}`, note: t.note }))} />
-            <Pick label="품질" value={d.quality} onPick={d.onQuality} list={d.qualities} />
-            <Pick label="그림 모델" value={d.model} onPick={d.onModel} list={d.models} />
-          </div>
-          {d.hint ? <p className="bae-hint">{d.hint}</p> : null}
-          <button type="button" className="bae-btn bae-btn-primary bae-op-go" disabled={!d.canDraw} onClick={d.onDraw}>그림 만들기<span className="bae-op-cost">{d.cost}</span></button>
+          <DrawOpts v={d} />
+          <button type="button" className="bae-btn bae-btn-primary bae-op-go" disabled={!d.canDraw} onClick={d.onDraw}>{d.go}<span className="bae-op-cost">{d.cost}</span></button>
+          {auto ? <AutoDraw v={auto} /> : null}
         </>
       ) : null}
     </section>

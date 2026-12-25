@@ -4,6 +4,7 @@
  * 만들기 상태(useBaeMake)는 이 화면 밖에 있어서, 다른 메뉴에 다녀와도 작업이 이어진다.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { AlertTriangle, MonitorCheck } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/stores/useAuthStore';
@@ -16,7 +17,7 @@ import { RecordList } from './records/RecordList';
 import { JobView } from './records/JobView';
 import { useImageViewer } from './view/ImageViewer';
 import { BaeSettingsTab } from './settings/BaeSettingsTab';
-import { baeBoard, baeDraftVsRecord, baeRecordEditBlock, readBaeDraft, useBaeMake, type BaeDraftMatch } from './state/useBaeMake';
+import { baeBoard, baeDraftVsRecord, baeRecordEditBlock, baeWorking, readBaeDraft, useBaeMake, type BaeDraftMatch } from './state/useBaeMake';
 import { marksOf, useBaeMarks } from './state/useBaeMarks';
 import { useBaeLocal, useBaeTools, type BaeToolTarget } from './state/useBaeTools';
 import { baeUpRunning, useBaeUpscale } from './state/useBaeUpscale';
@@ -124,7 +125,7 @@ export default function BaeGyeongView() {
   const books = useBaeMarks((s) => s.books);
   const usual = useBenchUsual(rows, rate);
   // 작게 접었거나 다른 그림을 보는 동안 끝난 작업은, 한 번 볼 때까지 위에 한 줄로 알린다
-  const working = !!live || active?.phase === 'revising';
+  const working = !!active && baeWorking(active);
   const folded = showActive && !make.makingBig;
   const nowKey = active ? `${active.id}:${active.phase}` : '';
   const [seen, setSeen] = useState('');
@@ -400,13 +401,20 @@ export default function BaeGyeongView() {
   const mine = !!benchRecord && benchRecord.userId === currentUser?.id;
   const bench = showActive && active
     ? activeBench({ rate, usual, seconds: sec, toolBusy: tools.busy[active.id], upBusy: upParent === active.id, fix: fix?.id === active.id ? fix.by : null, review: activeRec ? reviewOf(activeRec) : null })
-    : benchRecord ? recordBench(benchRecord, rate, localBench, { mine, toolBusy: tools.busy[benchRecord.id], upBusy: upParent === benchRecord.id,
+    : benchRecord ? recordBench(benchRecord, rate, localBench, { mine, usual, toolBusy: tools.busy[benchRecord.id], upBusy: upParent === benchRecord.id,
       edit: recEditable ? { match: recMatch?.id === benchRecord.id ? recMatch.v : null, onStarted: () => setSelId(null), usual } : undefined }) : null;
   const activeTarget: BaeToolTarget | null = showActive && active?.result ? { jobId: active.id, variant: active.result.variant, hasLock: active.result.hasLock } : null;
   const reviewed = showActive ? activeRec : mine ? benchRecord : null;
   const now: BaeNowView | null = active && (!showActive || folded) && (working || active.phase === 'ordered' || seen !== nowKey)
     ? { text: nowText(active), sec: working ? `${sec}초째` : '', busy: working, onBack: () => { setSelId(null); make.unfold(); }, onStop: working ? () => { void make.stop(); } : undefined } : null;
   const big = bench && upscaleChild(bench.id, rows);
+  /** 찍고 적은 것으로 고쳐 그리기 (단추 한 번: 주문서를 고치고 이어서 그린다) */
+  const mend = () => {
+    const src = bench?.pic.sheets.at(-1)?.src; if (!bench || !src) return;
+    const rec = showActive ? null : benchRecord;
+    void make.fixByOrder({ marks: marksOf(books, bench.id), whole: books[bench.id]?.whole ?? '', src, rec, onStarted: () => setSelId(null),
+      onBack: () => { if (rec) flushSync(() => setSelId((now) => now ?? rec.id)); } });   // 지금 작업으로 돌아갔다가 넘어오는 것이 비치지 않게 먼저 그린다
+  };
   const pickRecord = (id: string) => {
     if (id === active?.id) { setSelId(null); make.unfold(); } else setSelId(id);
     document.querySelector('.bae-root')?.closest('main')?.scrollTo({ top: 0 });   // 작업판은 목록 위에 있다
@@ -449,6 +457,7 @@ export default function BaeGyeongView() {
               useBaeMarks.getState().put(bench.id, next);
               if (added && bench.stage === 'done') setFix({ id: bench.id, by: 'picture' });
             },
+            onMend: mend,
             onSave: () => { if (bench) void saveAs(bench.id, bench.title); },
             // 크게 보기: 작업판 그대로 두고 확대 보기 (휠 · 끌기 · 작은 지도 · 원본 크기)
             onZoom: (src) => { if (bench) zoom.open({ src, alt: bench.pic.alt, title: bench.title }); },
