@@ -8,6 +8,7 @@ import type {
   BaeDrawCall, BaeDrawOutcome, BaeFailure, BaeOrderCall, BaeOrderOutcome, BaeProgress,
   BaeDrawFinishCall, BaeDrawFinishOutcome, BaeResultSetCall, BaeResultSetOutcome, BaeToolJobCall, BaeToolJobOutcome,
 } from '../../shared/bae/makeCalls';
+import type { BaeEditDrawCall, BaeEditDrawOutcome } from '../../shared/bae/edit/calls';
 
 /** 이 PC 의 초안 (재료 창을 닫았다 열어도 이어서). 그림은 정해 둔 이름의 PNG 바이트. */
 export interface BaeDraftData { data: unknown; images: Record<string, Uint8Array>; savedAt?: string; missing?: string[] }
@@ -70,6 +71,9 @@ export interface BaeGateway {
   resultSet(call: BaeResultSetCall): Promise<BaeResultSetOutcome | BaeFailure>;
   /** 도구만 쓴 작업 한 건 (노이즈 제거 창). */
   toolJob(call: BaeToolJobCall): Promise<BaeToolJobOutcome | BaeFailure>;
+  /** 고쳐 그리기: 지금 그림을 보고 적은 말만 바꾼 새 그림. 표시한 곳만 끼우는 것은 화면이 하고 resultSet 으로 보낸다. */
+  editDraw(call: BaeEditDrawCall): Promise<BaeEditDrawOutcome | BaeFailure>;
+  editAbort(jobId: string): Promise<boolean>;
   abort(jobId: string): Promise<boolean>;
   /** 그림 이름 · 검수 (만든 사람만). status 는 지금 상태 그대로. */
   jobPatch(jobId: string, status: BaeJob['status'], patch: { name?: string | null; selfReview?: Record<string, unknown> | null }): Promise<boolean>;

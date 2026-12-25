@@ -39,7 +39,7 @@ export interface PreviewOptions {
    */
   onStamped?: (jobId: string, stamp: PreviewStampLine['stamp'], note: string | null, by: string) => void;
 }
-export type PreviewMakeMethods = Pick<BaeGateway, 'order' | 'draw' | 'drawFinish' | 'resultSet' | 'toolJob' | 'abort' | 'jobPatch' | 'active' | 'localFile' | 'saveAs' | 'saveFolder' | 'saveAuto' | 'kitSave' | 'kitLoad' | 'draftSave' | 'draftLoad' | 'draftClear' | 'online' | 'onProgress'>;
+export type PreviewMakeMethods = Pick<BaeGateway, 'order' | 'draw' | 'drawFinish' | 'resultSet' | 'toolJob' | 'editDraw' | 'editAbort' | 'abort' | 'jobPatch' | 'active' | 'localFile' | 'saveAs' | 'saveFolder' | 'saveAuto' | 'kitSave' | 'kitLoad' | 'draftSave' | 'draftLoad' | 'draftClear' | 'online' | 'onProgress'>;
 export interface PreviewMakeContext {
   me(): PreviewIdentity;
   requireUse(): void;
@@ -48,7 +48,7 @@ export interface PreviewMakeContext {
 }
 const notReady = () => Promise.reject(new Error('테스트 모드의 만들기가 준비되지 않았어요.'));
 const noMake: PreviewMakeMethods = {
-  order: notReady, draw: notReady, drawFinish: notReady, resultSet: notReady, toolJob: notReady, abort: async () => false, jobPatch: notReady, active: async () => [], localFile: async () => null, saveAs: async () => null,
+  order: notReady, draw: notReady, drawFinish: notReady, resultSet: notReady, toolJob: notReady, editDraw: notReady, editAbort: async () => false, abort: async () => false, jobPatch: notReady, active: async () => [], localFile: async () => null, saveAs: async () => null,
   saveFolder: async () => null, saveAuto: notReady, kitSave: async () => false, kitLoad: async () => null,
   draftSave: async () => false, draftLoad: async () => null, draftClear: async () => true, online: async () => true, onProgress: () => () => {},
 };

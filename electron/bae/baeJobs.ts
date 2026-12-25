@@ -26,6 +26,7 @@ import { postResponses, postImageEdit, type BaeImageFieldName, type BaeImageForm
 import type { BaeSettingsCache } from './baeSettingsCache';
 import type { BaeLocalStore } from './localStore';
 import type { BaeOutbox } from './outbox';
+import { failure, numbers, outWriter, pngSize } from './callKit';
 import { BAE_DEFAULT_FIXED, BAE_DEFAULT_MANUAL } from './defaultTexts';
 
 export type {
@@ -69,20 +70,8 @@ const decodeDataUrl = (u: string | null | undefined): Uint8Array | null => {
   const m = typeof u === 'string' ? /^data:image\/(?:png|jpeg);base64,([A-Za-z0-9+/]+={0,2})$/.exec(u) : null;
   return m ? new Uint8Array(Buffer.from(m[1], 'base64')) : null;
 };
-const failure = (e: unknown): BaeFailure => {
-  const err = e as { name?: string; message?: string; code?: string } | null;
-  const aborted = !!err && err.name === 'AbortError';
-  return { ok: false, aborted, message: aborted ? '그만뒀어요.' : maskSecrets(err && err.message ? err.message : String(e)), code: (err && typeof err.code === 'string') ? err.code : null };
-};
 const isPng = (b: unknown): b is Uint8Array => b instanceof Uint8Array && b.length > 24 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47;
 const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && Buffer.compare(Buffer.from(a.buffer, a.byteOffset, a.byteLength), Buffer.from(b.buffer, b.byteOffset, b.byteLength)) === 0;
-function pngSize(bytes: Uint8Array): { w: number; h: number } {
-  // PNG IHDR: 16~23 바이트에 가로 · 세로
-  if (bytes.length < 24 || bytes[0] !== 0x89 || bytes[1] !== 0x50) return { w: 0, h: 0 };
-  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  return { w: v.getUint32(16), h: v.getUint32(20) };
-}
-
 export function createBaeJobs(deps: BaeJobsDeps) {
   const now = deps.now ?? Date.now;
   const running = new Map<string, { ctl: AbortController; phase: 'order' | 'draw'; startedAt: number; owner: string }>();
@@ -104,13 +93,7 @@ export function createBaeJobs(deps: BaeJobsDeps) {
     running.set(jobId, entry);
     return entry;
   }
-  // 줄에 넣기는 실패해도 그림 작업을 막지 않는다 (줄 자체의 오류는 기록만).
-  const quiet = (p: Promise<unknown>) => p.catch((e) => console.warn('[bae] 줄에 넣지 못함:', maskSecrets(e instanceof Error ? e.message : String(e))));
-  const usage = (owner: string, line: BaeUsageLine) => quiet(deps.outbox.enqueue('usage', line, { id: line.requestId, owner }));
-  const jobWrite = (owner: string, w: BaeJobWrite) => quiet(deps.outbox.enqueue('job', w, { id: `job-${w.id}-${randomUUID()}`, owner, orderKey: `job:${w.id}` }));
-  const preview = (owner: string, jobId: string, name: BaePreviewName, file: string, max: number) =>
-    quiet(deps.outbox.enqueue('preview', { jobId, file, name, max }, { id: `preview-${jobId}-${name}`, owner, orderKey: `preview:${jobId}` }));
-  const urlOf = (jobId: string, n: BaePreviewName) => deps.publicUrl(baePreviewPath(jobId, n));
+  const { usage, jobWrite, preview, urlOf } = outWriter(deps);
 
   /** 재료 원본을 이 PC 에 (그림 요청보다 먼저: 실패해도 무엇을 보냈는지 남는다). 미리보기는 그림이 끝났을 때 올린다. */
   async function saveMaterials(q: BaeDrawCall): Promise<Materials> {
@@ -406,16 +389,3 @@ export function createBaeJobs(deps: BaeJobsDeps) {
   };
 }
 export type BaeJobs = ReturnType<typeof createBaeJobs>;
-
-/** usage 에서 숫자만 (장부 tokens 칸). */
-function numbers(u: unknown): Record<string, number> {
-  const out: Record<string, number> = {};
-  const walk = (o: unknown, prefix: string) => {
-    if (!o || typeof o !== 'object') return;
-    for (const [k, v] of Object.entries(o as Record<string, unknown>)) {
-      if (typeof v === 'number' && Number.isFinite(v)) out[prefix + k] = v;
-      else if (v && typeof v === 'object' && prefix === '') walk(v, k + '.');
-    }
-  };
-  walk(u, ''); return out;
-}

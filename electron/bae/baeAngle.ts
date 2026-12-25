@@ -17,6 +17,7 @@ import { postResponses, postImageEdit, responseOutputText, type BaeImageFieldNam
 import type { BaeSettingsCache } from './baeSettingsCache';
 import type { BaeLocalStore } from './localStore';
 import type { BaeOutbox } from './outbox';
+import { decodeJpeg, failure, numbers, outWriter, pngSize } from './callKit';
 
 export type { BaeAngleDrawCall, BaeAngleDrawOutcome } from '../../src/shared/bae/angle/calls';
 
@@ -26,7 +27,7 @@ export interface BaeAngleDeps {
   local: Pick<BaeLocalStore, 'saveJobFile' | 'writeJobMeta'>;
   outbox: Pick<BaeOutbox, 'enqueue'>;
   /** 진행 알림 (중간 그림 · 'PD가 메모 읽는 중'). 화면이 없으면 버려진다. */
-  progress(p: BaeProgress & { memo?: 'reading' | 'done' | 'raw' }): void;
+  progress(p: BaeProgress): void;
   /** 그림 요청의 기억 (HTML LS imageField · noStream) — baeMain 의 것을 같이 쓴다. */
   imagePrefs: { get(): { imageField: BaeImageFieldName; stream: boolean }; set(p: { imageField: BaeImageFieldName; stream: boolean }): void };
   /** 미리보기 공개 주소 */
@@ -37,42 +38,10 @@ export interface BaeAngleDeps {
   fetch?: typeof fetch;
 }
 
-const decodeJpeg = (u: string | null | undefined): Uint8Array | null => {
-  const m = typeof u === 'string' ? /^data:image\/jpeg;base64,([A-Za-z0-9+/]+={0,2})$/.exec(u) : null;
-  return m ? new Uint8Array(Buffer.from(m[1], 'base64')) : null;
-};
-const failure = (e: unknown): BaeFailure => {
-  const err = e as { name?: string; message?: string; code?: string } | null;
-  const aborted = !!err && err.name === 'AbortError';
-  return { ok: false, aborted, message: aborted ? '그만뒀어요.' : maskSecrets(err && err.message ? err.message : String(e)), code: (err && typeof err.code === 'string') ? err.code : null };
-};
-function pngSize(bytes: Uint8Array): { w: number; h: number } {
-  if (bytes.length < 24 || bytes[0] !== 0x89 || bytes[1] !== 0x50) return { w: 0, h: 0 };
-  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  return { w: v.getUint32(16), h: v.getUint32(20) };
-}
-/** usage 에서 숫자만 (장부 tokens 칸, baeJobs 와 같은 규칙). */
-function numbers(u: unknown): Record<string, number> {
-  const out: Record<string, number> = {};
-  const walk = (o: unknown, prefix: string) => {
-    if (!o || typeof o !== 'object') return;
-    for (const [k, v] of Object.entries(o as Record<string, unknown>)) {
-      if (typeof v === 'number' && Number.isFinite(v)) out[prefix + k] = v;
-      else if (v && typeof v === 'object' && prefix === '') walk(v, k + '.');
-    }
-  };
-  walk(u, ''); return out;
-}
-
 export function createBaeAngle(deps: BaeAngleDeps) {
   const now = deps.now ?? Date.now;
   const running = new Map<string, { ctl: AbortController; startedAt: number; owner: string }>();
-  const quiet = (p: Promise<unknown>) => p.catch((e) => console.warn('[bae] 줄에 넣지 못함:', maskSecrets(e instanceof Error ? e.message : String(e))));
-  const usage = (owner: string, line: BaeUsageLine) => quiet(deps.outbox.enqueue('usage', line, { id: line.requestId, owner }));
-  const jobWrite = (owner: string, w: BaeJobWrite) => quiet(deps.outbox.enqueue('job', w, { id: `job-${w.id}-${randomUUID()}`, owner, orderKey: `job:${w.id}` }));
-  const preview = (owner: string, jobId: string, name: BaePreviewName, file: string, max: number) =>
-    quiet(deps.outbox.enqueue('preview', { jobId, file, name, max }, { id: `preview-${jobId}-${name}`, owner, orderKey: `preview:${jobId}` }));
-  const urlOf = (jobId: string, n: BaePreviewName) => deps.publicUrl(baePreviewPath(jobId, n));
+  const { usage, jobWrite, preview, urlOf } = outWriter(deps);
 
   async function draw(origin: { userId: string; epoch: number }, q: BaeAngleDrawCall): Promise<BaeAngleDrawOutcome | BaeFailure> {
     const owner = origin.userId; const t0 = now();

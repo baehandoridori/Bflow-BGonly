@@ -28,6 +28,7 @@ import { writeFileAtomic } from './atomicFile';
 import type { BaeSettingsCache } from './baeSettingsCache';
 import type { BaeLocalStore } from './localStore';
 import type { BaeOutbox } from './outbox';
+import { numbers } from './callKit';
 
 export interface BaeLayersDeps {
   settings: Pick<BaeSettingsCache, 'get'>;
@@ -61,19 +62,6 @@ const failure = (e: unknown): BaeFailure => {
 };
 const fail = (message: string): BaeFailure => ({ ok: false, aborted: false, message, code: null });
 const isJpeg = (b: Uint8Array) => b.length > 4 && b[0] === 0xff && b[1] === 0xd8;
-
-/** usage 에서 숫자만 (장부 tokens 칸, baeJobs.ts 와 같은 규칙). */
-function numbers(u: unknown): Record<string, number> {
-  const out: Record<string, number> = {};
-  const walk = (o: unknown, prefix: string) => {
-    if (!o || typeof o !== 'object') return;
-    for (const [k, v] of Object.entries(o as Record<string, unknown>)) {
-      if (typeof v === 'number' && Number.isFinite(v)) out[prefix + k] = v;
-      else if (v && typeof v === 'object' && prefix === '') walk(v, k + '.');
-    }
-  };
-  walk(u, ''); return out;
-}
 
 export function createBaeLayers(deps: BaeLayersDeps) {
   const now = deps.now ?? Date.now;

@@ -284,6 +284,14 @@ test('stages 5 · 7: the new channels check the session epoch and the BAE경 rig
   await assert.rejects(lo.invoke('bae:layers-show-psd', J1, 7), /권한/);
 });
 
+test('고쳐 그리기 통로는 preload 의 baeGyeongAPI 에서 세션 번호와 함께 열리고, 메인에 같은 이름이 있다', async () => {
+  const { registerBaeEditIpc, BAE_EDIT_CHANNELS } = await load('electron/bae/baeEditIpc.ts');
+  const h = channelHarness(); registerBaeEditIpc(h.deps); assert.deepEqual([...h.handlers.keys()].sort(), ['bae:edit-abort', 'bae:edit-draw']); assert.deepEqual([...BAE_EDIT_CHANNELS].sort(), ['bae:edit-abort', 'bae:edit-draw']);
+  const api = preloadApi(readFileSync('electron/preload.ts', 'utf8'), 'baeGyeongAPI');
+  for (const [name, ch, args] of [['editDraw', 'draw', 'call'], ['editAbort', 'abort', 'jobId']] as const) assert.match(api, new RegExp(`${name}: \\([^)]*\\) => ipcRenderer\\.invoke\\('bae:edit-${ch}', ${args}, canonicalSessionEpoch\\)`), name);
+  assert.match(readFileSync('electron/bae/baeMain.ts', 'utf8'), /const edit = registerBaeEditIpc\(\{/);
+});
+
 test('stages 5 · 7: baeMain registers both (same session · right · key · store · outbox as the make flow) and stops them on logout', () => {
   const src = readFileSync('electron/bae/baeMain.ts', 'utf8');
   assert.match(src, /const angle = registerBaeAngleIpc\(\{[\s\S]{0,400}progress: \(p\) => deps\.broadcast\('bae:progress', p\)/);
@@ -293,8 +301,8 @@ test('stages 5 · 7: baeMain registers both (same session · right · key · sto
     assert.match(src, new RegExp(`registerBaeLayersIpc\\(\\{[\\s\\S]{0,400}\\b${dep}\\b`), 'layers ' + dep);
   }
   assert.match(src, /const keyFor = async \(o: \{ userId: string; epoch: number \}\) => \(await deps\.keyring\.keyFor\(o\)\)\.key;/);
-  assert.match(src, /active: \(owner: string\) => \[\.\.\.jobs\.active\(owner\), \.\.\.angle\.active\(owner\)\]/, "'bae:active' lists angle drawings too");
-  assert.match(src, /stop\(\) \{[^}]*angle\.abortAll\(\);[^}]*layers\.abortAll\(\);/);
+  assert.match(src, /active: \(owner: string\) => \[\.\.\.jobs\.active\(owner\), \.\.\.angle\.active\(owner\), \.\.\.edit\.active\(owner\)\]/, "'bae:active' lists angle and edit drawings too");
+  assert.match(src, /stop\(\) \{[^}]*angle\.abortAll\(\);[^}]*edit\.abortAll\(\);[^}]*layers\.abortAll\(\);/);
 });
 
 test('stages 5 · 7: the screen opens both tools from the start row, the drop zones, the bench result and the job view (no more "N단계에서 열려요")', () => {

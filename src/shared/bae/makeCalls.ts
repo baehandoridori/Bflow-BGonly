@@ -100,5 +100,6 @@ export interface BaeToolJobCall {
 }
 export interface BaeToolJobOutcome { ok: true; jobId: string; w: number; h: number }
 export interface BaeFailure { ok: false; aborted: boolean; message: string; code: string | null }
-export interface BaeProgress { jobId: string; phase: 'order' | 'draw'; partial?: { index: number | null; dataUrl: string } }
+/** memo: PD 가 적은 말을 읽는 중 · 다 읽음 · 못 읽어서 그대로 보냄 (다른 각도로 · 고쳐 그리기) */
+export interface BaeProgress { jobId: string; phase: 'order' | 'draw'; partial?: { index: number | null; dataUrl: string }; memo?: 'reading' | 'done' | 'raw' }
 
