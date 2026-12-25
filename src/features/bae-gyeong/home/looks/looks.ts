@@ -3,8 +3,8 @@ import type { BaeJob } from '../../../../shared/bae/jobs';
 
 /** 고치기(찍기) · 앞뒤 비교 · 러프 겹치기 · 달라진 곳 */
 export type BaeLook = 'fix' | 'compare' | 'rough' | 'diff';
-/** 이 PC 의 작업 폴더에 있는 그림: source = 그 작업에 넣은 그림, result = 보이는 판 */
-export interface BaeLookFile { jobId: string; name: 'source' | 'result' }
+/** 이 PC 의 작업 폴더에 있는 그림: source = 그 작업에 넣은 그림, rough = 보낸 밑그림, result = 보이는 판 */
+export interface BaeLookFile { jobId: string; name: 'source' | 'rough' | 'result' }
 type Job = Pick<BaeJob, 'id' | 'kind' | 'parentJobId' | 'summary'>;
 const byPicture = (j: Job) => j.summary?.edit?.by === 'picture';
 
@@ -16,10 +16,20 @@ export function lookSources(j: Job): { before: BaeLookFile | null; under: 'rough
     case 'edit': return { before: byPicture(j) ? own : parent, under: 'rough' };
     case 'upscale': return { before: parent ?? own, under: 'rough' };
     case 'denoise': return { before: own, under: 'rough' };
-    case 'angle': return { before: null, under: 'underlay' };
+    case 'angle': return { before: { jobId: j.id, name: 'rough' }, under: 'underlay' };
     case 'new': case 'same': return { before: null, under: 'rough' };
     default: return { before: null, under: null };
   }
+}
+
+const LATER = '한 번 고친 뒤에 볼 수 있어요';
+/** 앞뒤를 부르는 말. 다른 각도로 그린 그림의 앞 그림은 고치기 전이 아니라 보낸 밑그림이고, 온통 새로 그린 그림이라 달라진 곳은 셈하지 않는다. */
+export function lookWords(before: { name?: '밑그림' } | null): { was: string; now: string; compare: string; canDiff: boolean; diff: string } {
+  const under = !!before?.name; const canDiff = !!before && !under;
+  return {
+    was: under ? '밑그림' : '앞', now: under ? '그린 그림' : '뒤', compare: before ? `왼쪽이 ${under ? '보낸 밑그림' : '앞 그림'}이에요. 좌우로 끌어요` : LATER,
+    canDiff, diff: canDiff ? '바뀐 자리에만 색이 남아요' : LATER,
+  };
 }
 
 /** 밑에 깔 러프(다른 각도면 밑그림)를 들고 있는 작업: 그림을 보고 고친 것 · 키운 것 · 노이즈를 뺀 것은 부모를 따라 올라간다. */

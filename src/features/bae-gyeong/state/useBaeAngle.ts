@@ -10,12 +10,14 @@ import { create } from 'zustand';
 import { toast } from 'sonner';
 import { baeJobVariant, type BaeJob } from '@/shared/bae/jobs';
 import type { BaeAngleDrawCall } from '@/shared/bae/angle/calls';
-import type { AngleResultChoice, AngleTarget } from '../angle/controller';
-import { angleFileTarget } from '../angle/controller';
+import { angleFileTarget, type AngleTarget } from '../angle/controller';
 import type { LayersPicture } from '../layers/useLayersSession';
+import type { PickedPicture } from '../pick/usePick';
 import { baeGw } from '../useBaeStore';
+import { fileOfPick } from './pickFor';
 import { useBaeMake } from './useBaeMake';
 import { useBaeJobs, visibleBaeJobs } from './useBaeJobs';
+import { useBaeTeam } from './useBaeTeam';
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const isPng = (b: Uint8Array) => b.length > 8 && b[0] === 0x89 && b[1] === 0x50;
@@ -43,13 +45,21 @@ async function targetOf(a: { id: string; variant: string; bytes: Uint8Array; nam
   targets.set(key, t);
   return t;
 }
-const variantTag = (j: Pick<BaeJob, 'result'>) => { const v = baeJobVariant(j); return (v.alt ? 'a' : '') + (v.noise ? 'n' : '') || 'o'; };
+/** 기록이 아는 것: 어느 판인지 · 장소 · 다른 각도로 그렸을 때의 카메라 */
+function aboutOf(j: BaeJob) {
+  const v = baeJobVariant(j);
+  return { variant: (v.alt ? 'a' : '') + (v.noise ? 'n' : '') || 'o', angle: j.summary.angle ?? null, place: j.summary.place ?? null, prompt: (useBaeJobs.getState().details[j.id]?.pd ?? j.pd)?.prompt ?? null, thumb: j.images.thumb ?? null };
+}
+const findJob = (id: string): BaeJob | null => { const s = useBaeJobs.getState(); return visibleBaeJobs(s).find((x) => x.id === id) ?? useBaeTeam.getState().rows.find((x) => x.id === id) ?? s.details[id] ?? null; };
 
 /** 기록 한 건 → 각도 창의 그림 (이 PC 원본, 없으면 미리보기). 없으면 null. */
 export async function baeAngleRecordTarget(j: BaeJob, name: string): Promise<AngleTarget | null> {
-  const b = await resultBytes(j.id, j.images.result); if (!b) return null;
-  const pd = useBaeJobs.getState().details[j.id]?.pd ?? j.pd;
-  return targetOf({ id: j.id, variant: variantTag(j), bytes: b.bytes, name, angle: j.summary.angle ?? null, place: j.summary.place ?? null, prompt: pd?.prompt ?? null, thumb: j.images.thumb ?? null });
+  const b = await resultBytes(j.id, j.images.result); return b && targetOf({ id: j.id, bytes: b.bytes, name, ...aboutOf(j) });
+}
+/** 고르는 창에서 고른 그림 → 각도 창의 그림. 창이 이미 읽어 온 그림을 쓴다 (다시 받지 않는다). */
+export async function baeAngleOfPick(p: PickedPicture): Promise<AngleTarget> {
+  if (!p.jobId) return angleFileTarget(fileOfPick(p));
+  const j = findJob(p.jobId); return targetOf({ id: p.jobId, bytes: new Uint8Array(await p.blob.arrayBuffer()), name: p.name, ...(j ? aboutOf(j) : { variant: 'o' }) });
 }
 /** 지금 작업의 결과 (이 화면이 가진 blob 주소) → 각도 창의 그림. */
 export async function baeAngleActiveTarget(a: { jobId: string; url: string; name: string; variant: { alt: boolean; noise: boolean }; place: string | null; prompt: string | null }): Promise<AngleTarget | null> {
@@ -58,17 +68,9 @@ export async function baeAngleActiveTarget(a: { jobId: string; url: string; name
     return await targetOf({ id: a.jobId, variant: (a.variant.alt ? 'a' : '') + (a.variant.noise ? 'n' : '') || 'o', bytes, name: a.name, place: a.place, prompt: a.prompt });
   } catch { return null; }
 }
-/** '+ 같은 공간 그림 더하기'에서 고를 결과: 내 기록 중 다 된 그림 (레이어 작업은 원래 그림이라 뺀다). */
-export function baeAngleResults(): AngleResultChoice[] {
-  return visibleBaeJobs(useBaeJobs.getState())
-    .filter((j) => j.status === 'done' && j.kind !== 'layers' && !!j.images.thumb)
-    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
-    .map((j) => ({ id: j.id, thumb: j.images.thumb!, w: j.result.w ?? 0, h: j.result.h ?? 0, createdAt: Date.parse(j.createdAt) || 0 }));
-}
-/** 각도 창의 '원래 그림 기준으로' · 같은 공간 그림 더하기: 작업 id → 그림. */
+/** 각도 창의 '원래 그림 기준으로': 작업 id → 그림 (그때 넣은 같은 방 그림도 이 길로 되살린다). */
 export async function baeAngleResolve(jobId: string): Promise<AngleTarget | null> {
-  const j = visibleBaeJobs(useBaeJobs.getState()).find((x) => x.id === jobId) ?? useBaeJobs.getState().details[jobId] ?? null;
-  if (j) return baeAngleRecordTarget(j, j.name || j.summary.source || '결과 그림');
+  const j = findJob(jobId); if (j) return baeAngleRecordTarget(j, j.name || j.summary.source || '결과 그림');
   // 지금 작업 (기록에 아직 없을 수도)
   const a = useBaeMake.getState().job;
   if (a && a.id === jobId && a.result) return baeAngleActiveTarget({ jobId, url: a.result.url, name: '지금 그림', variant: a.result.variant, place: useBaeMake.getState().place, prompt: a.promptText || null });
@@ -86,8 +88,8 @@ interface AngleWinState {
   /** 마지막에 연 그림으로 각도 창을 다시 연다. 없으면 false */
   reopenAngle(): boolean;
   closeAngle(): void;
-  /** '이 각도로 그리기': 창을 닫고 만드는 화면으로 */
-  drawAngle(call: BaeAngleDrawCall): void;
+  /** '이 각도로 그리기': 창을 닫고 만드는 화면으로. base = 그때의 기준 (창에서 바꿨으면 '각도 다시 맞추기'도 그 그림으로) */
+  drawAngle(call: BaeAngleDrawCall, base: AngleTarget): void;
   openLayers(pic: LayersPicture): void;
   openLayersFile(file: File): Promise<void>;
   closeLayers(): void;
@@ -106,8 +108,8 @@ export const useBaeAngle = create<AngleWinState>((set, get) => ({
   },
   reopenAngle: () => { const t = get().target; if (!t) return false; set({ error: '' }); showWin('angle'); return true; },
   closeAngle: () => { if (winIs('angle')) useBaeMake.setState({ win: null, winAuto: false }); },
-  drawAngle: (call) => {
-    get().closeAngle();
+  drawAngle: (call, base) => {
+    set({ target: base }); get().closeAngle();
     void useBaeMake.getState().drawAngle(call);
   },
 

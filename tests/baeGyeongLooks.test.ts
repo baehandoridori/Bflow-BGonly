@@ -3,7 +3,7 @@ import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { baeEditChain } from '../src/shared/bae/lineage.ts';
 import { fixGate } from '../src/features/bae-gyeong/state/fixGate.ts';
-import { compareKey, diffSay, lookSources, roughOwner } from '../src/features/bae-gyeong/home/looks/looks.ts';
+import { compareKey, diffSay, lookSources, lookWords, roughOwner } from '../src/features/bae-gyeong/home/looks/looks.ts';
 import { moreItems } from '../src/features/bae-gyeong/home/menuItems.ts';
 import { BAE_MEASURED } from '../src/features/bae-gyeong/make/usual.ts';
 import { clearWorld, doneRecord, pin, startApp, until, world } from './helpers/baeMakeRig.ts';
@@ -31,6 +31,13 @@ test('무엇과 견주나', () => {
   assert.deepEqual(lookSources(rec('e', 'edit', 'p', 0, by('order'))).before, { jobId: 'p', name: 'result' }, '주문서부터 다시 쓴 그림은 앞 그림의 결과와'); assert.deepEqual(lookSources(rec('o', 'edit', 'p')).before, { jobId: 'p', name: 'result' });
   assert.deepEqual(lookSources(rec('u', 'upscale', 'p')).before, { jobId: 'p', name: 'result' }); assert.deepEqual(lookSources(rec('u', 'upscale')).before, { jobId: 'u', name: 'source' }); assert.deepEqual(lookSources(rec('d', 'denoise', 'p')).before, { jobId: 'd', name: 'source' });
   assert.deepEqual(['new', 'angle', 'import', 'layers'].map((k) => lookSources(rec('g', k, 'p')).under), ['rough', 'underlay', null, null]);
+  assert.deepEqual(lookSources(rec('g', 'angle', 'p')).before, { jobId: 'g', name: 'rough' }, '다른 각도로 그린 그림은 보낸 밑그림과');
+});
+test('앞 그림을 부르는 말: 다른 각도로 그린 그림의 앞은 고치기 전이 아니라 밑그림이다', () => {
+  const none = lookWords(null), was = lookWords({}), under = lookWords({ name: '밑그림' });
+  assert.deepEqual([none.canDiff, none.compare, none.diff], [false, '한 번 고친 뒤에 볼 수 있어요', '한 번 고친 뒤에 볼 수 있어요']);
+  assert.deepEqual([was.was, was.now, was.canDiff, was.compare], ['앞', '뒤', true, '왼쪽이 앞 그림이에요. 좌우로 끌어요']);
+  assert.deepEqual([under.was, under.now, under.canDiff, under.compare], ['밑그림', '그린 그림', false, '왼쪽이 보낸 밑그림이에요. 좌우로 끌어요'], '온통 새로 그린 그림이라 달라진 곳은 셈하지 않는다');
 });
 test('겹쳐 볼 러프는 주문서로 그린 그림의 것이다', () => {
   const jobs = [rec('a', 'new'), rec('e1', 'edit', 'a', 1, by('picture')), rec('up', 'upscale', 'e1', 2), rec('g', 'angle', 'a', 3), rec('g1', 'edit', 'g', 4, by('picture')), rec('f', 'edit', null, 5, by('picture'))];
@@ -58,6 +65,7 @@ test('더 하기: 그림 아래 있던 도구가 모두 들어 있고, 누르면
 // ── 화면에 넘기는 것 ──
 beforeEach(() => { clearWorld(); localStorage.clear(); localStorage.setItem('bae-gyeong.after', JSON.stringify({ noise: false, upscale: false, save: false })); });
 const A = '11111111-1111-4111-8111-111111111111'; const E = '22222222-2222-4222-8222-222222222222'; const U = '33333333-3333-4333-8333-333333333333';
+const G = '44444444-4444-4444-8444-444444444444';
 const EDIT = { v: 1, scope: 'marks', by: 'picture', marks: [{ n: 1, kind: 'pin', x: 0.5, y: 0.5, say: '화분을 빼 줘' }], whole: '' };
 const three = () => [doneRecord(U, { kind: 'upscale', parentJobId: E, createdAt: '2026-12-24T00:02:00Z', images: { result: 'https://x/u.jpg' } }),
   doneRecord(E, { kind: 'edit', parentJobId: A, createdAt: '2026-12-24T00:01:00Z', summary: { request: '옥상', edit: EDIT }, images: { result: 'https://x/e.jpg', rough: 'https://x/was.jpg', thumb: 'https://x/e_s.jpg' }, result: { w: 2048, h: 1152, finish: { inset: { on: true, inside: 8, outside: 0 } } } }),
@@ -69,6 +77,17 @@ test('기록의 보는 법: 앞 그림은 이 PC 의 원본부터, 러프는 주
   assert.deepEqual([e.edit.marks.length, e.share], [1, { inside: 8, outside: 0 }]); assert.equal(open(app, A).looks.before, null);
   assert.deepEqual(open(app, U).looks.before, { src: 'https://x/e.jpg', file: { jobId: E, name: 'result' } });
   world.rows = world.rows.map((j: any) => (j.id === A ? { ...j, summary: { ...j.summary, tilt: 6 } } : j)); assert.equal(open(app, A).looks.under, null, '기울인 컷의 저장된 러프는 틀이 다르다');
+});
+test('다른 각도로 그린 그림: 보낸 밑그림과 밀어서 견준다. 밑그림은 이 PC 의 것부터 읽는다', async () => {
+  const app = await startApp(); world.rows = [doneRecord(G, { kind: 'angle', parentJobId: A, images: { result: 'https://x/g.jpg', rough: 'https://x/under.jpg' } }), doneRecord(A)];
+  assert.deepEqual(open(app, G).looks.before, { src: 'https://x/under.jpg', file: { jobId: G, name: 'rough' }, name: '밑그림' });
+  app.useBaeLocal.getState().ensure(G, 'rough'); await until(() => typeof app.useBaeLocal.getState().urls[`${G}/rough`] === 'string', '밑그림'); assert.deepEqual(world.read.filter((n: string) => n.startsWith('rough')), ['rough.jpg']);
+  world.rows = [doneRecord(G, { kind: 'angle', parentJobId: A, images: { result: 'https://x/g.jpg' } }), doneRecord(A)]; assert.equal(open(app, G).looks.before, null, '남은 밑그림이 없으면 견줄 것이 없다');
+});
+test('막 그린 다른 각도 그림도 보낸 밑그림과 견준다', async () => {
+  const app = await startApp(); world.rows = [doneRecord(A)];
+  const j: any = { id: G, kind: 'angle', parentJobId: A, phase: 'done', edit: null, fix: null, inputs: null, angle: { rough: 'data:under' }, result: { w: 2048, h: 1152, variant: { alt: false }, inset: null } };
+  assert.deepEqual(app.activeLooks(j, world.rows).before, { src: 'data:under', file: { jobId: G, name: 'rough' }, name: '밑그림' });
 });
 test('고친 순서의 카드: 첫 그림과 고친 말, 지금 보는 것', async () => {
   const app = await startApp(); world.rows = three(); const cards = open(app, E).chain;

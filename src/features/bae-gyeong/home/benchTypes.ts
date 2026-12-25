@@ -108,8 +108,8 @@ export interface BaePictureView {
 }
 
 /** 작업대에 올린 한 건 */
-/** 보는 법에 쓸 앞 그림: 이 PC 의 파일부터 읽고, 없으면 src (미리보기) */
-export interface BaeLookPic { src: string | null; file: BaeLookFile | null }
+/** 보는 법에 쓸 앞 그림: 이 PC 의 파일부터 읽고, 없으면 src (미리보기). name = 고치기 전 그림이 아닐 때의 이름 */
+export interface BaeLookPic { src: string | null; file: BaeLookFile | null; name?: '밑그림' }
 /** 다 그린 그림의 보는 법 넷 (설계 5.3) */
 export interface BaeLooksView {
   before: BaeLookPic | null;     // 앞뒤 비교 · 달라진 곳의 앞 그림 (null = 견줄 것이 없다)

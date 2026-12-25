@@ -31,7 +31,8 @@
 /* 도구 줄 (설계 5.4): 묶음 이름, 아이콘과 이름, 정해진 자리의 설명 한 줄, 색과 고른 도구의 옵션 */
 .bb-tools { display: flex; flex-direction: column; gap: 8px; min-width: 0; container: bb-tools / inline-size; }
 /* 묶음이 다음 줄로 넘어가면 그 줄 맨 앞의 세로선은 잘려서 안 보인다 */
-.bb-groups { display: flex; flex-wrap: wrap; gap: 8px 0; margin-left: -9px; overflow-x: clip; }
+/* 줄 맨 앞 묶음의 구분선은 왼쪽으로 밀어내 잘라 낸다 (초점 테두리가 놓일 4px 은 남긴다) */
+.bb-groups { display: flex; flex-wrap: wrap; gap: 8px 0; margin-left: -9px; clip-path: inset(-4px -4px -4px 5px); }
 .bb-group { padding: 0 8px; border-left: 1px solid rgb(var(--color-bg-border)); }
 .bb-group-h { margin: 0 0 2px; padding: 0 6px; font-size: 0.75rem; font-weight: 600; line-height: 16px; color: rgb(var(--color-text-secondary)); white-space: nowrap; }
 .bb-group.is-note .bb-group-h, .bb-group.is-note .bb-tool:not([aria-pressed="true"]) svg { color: rgb(var(--bb-note)); }

@@ -5,7 +5,7 @@ import { BAE_STRIP_SRC, baeBoard, baeReswatch, baeWorking, useBaeMake } from './
 import { useBaeJobs } from './useBaeJobs';
 import { useBaeTools } from './useBaeTools';
 import { benchUsual, materialProps, perspLink, styleEntries, stylePlaceHint } from './baeViewModel';
-import { pickRough, pickUnder } from './pickFor';
+import { pickAngleBase, pickAngleRoom, pickRough, pickUnder } from './pickFor';
 import { useBaeStore } from '../useBaeStore';
 import { MaterialWindow } from '../windows/MaterialWindow';
 import { StyleWindow } from '../windows/StyleWindow';
@@ -25,7 +25,7 @@ import { previewAngleDepth } from '../angle/previewAngle';
 import { unavailableLayersGateway } from '../layers/layersApi';
 import { baeModels } from '../modelAccess';
 import { BAE_LAYERS_PREVIEW_TEXT, baeToolsPreview } from '../angleAccess';
-import { useBaeAngle, baeAngleResolve, baeAngleResults } from './useBaeAngle';
+import { useBaeAngle, baeAngleOfPick, baeAngleResolve } from './useBaeAngle';
 import type { BaeJob } from '@/shared/bae/jobs';
 import type { BaeUsual } from '../make/usual';
 
@@ -116,7 +116,9 @@ function MakeWindows() {
     const busy = !!s.job && baeWorking(s.job);
     return (
       <AngleWindow
-        target={ag.target} results={baeAngleResults()} resolveResult={baeAngleResolve} tier={s.tier} krwPerUsd={rate}
+        target={ag.target} resolveResult={baeAngleResolve} tier={s.tier} krwPerUsd={rate}
+        onPickBase={(now) => pickAngleBase(now).then((p) => p && baeAngleOfPick(p))}
+        onPickRoom={(o) => pickAngleRoom(o.base, o.have, o.left).then((l) => Promise.all(l.map(baeAngleOfPick)))}
         pdPrice={Array.isArray(price) && price.length === 2 ? [Number(price[0]), Number(price[1])] : null}
         {...(preview ? { depth: previewAngleDepth, depthReady: async () => true } : {})}
         busy={busy} error={ag.error || undefined} toast={(m) => toast(m)}

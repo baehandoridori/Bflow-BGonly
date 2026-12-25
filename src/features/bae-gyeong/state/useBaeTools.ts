@@ -32,7 +32,8 @@ export const useBaeLocal = create<LocalState>((set, get) => ({
   ensure: (jobId, name = 'result') => {
     const key = baeLocalKey({ jobId, name }); if (typeof get().urls[key] === 'string' || asking.has(key)) return;
     asking.add(key);
-    void baeGw().localFile(jobId, `${name}.png`).then((b) => b ? URL.createObjectURL(png(b)) : null, () => null)
+    const [file, type] = name === 'rough' ? ['rough.jpg', 'image/jpeg'] : [`${name}.png`, 'image/png'];
+    void baeGw().localFile(jobId, file).then((b) => b ? URL.createObjectURL(new Blob([b as BlobPart], { type })) : null, () => null)
       .then((u) => { asking.delete(key); if (typeof get().urls[key] !== 'string') set((s) => ({ urls: { ...s.urls, [key]: u } })); });
   },
   put: (jobId, url) => set((s) => ({ urls: { ...s.urls, [jobId]: url } })),
