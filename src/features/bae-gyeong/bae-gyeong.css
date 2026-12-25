@@ -62,12 +62,10 @@
 .bae-tool-denoise { --bae-tool: var(--bae-tool-denoise); }
 .bae-tool-same { --bae-tool: var(--bae-accent-text); }
 .bae-tool > svg { color: rgb(var(--bae-tool)); }
-.bae-btn-tool { border-color: color-mix(in srgb, rgb(var(--bae-tool)) 32%, rgb(var(--color-bg-border))); background: color-mix(in srgb, rgb(var(--bae-tool)) 9%, rgb(var(--color-bg-card))); }
 @media (hover: hover) {
   .bae-btn:hover { background: color-mix(in srgb, rgb(var(--color-bg-border)) 50%, rgb(var(--color-bg-card))); }
   .bae-btn-primary:hover { border-color: color-mix(in srgb, rgb(var(--color-accent)) 86%, rgb(15 17 23)); background: color-mix(in srgb, rgb(var(--color-accent)) 86%, rgb(15 17 23)); }
   .bae-btn-tint:hover { background: color-mix(in srgb, rgb(var(--color-accent)) 20%, transparent); }
-  .bae-btn-tool:hover { border-color: color-mix(in srgb, rgb(var(--bae-tool)) 60%, rgb(var(--color-bg-border))); background: color-mix(in srgb, rgb(var(--bae-tool)) 18%, rgb(var(--color-bg-card))); }
   .bae-btn-ghost:hover { background: color-mix(in srgb, rgb(var(--color-bg-border)) 50%, transparent); color: rgb(var(--color-text-primary)); }
 }
 
@@ -88,21 +86,15 @@
 .bae-pc.is-not-ready svg { color: rgb(var(--bae-warn)); }
 
 /* start row */
-.bae-start { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; }
-.bae-start-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bae-start { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .bae-push { margin-left: auto; }
-.bae-group-label { margin-right: 4px; font-size: 0.75rem; color: rgb(var(--color-text-secondary)); white-space: nowrap; }
 
-/* the bench: 1 재료 · 2 주문서 · 3 결과 = 3 : 3 : 6, 높이 32cqw + 154px (어떤 상태에서도 같음) */
+/* the bench: 재료 · 지금 할 일 · 그림 (뼈대는 home/board.css) */
 .bae-bench { position: relative; overflow: clip; container-type: inline-size; border: 1px solid rgb(var(--color-bg-border)); border-radius: 12px; background: rgb(var(--color-bg-card)); }
-.bae-panes { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 3fr) minmax(0, 6fr); min-height: calc(32cqw + 154px); margin: 0; padding: 0; list-style: none; }
 .bae-pane { display: flex; flex-direction: column; min-width: 0; }
 .bae-pane + .bae-pane { border-left: 1px solid rgb(var(--color-bg-border)); }
-.bae-pane-head { display: flex; align-items: center; gap: 12px; height: var(--bae-pane-head); padding: 0 12px 0 16px; border-bottom: 1px solid rgb(var(--color-bg-border)); }
-.bae-pane-title { margin: 0; font-size: 0.8125rem; font-weight: 600; white-space: nowrap; }
-.bae-pane-body { flex: 1; display: flex; flex-direction: column; gap: 16px; min-height: 0; padding: 16px; }
 .bae-empty-text { margin: 0; font-size: 0.8125rem; color: rgb(var(--color-text-secondary)); }
-.bae-empty-acts { display: flex; flex-direction: column; gap: 8px; }
+
 .bae-well { display: flex; align-items: center; justify-content: center; flex: 1; border: 1px dashed rgb(var(--color-bg-border)); border-radius: 8px; background: rgb(var(--color-bg-primary)); }
 .bae-msg { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 24px; }
 .bae-msg-title { margin: 0; font-size: 0.875rem; font-weight: 600; }
@@ -150,10 +142,6 @@
 .bae-alert { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border: 1px solid color-mix(in srgb, rgb(var(--bae-error)) 40%, rgb(var(--color-bg-border))); border-radius: 8px; background: color-mix(in srgb, rgb(var(--bae-error)) 8%, rgb(var(--color-bg-card))); color: rgb(var(--color-text-primary)); font-size: 0.8125rem; }
 .bae-alert svg { flex: none; color: rgb(var(--bae-error)); }
 
-@media (max-width: 1100px) {
-  .bae-panes { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .bae-pane:nth-child(3) { grid-column: 1 / -1; border-left: 0; border-top: 1px solid rgb(var(--color-bg-border)); }
-}
 @media (max-width: 900px) {
   .bae-usage { display: none; }
 }

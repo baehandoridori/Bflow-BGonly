@@ -3,6 +3,7 @@
 import type { ReactNode } from 'react';
 import type { PerspectiveId, RatioId, TierId } from '../../../shared/bae/order/constants';
 
+
 export type BaePlace = 'auto' | 'interior' | 'exterior';
 export interface BaeOption<T extends string = string> { id: T; label: string }
 export interface BaeRefView { id: string; src: string; note: string }
@@ -56,24 +57,8 @@ export interface MaterialWindowProps {
   onCarry(on: boolean): void;
   message: { tone: 'error' | 'warn' | 'info'; text: string } | null;
   submitting: boolean;
+  foot: string;                // 주문서 만들기에 드는 돈 (바로 그리기를 켰으면 그림까지)
   onSubmit(): void;            // 주문서 만들기
   onClose(): void;
 }
 
-export interface BaeStepView { name: string; text: string; state: 'ok' | 'now' | 'wait' }
-/** 만드는 화면 (크게 보기, 4판). 숨쉬는 점(WebGL2) 아래로 그림이 드러난다. WebGL2 가 없으면 점 없이 흐린 중간 그림. */
-export interface MakingStageProps {
-  phase: 'order' | 'draw' | 'done'; // done = 완성 효과 (점이 풀리고 빛) 뒤 onFinaleEnd
-  title: string;
-  kindLabel: string;           // "새 배경"
-  label: string;               // "주문서 쓰는 중, 12초째"
-  src: string | null;          // 주문서 쓰는 중 = 메모가 있는 러프, 그리는 중 = 중간 그림(없으면 러프), 완성 = 완성 그림
-  partial: boolean;            // 중간 그림이면 (WebGL2 가 없을 때) 흐리게
-  aspect: number;
-  steps: BaeStepView[];
-  onFold(): void;              // 작게 보기
-  onStop(): void;              // 그만두기
-  phrases?: string[];          // 그림 위 오려 붙인 글자로 4.3초마다 바꿔 보여 줄 문구 (없으면 단계별 기본 문구)
-  partialCount?: number;       // 지금까지 온 중간 그림 수 — 늘면 '중간 그림 n장 도착' · 점이 앞으로 자란다
-  onFinaleEnd?: () => void;    // phase 'done' 의 완성 효과가 끝남 (약 1.4초, 움직임 줄이기에서는 바로)
-}

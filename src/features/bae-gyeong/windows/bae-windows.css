@@ -14,6 +14,7 @@
   inset: 0;
   z-index: 100;
   display: flex;
+  flex-direction: row;   /* .bae-root 는 세로로 쌓는다. 여기서는 가운데에 하나 */
   align-items: flex-start;
   justify-content: center;
   gap: 0;

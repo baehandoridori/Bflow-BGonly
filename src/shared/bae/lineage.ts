@@ -1,0 +1,43 @@
+/**
+ * BAE경 그림이 무엇에서 나왔는지 읽기 (설계 6장). 적는 쪽은 state/drawRecord.ts, 읽는 규칙은 여기 하나뿐이다.
+ * 예전 기록에는 `summary.from` 이 없다. 그때도 부모 칸과 '다른 각도로' 기록으로 이어진다.
+ */
+import type { BaeJob } from './jobs';
+
+export interface BaeFrom {
+  /** 기준 배경 순서대로, 기록 id. 파일에서 넣은 것은 null */
+  bases: (string | null)[];
+  /** 참고 그림 순서대로 */
+  refs: (string | null)[];
+  /** '기준 정하기'로 사람이 이은 것. null 이면 잇지 않는다고 정한 것, 칸이 없으면 정한 적이 없는 것 */
+  set?: string | null;
+  /** 같은 러프인지 알아보는 글자 (보낸 러프 그림의 지문) */
+  rough?: string;
+}
+export type BaeLineJob = Pick<BaeJob, 'id' | 'parentJobId' | 'summary'>;
+
+/** 무엇을 기준으로 나왔나: 사람이 정한 것 → 부모 → 다른 각도의 원래 그림 → 첫 기준 배경. */
+export function baeBaseIdOf(j: BaeLineJob): string | null {
+  const from = j.summary?.from;
+  const id = from?.set !== undefined ? from.set : j.parentJobId ?? j.summary?.angle?.fromId ?? from?.bases?.[0] ?? null;
+  return id === j.id ? null : id;
+}
+
+/** 무엇을 참고했나: 둘째부터의 기준 배경 · 참고 그림 · 다른 각도의 같은 공간 그림. 모르는 것 · 겹치는 것 · 자기 · 기준은 뺀다. */
+export function baeRefIdsOf(j: BaeLineJob): string[] {
+  const { from, angle } = j.summary ?? {};
+  const out = new Set([...(from?.bases ?? []).slice(1), ...(from?.refs ?? []), ...(angle?.sources ?? []).map((s) => s.id)]);
+  out.delete(null); out.delete(j.id); out.delete(baeBaseIdOf(j));
+  return [...out] as string[];
+}
+
+/** 기준을 따라 올라가며 만나는 그림들 (가까운 것부터). 가진 목록에 없거나 한 번 지난 그림이면 멈춘다. */
+export function baeAncestors(id: string, byId: ReadonlyMap<string, BaeLineJob>): string[] {
+  const out: string[] = []; const seen = new Set([id]);
+  for (let at = byId.get(id); at;) {
+    const up = baeBaseIdOf(at);
+    if (!up || seen.has(up) || !byId.has(up)) break;
+    seen.add(up); out.push(up); at = byId.get(up);
+  }
+  return out;
+}

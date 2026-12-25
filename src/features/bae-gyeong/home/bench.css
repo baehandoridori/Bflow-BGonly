@@ -1,5 +1,5 @@
 /*
- * BAE경 2단계 작업대(채워진 작업판 · 진행 줄) · 기록 목록 · 크게 보기 틀(한 건 보기 · 만드는 화면).
+ * BAE경의 재료 칸 · 결과 도구 · 기록 목록 · 한 건 보기. 작업대의 뼈대는 board.css.
  * 시안 Main.dc.html 의 값을 픽셀로 옮겼다 (1단계 bae-gyeong.css 와 같은 방식). 창 부품(bae-windows.css)과 이름이 같은
  * 규칙은 이 화면들 안으로만 좁혔다 (:is(.bae-pane, .bae-jv)). 움직임은 opacity · transform 만, 동작 줄이기에서는 없다.
  */
@@ -13,13 +13,11 @@
 .bae-seg-fill .bae-btn { flex: 1; }
 .bae-seg-fill .bae-btn[aria-pressed="true"] { z-index: 1; border-color: color-mix(in srgb, rgb(var(--color-accent)) 35%, rgb(var(--color-bg-card))); background: color-mix(in srgb, rgb(var(--color-accent)) 10%, rgb(var(--color-bg-card))); color: rgb(var(--bae-accent-text)); }
 
-/* ── 작업판의 머리 줄 ── */
+/* ── 한 건 보기의 머리 줄 ── */
 .bae-job { display: flex; gap: 12px; overflow: hidden; min-width: 0; margin: 0 0 0 auto; font-size: 0.75rem; color: rgb(var(--color-text-secondary)); white-space: nowrap; }
 .bae-job-name { overflow: hidden; font-weight: 500; color: rgb(var(--color-text-primary)); text-overflow: ellipsis; }
-.bae-head-dl { flex-wrap: nowrap; overflow: hidden; gap: 12px; margin-left: auto; }
-.bae-pane-foot { margin-top: auto; }
 
-/* ── 재료 (작업판 1 칸 · 한 건 보기) ── */
+/* ── 재료 (작업판의 재료 칸 · 한 건 보기) ── */
 :is(.bae-pane, .bae-jv) .bae-mats { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
 :is(.bae-pane, .bae-jv) .bae-mgroup { display: flex; flex-direction: column; gap: 4px; }
 :is(.bae-pane, .bae-jv) .bae-mhead { display: flex; align-items: center; gap: 8px; min-height: 24px; }
@@ -32,7 +30,7 @@
 .bae-mtext { min-width: 0; }
 /* 재료 묶음 껍데기는 자리를 차지하지 않는다 (예전처럼 칸의 줄 간격을 그대로 쓴다) */
 .bae-mat-col, .bae-mat-big { display: contents; }
-/* 작업대 1 재료 칸: 러프를 칸 너비로 크게, 레퍼런스 · 기준 배경은 두 줄 격자 */
+/* 작업대의 재료 칸: 러프를 칸 너비로 크게, 레퍼런스 · 기준 배경은 두 줄 격자 */
 .bae-mrough { display: flex; flex-direction: column; gap: 6px; margin: 0; }
 .bae-mrough-pic { display: block; overflow: hidden; border: 1px solid rgb(var(--color-bg-border)); border-radius: 8px; background: rgb(var(--bae-paper, 255 255 255)); }
 .bae-mrough-pic img { display: block; width: 100%; height: auto; max-height: 260px; object-fit: contain; }
@@ -65,40 +63,28 @@
 .bae-writing { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 0.8125rem; font-weight: 500; }
 .bae-writing svg { color: rgb(var(--bae-accent-text)); }
 
-/* ── 결과 (작업판 3 칸 25:16, 크게 보기 16:9) ── */
-.bae-stage { position: relative; aspect-ratio: 25 / 16; }
+/* ── 한 건 보기의 결과 (16:9) ── */
+.bae-stage { position: relative; aspect-ratio: 16 / 9; }
 .bae-stage.bae-well { flex: none; }
-.bae-view .bae-stage { aspect-ratio: 16 / 9; }
 .bae-well.bae-stage-empty { display: grid; place-items: center; align-content: center; gap: 8px; padding: 24px; border: 1px dashed rgb(var(--bae-field-edge)); text-align: center; }
 .bae-stage > .bae-well.bae-stage-empty { position: absolute; inset: 0; }
 .bae-frame { position: absolute; top: 0; bottom: 0; left: 50%; overflow: hidden; max-width: 100%; border: 1px solid rgb(var(--color-bg-border)); border-radius: 8px; background: rgb(var(--color-bg-primary)); transform: translateX(-50%); }
 .bae-frame.is-wide { top: 50%; bottom: auto; left: 0; width: 100%; transform: translateY(-50%); }
 .bae-shot { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.bae-shot.is-partial { filter: blur(7px) saturate(0.85); transform: scale(1.06); }
-.bae-shot.is-wait { opacity: 0.4; }
 .bae-hit { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; background: transparent; cursor: zoom-in; }
 .bae-hit:focus-visible { outline: 2px solid rgb(var(--color-accent-sub)); outline-offset: -2px; }
 .bae-hit-chip { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid rgb(var(--color-bg-border)); border-radius: 6px; background: rgb(var(--color-bg-card)); color: rgb(var(--color-text-primary)); }
-.bae-drawing { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 4px 4px 4px 12px; border: 1px solid rgb(var(--color-bg-border)); border-radius: 8px; background: rgb(var(--color-bg-card)); font-size: 0.8125rem; }
-.bae-drawing-main { display: flex; align-items: center; gap: 8px; font-weight: 500; white-space: nowrap; }
-.bae-drawing-main svg { color: rgb(var(--bae-accent-text)); }
-.bae-drawing-sub { flex: 1 1 120px; overflow: hidden; min-width: 0; font-size: 0.75rem; color: rgb(var(--color-text-secondary)); text-overflow: ellipsis; white-space: nowrap; }
-.bae-res-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; min-height: 32px; }
-.bae-res-view { display: flex; flex-wrap: wrap; gap: 8px; }
-.bae-res-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; margin-top: auto; }
-.bae-res-acts { display: flex; gap: 8px; }
 .bae-inline-dl { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 0; }
 .bae-inline-fact { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
 .bae-inline-dl dt { font-size: 0.75rem; color: rgb(var(--color-text-secondary)); }
 .bae-inline-dl dd { margin: 0; font-size: 0.8125rem; font-weight: 500; }
-.bae-bench-err svg, .bae-stage.bae-msg svg, .bae-log-err svg { color: rgb(var(--bae-error)); }
+.bae-stage.bae-msg svg, .bae-log-err svg { color: rgb(var(--bae-error)); }
 .bae-stage.bae-msg { justify-content: center; }
 
 /* 불러오는 중 자리 (시안 .sk) */
 .bae-sk { display: block; height: 12px; border-radius: 6px; background: color-mix(in srgb, rgb(var(--color-bg-border)) 70%, rgb(var(--color-bg-card))); animation: bae-pulse 1600ms var(--ease-std) infinite; }
 .bae-sk-img { height: auto; aspect-ratio: 3 / 2; border-radius: 8px; }
 .bae-sk-stage { height: auto; aspect-ratio: 16 / 9; border-radius: 8px; }
-.bae-sk-res { aspect-ratio: 25 / 16; }
 .bae-sk-thumb { width: 80px; height: 46px; }
 .bae-sk-w30 { width: 30%; }
 .bae-sk-w50 { width: 50%; }
@@ -225,17 +211,3 @@
   .bae-thumb-alt, .bae-rrow, .bae-rtable .bae-ib, .bae-jv-prompt > summary::before { transition: none; }
 }
 
-/* 막 다 된 그림이 작업판에 처음 나타날 때: 살짝 커졌다 자리 잡고, 밝은 띠가 한 번 지나간다 (transform · opacity 만) */
-.bae-stage.is-fresh { overflow: hidden; border-radius: 8px; }
-.bae-stage.is-fresh .bae-shot { animation: bae-fresh-in 620ms var(--ease-out, ease-out) both; }
-.bae-stage.is-fresh::after {
-  content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none;
-  background: linear-gradient(105deg, transparent 35%, rgb(255 255 255 / 0.32) 50%, transparent 65%);
-  transform: translateX(-110%); animation: bae-fresh-sweep 1100ms 260ms var(--ease-std, ease) both;
-}
-@keyframes bae-fresh-in { from { opacity: 0; transform: scale(1.035); } to { opacity: 1; transform: none; } }
-@keyframes bae-fresh-sweep { from { transform: translateX(-110%); opacity: 1; } 80% { opacity: 1; } to { transform: translateX(110%); opacity: 0; } }
-@media (prefers-reduced-motion: reduce) {
-  .bae-stage.is-fresh .bae-shot { animation: none; }
-  .bae-stage.is-fresh::after { display: none; animation: none; }
-}

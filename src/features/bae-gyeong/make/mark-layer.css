@@ -1,0 +1,38 @@
+/*
+ * 그림 위 번호 층 (MarkLayer.tsx). 번호표는 오려 붙인 글자와 같은 종이색이라 어떤 그림 위에서도 보인다 (밝은 화면에서도 같은 색).
+ * 움직임은 transform · opacity 만.
+ */
+.bae-mk { position: absolute; inset: 0; cursor: crosshair; }
+.bae-mk.is-loop { touch-action: none; }
+.bae-mk.is-read { cursor: default; }
+.bae-sheet.is-liftable .bae-mk { cursor: inherit; }
+.bae-mk:focus-visible { outline: 2px solid rgb(var(--color-accent-sub)); outline-offset: 2px; }
+.bae-mk-art { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.bae-mk-art path { fill: rgb(251 247 236 / 0.1); stroke: #fbf7ec; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; filter: drop-shadow(0 0 1.5px rgb(20 20 24 / 0.9)); }
+.bae-mk-art path.is-on { fill: rgb(251 247 236 / 0.24); }
+.bae-mk-art path.is-keep { stroke-dasharray: 7 5; }
+.bae-mk-art path.is-draft { fill: none; }
+
+.bae-mk-tag, .bae-mk-no { display: inline-grid; place-items: center; min-width: 26px; height: 26px; padding: 0 7px; border: 0; border-radius: 3px; background: #fbf7ec; color: #26251f; font-size: 0.875rem; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; box-shadow: 1px 2px 0 rgb(30 29 25 / 0.28); cursor: pointer; }
+.bae-mk-tag { position: absolute; transform: translate(-50%, -50%) rotate(-2.5deg); transition: transform var(--motion-base, 180ms) var(--ease-spring); }
+.bae-mk-tag::after { content: ''; position: absolute; inset: -9px; }
+.bae-mk-tag:hover, .bae-mk-tag.is-on { transform: translate(-50%, -50%) scale(1.14); }
+.bae-mk-tag:focus-visible, .bae-mk-no:focus-visible { outline: 2px solid rgb(var(--color-accent-sub)); outline-offset: 2px; }
+.bae-mk-tag.is-keep, .bae-mk-no.is-keep { background: #26251f; color: #fbf7ec; box-shadow: 0 0 0 1.5px #fbf7ec; }
+.bae-mk.is-read .bae-mk-tag { cursor: default; }
+
+.bae-mk-cross { position: absolute; width: 0; height: 0; pointer-events: none; }
+.bae-mk-cross::before, .bae-mk-cross::after { content: ''; position: absolute; background: #fbf7ec; box-shadow: 0 0 0 1px rgb(20 20 24 / 0.7); }
+.bae-mk-cross::before { left: -14px; top: -1px; width: 28px; height: 2px; }
+.bae-mk-cross::after { left: -1px; top: -14px; width: 2px; height: 28px; }
+
+.bae-mk-pop { position: absolute; z-index: 6; display: grid; gap: 10px; width: 292px; padding: 12px; border: 1px solid rgb(var(--color-bg-border)); border-radius: 12px; background: rgb(var(--color-bg-card)); box-shadow: 0 10px 28px rgb(0 0 0 / 0.36); color: rgb(var(--color-text-primary)); cursor: default; animation: bae-mk-up var(--motion-base, 180ms) var(--ease-out) both; }
+.bae-mk-pop.is-dock { position: static; width: auto; box-shadow: none; }
+.bae-mk-q { font-size: 0.8125rem; font-weight: 700; }
+.bae-mk-quick { display: flex; flex-wrap: wrap; gap: 6px; }
+.bae-mk-quick .bae-btn { height: 28px; padding: 0 10px; font-size: 0.75rem; }
+.bae-mk-quick .bae-btn[aria-pressed="true"] { border-color: color-mix(in srgb, rgb(var(--color-accent)) 45%, rgb(var(--color-bg-card))); background: color-mix(in srgb, rgb(var(--color-accent)) 12%, rgb(var(--color-bg-card))); color: rgb(var(--bae-accent-text)); }
+.bae-mk-pop .bw-switch { min-height: 24px; }
+.bae-mk-foot { display: flex; justify-content: space-between; }
+@keyframes bae-mk-up { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .bae-mk-tag { transition: none; } .bae-mk-pop { animation: none; } }

@@ -22,7 +22,16 @@
 .bae-tool-layers .lay-none { --lay: var(--bae-lay-none); }
 
 /* 단계 줄: 머리 아래 세 칸 */
-.bae-lp-steps { flex-shrink: 0; border-top: 0; border-bottom: 1px solid rgb(var(--color-bg-border)); }
+.bae-make-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0; padding: 0; list-style: none; }
+.bae-make-step { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 12px 16px; }
+.bae-make-step + .bae-make-step { border-left: 1px solid rgb(var(--color-bg-border)); }
+.bae-make-step-name { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 0.8125rem; font-weight: 600; }
+.bae-make-step-text { margin: 0; overflow: hidden; font-size: 0.75rem; color: rgb(var(--color-text-secondary)); text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 640px) {
+  .bae-make-steps { grid-template-columns: minmax(0, 1fr); }
+  .bae-make-step + .bae-make-step { border-top: 1px solid rgb(var(--color-bg-border)); border-left: 0; }
+}
+.bae-lp-steps { flex-shrink: 0; border-bottom: 1px solid rgb(var(--color-bg-border)); }
 .bae-lp-steps .bae-make-step.is-ok svg { color: rgb(var(--bae-ok)); }
 .bae-lp-steps .bae-make-step.is-now .bae-make-step-name { color: rgb(var(--bae-accent-text)); }
 .bae-lp-steps .bae-make-step.is-wait .bae-make-step-name { color: rgb(var(--color-text-secondary)); }

@@ -1,6 +1,6 @@
 /**
  * BAE경 이 PC 보관함. 뿌리(root)는 주입받는다 (실제로는 %LOCALAPPDATA%\Bflow-BGonly\bae\).
- *   jobs\{연-월}\{작업 id}\   원본 PNG · GPT 가 준 그대로 · 보낸 재료 그림 · job.json
+ *   jobs\{연-월}\{작업 id}\   원본 PNG · GPT 가 준 그대로 · 보낸 재료 그림 · job.json · kit\(그릴 때의 재료 한 벌, 초안과 같은 모양)
  *   draft\                    초안 하나 (a · b 두 칸을 번갈아 쓰고 current.json 이 지금 칸을 가리킨다)
  *   cache\{그림 해시}\         뒤 단계용 GPT 답 자리 (지금은 읽기 · 쓰기만)
  *   outbox\                   못 보낸 것 줄 (outbox.ts)
@@ -40,6 +40,7 @@ export const BAE_DRAFT_FILE_NAMES: readonly string[] = Object.freeze(withExt([
 export const BAE_CACHE_FILE_NAMES: readonly string[] = Object.freeze(['answer.json', 'meta.json', 'image.png']);
 
 const JOB_META = 'job.json';
+const JOB_KIT = 'kit';
 const DRAFT_POINTER = 'current.json';
 const DRAFT_DATA = 'draft.json';
 const MAX_FILE_BYTES = 256 * 1024 * 1024;
@@ -90,9 +91,19 @@ async function readJson(file: string): Promise<unknown> {
   if (!buf) return null;
   try { return JSON.parse(buf.toString('utf8')); } catch { return null; }
 }
+/** 초안 · 재료 한 벌을 쓰기 전에: 그림 이름과 내용을 모두 보고 글을 만든다 (하나라도 어긋나면 아무것도 적지 않는다). */
+function draftParts(d: { data: unknown; images?: Record<string, Uint8Array> }) {
+  const images = Object.entries(d?.images ?? {}).map(([name, bytes]) => [checkName(name, BAE_DRAFT_FILE_NAMES), checkBytes(bytes)] as const);
+  let data: string | undefined;
+  try { data = JSON.stringify(d?.data ?? null); } catch { data = undefined; }
+  if (data === undefined) throw new BaeLocalPathError('초안을 저장할 수 없어요.');
+  return { images, text: (savedAt: string) => `{"v":1,"savedAt":${JSON.stringify(savedAt)},"images":${JSON.stringify(images.map(([n]) => n))},"data":${data}}` };
+}
 
 export interface BaeLocalJob { jobId: string; month: string; createdAt: string | null; files: string[]; bytes: number }
 export interface BaeDraft { data: unknown; images: Record<string, Uint8Array>; savedAt: string; missing: string[] }
+/** 그림마다 남기는 재료 한 벌: 그릴 때의 초안과 같은 모양. */
+export interface BaeKit { data: unknown; images: Record<string, Uint8Array> }
 
 export function createBaeLocalStore(opts: { root: string; now?: () => number }) {
   if (typeof opts.root !== 'string' || !isAbsolute(opts.root)) throw new BaeLocalPathError('보관함 위치가 올바르지 않아요.');
@@ -147,6 +158,13 @@ export function createBaeLocalStore(opts: { root: string; now?: () => number }) 
     return dir;
   }
 
+  /** 폴더 바로 안 파일들의 바이트 합 (없으면 0). */
+  async function sizeOf(dir: string): Promise<number> {
+    let total = 0;
+    for (const f of await listDir(dir)) if (f.isFile) total += (await stat(join(dir, f.name))).size;
+    return total;
+  }
+
   return {
     root, jobsDir, draftDir, cacheDir, outboxDir,
     jobDir,
@@ -177,6 +195,32 @@ export function createBaeLocalStore(opts: { root: string; now?: () => number }) 
       const v = (await readJson(inside(join(dir, JOB_META)))) as { meta?: unknown } | null;
       return v && typeof v === 'object' ? v.meta ?? null : null;
     },
+    /**
+     * 그릴 때의 재료 한 벌을 작업 폴더의 kit\ 에 (미리보기와 이름이 겹쳐서 따로 둔다). 그림을 먼저, draft.json 을 맨 나중에 적는다:
+     * 쓰다 꺼지면 한 벌이 없는 것으로 읽힌다. 다시 적을 때도 앞의 글부터 비워 옛 글과 새 그림이 섞이지 않는다.
+     */
+    async saveKit(jobId: string, createdAtISO: string, kit: BaeKit): Promise<void> {
+      const { images, text } = draftParts(kit);
+      const dir = inside(join(await ensureJob(jobId, createdAtISO), JOB_KIT));
+      if (await readOrNull(join(dir, DRAFT_DATA))) await writeFileAtomic(join(dir, DRAFT_DATA), '{"v":0}');
+      for (const [name, bytes] of images) await writeFileAtomic(join(dir, name), bytes);
+      await writeFileAtomic(join(dir, DRAFT_DATA), text(new Date(now()).toISOString()));
+    },
+    /** 남겨 둔 한 벌. 없거나, 적힌 그림이 하나라도 없으면 null. */
+    async loadKit(jobId: string): Promise<BaeKit | null> {
+      const job = await locate(jobId);
+      if (!job) return null;
+      const dir = inside(join(job, JOB_KIT));
+      const v = (await readJson(join(dir, DRAFT_DATA))) as { v?: unknown; images?: unknown; data?: unknown } | null;
+      if (!v || v.v !== 1 || !Array.isArray(v.images)) return null;
+      const images: Record<string, Uint8Array> = {};
+      for (const name of v.images) {
+        const buf = typeof name === 'string' && BAE_DRAFT_FILE_NAMES.includes(name) ? await readOrNull(join(dir, name)) : null;
+        if (!buf) return null;
+        images[name] = buf;
+      }
+      return { data: v.data ?? null, images };
+    },
     /** 연-월 폴더를 훑어 작업 목록 (최근 것 먼저). */
     async listLocalJobs(): Promise<BaeLocalJob[]> {
       const out: BaeLocalJob[] = [];
@@ -186,7 +230,7 @@ export function createBaeLocalStore(opts: { root: string; now?: () => number }) 
           if (!j.isDir || !BAE_UUID_RE.test(j.name)) continue;
           const dir = join(jobsDir, m.name, j.name); const id = j.name.toLowerCase();
           known.set(id, m.name);
-          const files: string[] = []; let bytes = 0;
+          const files: string[] = []; let bytes = await sizeOf(join(dir, JOB_KIT));
           for (const f of await listDir(dir)) {
             if (!f.isFile || isTempName(f.name)) continue;
             bytes += (await stat(join(dir, f.name))).size;
@@ -205,7 +249,8 @@ export function createBaeLocalStore(opts: { root: string; now?: () => number }) 
         if (!m.isDir || !MONTH_RE.test(m.name)) continue;
         for (const j of await listDir(join(jobsDir, m.name))) {
           if (!j.isDir) continue;
-          for (const f of await listDir(join(jobsDir, m.name, j.name))) if (f.isFile) total += (await stat(join(jobsDir, m.name, j.name, f.name))).size;
+          const dir = join(jobsDir, m.name, j.name);
+          total += (await sizeOf(dir)) + (await sizeOf(join(dir, JOB_KIT)));
         }
       }
       return total;
@@ -215,19 +260,15 @@ export function createBaeLocalStore(opts: { root: string; now?: () => number }) 
      * 쓰다 꺼져도 앞 초안이 그대로 남는다. 그림 이름은 BAE_DRAFT_FILE_NAMES 중 하나.
      */
     saveDraft(draft: { data: unknown; images?: Record<string, Uint8Array> }): Promise<void> {
-      let images: Array<readonly [string, Uint8Array]>; let dataText: string | undefined;
-      try {
-        images = Object.entries(draft?.images ?? {}).map(([name, bytes]) => [checkName(name, BAE_DRAFT_FILE_NAMES), checkBytes(bytes)] as const);
-        try { dataText = JSON.stringify(draft?.data ?? null); } catch { dataText = undefined; }
-        if (dataText === undefined) throw new BaeLocalPathError('초안을 저장할 수 없어요.');
-      } catch (error) { return Promise.reject(error); }
+      let parts: ReturnType<typeof draftParts>;
+      try { parts = draftParts(draft); } catch (error) { return Promise.reject(error); }
       const run = draftChain.then(async () => {
         const pointer = (await readJson(join(draftDir, DRAFT_POINTER))) as { slot?: unknown } | null;
         const slot = pointer && pointer.slot === 'a' ? 'b' : 'a';
         const dir = inside(join(draftDir, slot));
-        for (const [name, bytes] of images) await writeFileAtomic(join(dir, name), bytes);
+        for (const [name, bytes] of parts.images) await writeFileAtomic(join(dir, name), bytes);
         const savedAt = new Date(now()).toISOString();
-        await writeFileAtomic(join(dir, DRAFT_DATA), `{"v":1,"savedAt":${JSON.stringify(savedAt)},"images":${JSON.stringify(images.map(([n]) => n))},"data":${dataText}}`);
+        await writeFileAtomic(join(dir, DRAFT_DATA), parts.text(savedAt));
         await writeFileAtomic(join(draftDir, DRAFT_POINTER), JSON.stringify({ v: 1, slot, savedAt }));
       });
       draftChain = run.catch(() => undefined);

@@ -19,6 +19,14 @@ import type { BaeVariant } from '@/shared/bae/jobs';
 import { baeAutoSwatches, baeFinishPicture, baePlaceColors, type BaeFinished } from '../engines';
 import { normalizeSrc } from '../make/board/image';
 import { baeBasesFromDraft, baeBasesToDraft, baeEmptySwatches, baePartsKey } from './baeBases';
+import { baeCallKind, baeDrawKind, baeEditOf, baeFromOf, baeTitleOf, shouldAutoDraw } from './drawRecord';
+import { benchPrefs } from './benchPrefs';
+import { useBaeAfter } from './useBaeAfter';
+import { markedFrom } from '../make/markImage';
+import { useBaeMarks, type BaeMarksSent } from './useBaeMarks';
+import { editRecord, marksText, type BaeEditRecord, type BaeMark } from '@/shared/bae/edit/marks';
+import type { BaeMatSnap } from '@/shared/bae/edit/materials';
+import type { DrawSizes } from '@/shared/bae/order/sizes';
 import { BAE_LIBRARY_DEFAULT } from '@/shared/bae/library';
 import { BAE_DEFAULT_QUALITY, BAE_IMAGE_QUALITIES } from '@/shared/bae/imageChoice';
 import type { BaeJob } from '@/shared/bae/jobs';
@@ -38,7 +46,7 @@ export const baeLibSrc = (file: string) => LIB_URLS[`../assets/library/${file}`]
 export const BAE_STRIP_SRC = baeLibSrc('strip.jpg');
 
 export type BaeMakePhase = 'ordering' | 'order-failed' | 'ordered' | 'revising' | 'drawing' | 'done' | 'failed' | 'stopped';
-export interface BaeRef { id: number; src: string; note: string; img: HTMLImageElement }
+export interface BaeRef { id: number; src: string; note: string; img: HTMLImageElement; /** 만든 그림에서 고른 것이면 그 기록의 번호 */ jobId?: string | null }
 /** 결과 한 장 (지금 작업): 판(색 맞춤 · 노이즈 제거)을 바꾸면 url · variant 가 바뀐다. */
 export interface BaeActiveResult {
   url: string; w: number; h: number; sec: number; costUsd: number | null; model: string;
@@ -57,7 +65,11 @@ export interface BaeActiveAngle {
 }
 export interface BaeActiveJob {
   id: string;
-  kind: 'new' | 'same' | 'angle';
+  kind: 'new' | 'same' | 'edit' | 'angle';
+  /** 이 그림이 나온 그림 (고친 그림 · 다른 각도). 같은 장소는 그릴 때 첫 기준 배경으로 정한다 */
+  parentJobId: string | null;
+  /** 고친 그림이면 무엇을 고쳤는지 */
+  edit: BaeEditRecord | null;
   createdAt: string;
   phase: BaeMakePhase;
   startedAt: number;
@@ -66,8 +78,10 @@ export interface BaeActiveJob {
   orderCostUsd: number | null;
   orderSec: number | null;
   inputs: BaeInputs | null;
-  partial: string | null;
-  partialCount: number;
+  /** 만들 그림의 크기 (재료 창에서 비율을 바꿔도 지금 그리는 그림의 자리는 그대로) */
+  size: [number, number];
+  /** 지금까지 온 중간 그림 (온 차례대로, 다 그린 뒤에도 남는다). 안 오는 날도 있다 */
+  partials: string[];
   /** 그림이 온 뒤 이 화면이 마무리하는 중이면 그 문구 ('기준 배경 색 맞추는 중') */
   finishing: string | null;
   result: BaeActiveResult | null;
@@ -78,7 +92,17 @@ export interface BaeActiveJob {
   angle?: BaeActiveAngle | null;
   /** 그림이 다 된 때 (만드는 화면의 마무리 효과 · 작업판 결과가 처음 나타날 때) */
   doneAt?: number;
+  /** 찍어 둔 곳을 고치는 작업이면 고치기 전 그림과 이번에 보낸 것 */
+  fix?: { src: string; sent: BaeMarksSent } | null;
+  /** 주문서가 오면 멈추지 않고 그림까지 이어서 가는 중 (찍어 둔 곳 고치기 · 바로 그리기) */
+  going?: boolean;
+  /** 이 그림을 그리기 시작할 때의 재료 (그 뒤에 재료 창을 바꿨는지 견준다) */
+  mats?: string;
 }
+/** 지금 PD 나 그림 모델을 기다리는 작업인지. 이어서 그리는 작업은 주문서가 온 뒤 그리기 시작할 때까지도 하는 중이다. */
+export const baeWorking = (j: BaeActiveJob): boolean => j.phase === 'ordering' || j.phase === 'revising' || j.phase === 'drawing' || (j.phase === 'ordered' && !!j.going);
+/** 찍어 둔 곳을 고칠 때 함께 가는 것: 새 작업의 번호, PD 에게 보여 줄 표시한 그림, 기록에 적을 고치기, 고치기 전 그림과 보낸 표시 */
+interface FixWith { id: string; reviewImage: string | null; edit: BaeEditRecord; src: string; sent: BaeMarksSent }
 type Win = null | 'material' | 'style' | 'parts' | 'imgedit' | 'denoise' | 'upscale' | 'angle' | 'layers';
 
 interface MakeState {
@@ -94,12 +118,18 @@ interface MakeState {
   /** 그림 고치기 창에서 고치는 재료 그림 (재료 창의 레퍼런스 · 기준 배경을 누르면, 2026-11-27) */
   imgEdit: { kind: 'ref' | 'base'; id: number } | null;
   guide: GuideState; tilt: number; boardRev: number;
+  /** 지금 재료(초안)가 어느 그림의 것인지: 그릴 때의 재료 모양과 그때의 그림판 판 (판이 그대로면 러프를 고치지 않은 것) */
+  of: { job: string; snap: BaeMatSnap; rev: number } | null;
   win: Win; winAuto: boolean; styleBack: Win;
   job: BaeActiveJob | null;
   makingBig: boolean;
   showNotes: boolean;
   reviseText: string;
   message: { tone: 'error' | 'warn' | 'info'; text: string } | null;
+  /** 찍어 둔 곳을 고치지 못한 까닭 (id = 고치려던 그림) */
+  fixFail: { id: string; text: string } | null;
+  /** 주문서가 오면 바로 그리기 (이 PC 가 기억한다) */
+  autoDraw: boolean;
   submitting: boolean;
   viewVisible: boolean;
   /** 주문서가 다 됐는데 창이 저절로 뜨지 않은 것 (景 표시 · 작업판 버튼) */
@@ -115,6 +145,7 @@ interface MakeState {
   openStyle(): void;
   backFromStyle(): void;
   set<K extends keyof MakeState>(k: K, v: MakeState[K]): void;
+  setAutoDraw(on: boolean): void;
   setRequest(t: string): void;
   setPlace(p: PlaceId): void;
   setTime(t: string): void;
@@ -130,8 +161,8 @@ interface MakeState {
   setRefNote(id: number, note: string): void;
   removeRef(id: number): void;
   addBases(files: Array<File | Blob>): Promise<void>;
-  /** 결과 그림 · 불러온 그림을 기준 배경으로 (HTML btnUseBase). 넣었으면 참. */
-  addBaseFrom(src: string | Blob): Promise<boolean>;
+  /** 결과 그림 · 불러온 그림을 기준 배경으로 (HTML btnUseBase). jobId = 만든 그림이면 그 기록. 넣었으면 참. */
+  addBaseFrom(src: string | Blob, jobId?: string | null): Promise<boolean>;
   setBaseNote(id: number, note: string): void;
   removeBase(id: number): void;
   setLockOn(on: boolean): void;
@@ -144,16 +175,22 @@ interface MakeState {
   openImgEdit(kind: 'ref' | 'base', id: number): void;
   backFromImgEdit(): void;
   applyImgEdit(blob: Blob, shapeChanged: boolean): Promise<boolean>;
-  /** '같은 장소 다른 컷' 재료 창 (src 가 있으면 그 그림을 기준 배경으로 넣어서) */
-  openSame(src?: string | Blob): Promise<void>;
+  /** '같은 장소 다른 컷' 재료 창 (src 가 있으면 그 그림을 기준 배경으로 넣어서, 만든 그림이면 그 기록 번호도) */
+  openSame(src?: string | Blob, jobId?: string | null): Promise<void>;
   submitOrder(): Promise<void>;
-  revise(text?: string): Promise<void>;
+  revise(text?: string, fix?: FixWith): Promise<boolean>;
   /**
    * 작업대에서 보던 내 기록의 주문서를 이어받아 한국어로 고치기 (앱을 다시 켜서 작업이 기록이 된 뒤에도, 2026-11-23).
    * 새 작업으로 고쳐서 그 기록은 그대로 남는다. 재료는 지금 재료 창의 것. onStarted = 작업대가 새 작업을 보이게 (고치기를 기다리기 전에).
    */
-  reviseRecord(rec: BaeJob, text?: string, onStarted?: () => void): Promise<void>;
-  draw(): Promise<void>;
+  reviseRecord(rec: BaeJob, text?: string, onStarted?: () => void, fix?: FixWith): Promise<boolean>;
+  /**
+   * 찍어 둔 곳과 적은 말로 주문서를 고치고 이어서 그린다 (단추 한 번). src = 고칠 그림, rec = 작업대에서 보는 기록이면 그 기록.
+   * 주문서를 못 고치면 앞 그림으로 돌아가고(onBack) 까닭은 fixFail 에. 어느 쪽이 실패해도 찍은 것은 남고, 저절로 다시 부르지 않는다.
+   */
+  fixByOrder(p: { marks: readonly BaeMark[]; whole: string; src: string; rec?: BaeJob | null; onStarted?(): void; onBack?(): void }): Promise<void>;
+  /** auto = 주문서에서 저절로 이어진 그리기 (열어 둔 창과 접어 둔 작업을 그대로 둔다) */
+  draw(auto?: boolean): Promise<void>;
   /** 다른 각도로: 각도 창의 '이 각도로 그리기' (창은 부르는 쪽이 닫는다) */
   drawAngle(call: BaeAngleDrawCall): Promise<void>;
   stop(): Promise<void>;
@@ -183,6 +220,15 @@ let progressOff: (() => void) | null = null;
 const swKeys = new Map<number, string>();
 let placeSeq = 0;
 let draftLoading: Promise<void> | null = null;
+/** 재료 창을 '새 배경' · '같은 장소'로 열었다: 다음 주문서는 앞 작업과 상관없는 새 그림이다 */
+let startedNew = false;
+/** 그림이 나오지 않은 채 사라진 작업. 거기 찍어 둔 것은 다음 주문서가 이어받는다 (앱을 껐다 켜도 초안에 남는다) */
+let lostPic: string | null = null;
+/** 다음 주문서가 찍어 둔 것을 이어받을 작업: 아직 그림이 없는 지금 작업이거나, 그림 없이 사라진 작업 */
+function openPic(): string | null {
+  const j = useBaeMake.getState().job; if (j) return j.angle || j.phase === 'done' ? null : j.id;
+  return useBaeJobs.getState().rows.some((r) => r.id === lostPic && r.status === 'done') ? null : lostPic;
+}
 
 export function baeBoard(): Board {
   if (board) return board;
@@ -237,8 +283,8 @@ function autoSwatches(id: number) {
   };
   void baeAutoSwatches(b).then((auto) => apply(auto), () => apply(null));
 }
-async function pushBase(src: string, img: HTMLImageElement, note = ''): Promise<BaePlaceBase> {
-  const b: BaePlaceBase = { id: ++baseSeq + Date.now(), src, w: img.naturalWidth || img.width, h: img.naturalHeight || img.height, note, parts: [], sw: baeEmptySwatches() };
+async function pushBase(src: string, img: HTMLImageElement, note = '', jobId: string | null = null): Promise<BaePlaceBase> {
+  const b: BaePlaceBase = { id: ++baseSeq + Date.now(), src, w: img.naturalWidth || img.width, h: img.naturalHeight || img.height, note, parts: [], sw: baeEmptySwatches(), ...(jobId ? { jobId } : {}) };
   useBaeMake.setState((s) => ({ bases: [...s.bases, b] }));
   autoSwatches(b.id);
   return b;
@@ -268,22 +314,45 @@ function markStale() {
   if (j?.order && !j.order.dirty && (j.phase === 'ordered' || j.phase === 'revising')) useBaeMake.setState({ job: { ...j, order: { ...j.order, dirty: true } } });
 }
 /* ── 초안 (HTML scheduleDraftSave): 재료 창의 러프 · 설명 · 고른 값을 이 PC 보관함에. 앱을 다시 켜도 이어서. ── */
-let draftTimer = 0; let draftLoaded = false; let draftSaving = false;
+let draftTimer = 0; let draftLoaded = false; let draftSaving = false; let draftAgain = false;
 export function scheduleDraftSave(delay = 1500) {
   window.clearTimeout(draftTimer);
   draftTimer = window.setTimeout(() => { void saveDraftNow(); }, delay);
 }
+/** 지금 재료의 모양 (무엇을 바꿨는지 견줄 때: 그림은 번호로만). */
+function matSnap(): BaeMatSnap {
+  const s = useBaeMake.getState();
+  return { place: s.place, placeName: '', time: s.time, request: s.request, refs: s.refs.map((r) => String(r.id)), bases: s.bases.map((b) => String(b.id)) };
+}
+/** 지금 재료 한 벌: 초안으로도, 그림마다 남기는 재료 한 벌(kitSave)로도 이 모양 그대로 적는다. */
+export async function draftBox(): Promise<{ data: unknown; images: Record<string, Uint8Array> }> {
+  const b = baeBoard(); const s = useBaeMake.getState(); const rev = b.rev(); const d = await b.serialize();
+  const images: Record<string, Uint8Array> = {};
+  if (d.paint) images['board_paint.png'] = new Uint8Array(await d.paint.arrayBuffer());
+  const bd = baeBasesToDraft(s.bases); Object.assign(images, bd.images);
+  const data = { v: 1, board: { ...d, paint: d.paint ? 'board_paint.png' : null }, kind: s.kind, ratio: s.ratio, place: s.place, time: s.time, persp: s.persp, request: s.request,
+    refs: s.refs.map((r) => ({ id: r.id, src: r.src, note: r.note, ...(r.jobId ? { jobId: r.jobId } : {}) })), styleMode: s.styleMode, manualPicks: s.manualPicks, bases: bd.list,
+    of: s.of && { job: s.of.job, snap: s.of.snap, moved: rev !== s.of.rev } };
+  return { data, images };
+}
 async function saveDraftNow() {
-  if (draftSaving || !board) return; draftSaving = true;
+  if (!board) return; if (draftSaving) { draftAgain = true; return; }   // 저장하는 사이 바뀐 것은 끝난 뒤 한 번 더
+  draftSaving = true;
   try {
-    const s = useBaeMake.getState(); const d = await board.serialize();
-    const images: Record<string, Uint8Array> = {};
-    if (d.paint) images['board_paint.png'] = new Uint8Array(await d.paint.arrayBuffer());
-    const bd = baeBasesToDraft(s.bases); Object.assign(images, bd.images);
-    const data = { v: 1, board: { ...d, paint: d.paint ? 'board_paint.png' : null }, kind: s.kind, ratio: s.ratio, place: s.place, time: s.time, persp: s.persp, request: s.request,
-      refs: s.refs.map((r) => ({ src: r.src, note: r.note })), styleMode: s.styleMode, manualPicks: s.manualPicks, bases: bd.list };
-    await baeGw().draftSave({ data, images });
-  } catch { /* 초안을 못 남겨도 그리는 일은 계속 */ } finally { draftSaving = false; }
+    const { data, images } = await draftBox();
+    await baeGw().draftSave({ data: { ...(data as object), marks: useBaeMarks.getState().books, marksOf: openPic() }, images });
+  } catch { /* 초안을 못 남겨도 그리는 일은 계속 */ } finally { draftSaving = false; if (draftAgain) { draftAgain = false; scheduleDraftSave(0); } }
+}
+/** 그림에 찍어 둔 번호는 초안에 함께 담는다. 초안을 읽기 전에 적으면 앞의 초안을 덮으므로 다 읽은 뒤에. */
+let marksReading = false;
+useBaeMarks.subscribe(() => { if (!marksReading) void readBaeDraft().then(() => scheduleDraftSave()); });
+/** 이 PC 의 초안(재료 · 찍어 둔 번호)을 한 번 읽는다. 화면에 들어올 때 부른다. */
+export function readBaeDraft(): Promise<void> { baeBoard(); return loadDraftOnce(); }
+/** 이 그림의 재료 한 벌을 이 PC 의 그 작업 폴더에. 기다리지 않고, 못 남겨도 그리기는 계속한다. */
+function keepKit(jobId: string, createdAt: string) {
+  useBaeMake.setState({ of: { job: jobId, snap: matSnap(), rev: baeBoard().rev() } });
+  scheduleDraftSave();
+  void draftBox().then((kit) => baeGw().kitSave(jobId, createdAt, kit)).catch(() => undefined);
 }
 function loadDraftOnce(): Promise<void> {
   if (!draftLoading) draftLoading = loadDraft();
@@ -293,18 +362,21 @@ async function loadDraft() {
   if (draftLoaded) return; draftLoaded = true;
   try {
     const d = await baeGw().draftLoad(); const data = d?.data as Record<string, any> | null | undefined;
+    marksReading = true; try { useBaeMarks.getState().restore(data?.marks); } finally { marksReading = false; }
+    if (typeof data?.marksOf === 'string') lostPic = data.marksOf;
     if (!data || data.v !== 1 || !board || board.hasContent() || useBaeMake.getState().bases.length) return;
     const paintBytes = d!.images['board_paint.png'];
     await board.restore({ ...data.board, paint: paintBytes ? new Blob([paintBytes as BlobPart], { type: 'image/png' }) : null });
     const refs: BaeRef[] = [];
     for (const r of (Array.isArray(data.refs) ? data.refs : []).slice(0, 4)) {
       if (typeof r?.src !== 'string') continue; const img = new Image(); img.src = r.src; await img.decode().catch(() => undefined);
-      refs.push({ id: ++refSeq + Date.now(), src: r.src, note: typeof r.note === 'string' ? r.note : '', img });
+      refs.push({ id: Number.isSafeInteger(r.id) ? r.id : ++refSeq + Date.now(), src: r.src, note: typeof r.note === 'string' ? r.note : '', img, ...(typeof r.jobId === 'string' ? { jobId: r.jobId } : {}) });
     }
+    const of = data.of && typeof data.of.job === 'string' && data.of.snap ? { job: data.of.job as string, snap: data.of.snap as BaeMatSnap, rev: data.of.moved ? -1 : board.rev() } : null;
     useBaeMake.setState({ ratio: RATIOS[data.ratio as RatioId] ? data.ratio : useBaeMake.getState().ratio,
       place: data.place ?? 'auto', time: data.time ?? 'day', persp: data.persp ?? 'auto', request: typeof data.request === 'string' ? data.request : '',
       refs, styleMode: data.styleMode === 'manual' ? 'manual' : 'auto', manualPicks: Array.isArray(data.manualPicks) ? data.manualPicks.slice(0, 2) : [],
-      guide: board.guide(), tilt: board.tilt(), boardRev: board.rev() });
+      guide: board.guide(), tilt: board.tilt(), boardRev: board.rev(), of });
     const bases = baeBasesFromDraft(data.bases, d!.images);
     if (bases.length) {
       useBaeMake.setState({ bases });
@@ -314,6 +386,17 @@ async function loadDraft() {
   } catch { /* 초안이 깨졌으면 빈 재료로 */ }
 }
 
+let fixBusy = false;   // 찍어 둔 곳을 고치기 시작했다 (fixByOrder 는 한 번에 하나)
+let fixBack: BaeActiveJob | null = null;   // 고치지 못하면 돌아갈 작업
+/** 기다리는 사이 그대로인가: 그만뒀거나(going 이 꺼짐) 다른 걸음 · 다른 작업으로 넘어갔으면 거짓. await 뒤에는 이것부터 본다. */
+function onIt(j: BaeActiveJob): boolean { const now = useBaeMake.getState().job; return !!now && now.id === j.id && now.phase === j.phase && !now.going === !j.going; }
+/** 주문서에서 멈추지 않고 이어서 그린다. 그리기 시작하지 못했으면(재료가 어긋남 · 그만둠) 거짓이고, 작업은 주문서 칸에서 기다린다. */
+async function drawOn(): Promise<boolean> {
+  const id = useBaeMake.getState().job?.id;
+  const mark = (going: boolean) => { const j = useBaeMake.getState().job; if (j && j.id === id && !!j.going !== going) useBaeMake.setState({ job: { ...j, going } }); };
+  mark(true); try { await useBaeMake.getState().draw(true); } finally { mark(false); }
+  return useBaeMake.getState().job?.id !== id || useBaeMake.getState().job?.phase !== 'ordered';
+}
 /** HTML snapAll: PD 를 기다리는 동안 재료가 바뀌었는지 보는 사진 */
 function snapAll(): string {
   const s = useBaeMake.getState(); const b = baeBoard();
@@ -322,12 +405,17 @@ function snapAll(): string {
 /** 지금 PD 나 그림 모델을 기다리는 작업이 있으면 그 까닭 ('' = 없음). */
 function baeBusyBlock(): string {
   const j = useBaeMake.getState().job;
-  return j && (j.phase === 'ordering' || j.phase === 'revising' || j.phase === 'drawing') ? '지금 하던 작업이 끝나면 다시 눌러 주세요.' : '';
+  return j && baeWorking(j) ? '지금 하던 작업이 끝나면 다시 눌러 주세요.' : '';
 }
 /** 작업대에서 보는 내 기록의 주문서를 지금 고칠 수 없는 까닭 ('' = 고칠 수 있음). */
 export function baeRecordEditBlock(rec: BaeJob): string { return baeRecordReviseBlock(rec) || baeBusyBlock(); }
 
 export type BaeDraftMatch = 'same' | 'differs' | 'empty';
+/** 방금 그린 그림을 고치기 전에: 그리기 시작한 뒤로 재료 창을 바꿨는지. */
+export function baeDraftVsActive(j: BaeActiveJob): BaeDraftMatch {
+  if (!baeBoard().hasContent()) return 'empty';
+  return j.mats && j.mats !== snapAll() ? 'differs' : 'same';
+}
 /**
  * 기록의 주문서를 고치기 전에: 재료 창(이 PC 초안)이 그 그림 때 재료와 같은지. 설명 · 비율 · 레퍼런스 수 · 기준 배경 수를 보고,
  * 러프는 기록의 러프 미리보기와 작게 줄여 견준다. 그림을 못 읽으면 글로 본 것만 믿는다 (주의 글을 틀리게 띄우지 않게).
@@ -359,6 +447,23 @@ async function tinyGray(src: string): Promise<Float32Array> {
 }
 const uuid = () => crypto.randomUUID();
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+/** 보낸 그림의 지문 (SHA-256 앞 16자): 같은 러프로 그린 그림끼리 알아본다. */
+async function printOf(png: Uint8Array): Promise<string> {
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', png as BufferSource));
+  return Array.from(h.subarray(0, 8), (v) => v.toString(16).padStart(2, '0')).join('');
+}
+
+/** 기울인 컷은 중간 그림도 다 그린 그림과 같은 자리로 돌려 자른다. 온 차례대로 하나씩, 못 돌린 장은 버린다. */
+let partialCut: { jobId: string; z: DrawSizes } | null = null; let cutting: Promise<unknown> = Promise.resolve();
+function addPartial(jobId: string, src: string) {
+  const put = (url: string) => {
+    const j = useBaeMake.getState().job;
+    if (j && j.id === jobId && j.phase === 'drawing') useBaeMake.setState({ job: { ...j, partials: [...j.partials, url] } });
+  };
+  const cut = partialCut?.jobId === jobId ? partialCut.z : null;
+  if (!cut) { put(src); return; }
+  cutting = cutting.then(async () => put(URL.createObjectURL((await baeFinishPicture(await (await fetch(src)).blob(), cut, null, false)).blob))).catch(() => undefined);
+}
 
 function ensureProgress() {
   if (progressOff) return;
@@ -369,9 +474,7 @@ function ensureProgress() {
       // 다른 각도로: 'PD가 메모 읽는 중' → 읽음 · 그대로 넣음
       const memo = (p as BaeProgress & { memo?: unknown }).memo;
       if (j.angle && (memo === 'reading' || memo === 'done' || memo === 'raw')) useBaeMake.setState({ job: { ...j, angle: { ...j.angle, memo } } });
-      if (!p.partial) return;
-      const cur = useBaeMake.getState().job!;
-      useBaeMake.setState({ job: { ...cur, partial: p.partial.dataUrl, partialCount: cur.partialCount + 1 } });
+      if (p.partial) addPartial(p.jobId, p.partial.dataUrl);
     });
   } catch { /* 통로가 아직 없으면 다음에 */ }
 }
@@ -384,17 +487,32 @@ function notifyDone(title: string, body: string) {
   try { (window as unknown as { electronAPI?: { showNativeNotification?: (t: string, b: string) => unknown } }).electronAPI?.showNativeNotification?.(title, body); } catch { /* 알림이 안 돼도 작업은 끝났다 */ }
 }
 
+/** 그림이 다 됐다: 알리고, 고른 대로 이어서 한다. '끝나면 이어서'가 시작하는 곳은 여기 하나다. */
+function drawn(jobId: string, title: string, say: string, ratio: RatioId | null, edit: BaeEditRecord | null, r: BaeActiveResult) {
+  notifyDone(say, 'BAE경에서 결과를 확인해 주세요.');
+  scheduleDraftSave();   // 그림이 나왔으니 찍어 둔 것을 넘겨줄 작업이 아니다 (marksOf)
+  void useBaeJobs.getState().load();
+  void useBaeAfter.getState().start({ jobId, title, w: r.w, h: r.h, ratio, variant: r.variant, hasLock: r.hasLock, scope: edit?.scope ?? null });
+}
+
 export const useBaeMake = create<MakeState>((set, get) => ({
   kind: 'new', ratio: '16:9', tier: readTier(), place: 'auto', time: 'day', persp: 'auto', request: '',
   refs: [], styleMode: 'auto', manualPicks: [], carryOn: true, bases: [], lockOn: readLock(), partsAt: 0, imgEdit: null,
-  guide: { ...GUIDE_INITIAL }, tilt: 0, boardRev: 0,
+  guide: { ...GUIDE_INITIAL }, tilt: 0, boardRev: 0, of: null,
   win: null, winAuto: false, styleBack: null,
-  job: null, makingBig: true, showNotes: true, reviseText: '', message: null, submitting: false, viewVisible: false, waitingCheck: false,
+  job: null, makingBig: true, showNotes: true, reviseText: '', message: null, fixFail: null, autoDraw: benchPrefs.get('autoDraw'), submitting: false, viewVisible: false, waitingCheck: false,
   quality: readQuality(), imageModel: readModel(), orderDoneAt: 0,
 
   set: (k, v) => set({ [k]: v } as Partial<MakeState>),
-  openMaterial: (kind) => { ensureProgress(); baeBoard(); void loadDraftOnce(); set({ win: 'material', winAuto: false, kind: kind ?? get().kind, message: null }); },
-  closeWin: () => { const w = get().win; if (w === 'material' || w === 'parts' || w === 'imgedit') scheduleDraftSave(0); set({ win: null, winAuto: false, imgEdit: null }); },
+  setAutoDraw: (on) => { benchPrefs.set('autoDraw', on); set({ autoDraw: on }); },
+  openMaterial: (kind) => {
+    ensureProgress(); baeBoard();
+    // '새 배경 만들기'로 열면 지금 재료는 어느 그림의 것도 아니다 (초안을 처음 읽는 중이면 다 읽은 뒤에)
+    void loadDraftOnce().then(() => { if (kind) set({ of: null }); });
+    if (kind) startedNew = true;
+    set({ win: 'material', winAuto: false, kind: kind ?? get().kind, message: null });
+  },
+  closeWin: () => { const w = get().win; if (w === 'material' || w === 'parts' || w === 'imgedit') scheduleDraftSave(0); startedNew = false; set({ win: null, winAuto: false, imgEdit: null }); },
   openStyle: () => set((s) => ({ styleBack: s.win === 'material' ? 'material' : null, win: 'style', winAuto: false })),
   backFromStyle: () => set((s) => ({ win: s.styleBack, styleBack: null })),
   setRequest: (t) => { set({ request: t }); markStale(); },
@@ -447,13 +565,13 @@ export const useBaeMake = create<MakeState>((set, get) => ({
     }
     baseChanged();
   },
-  addBaseFrom: async (src) => {
+  addBaseFrom: async (src, jobId = null) => {
     await loadDraftOnce();
     if (get().bases.length >= BAE_BASE_MAX) { toast(`기준 배경은 ${BAE_BASE_MAX}장까지예요. 하나를 빼고 다시 눌러주세요`); return false; }
     try {
       const blob = typeof src === 'string' ? await (await fetch(src)).blob() : src;
       const { src: url, img } = await normalizeSrc(asFile(blob, 'result.png'));
-      await pushBase(url, img, ''); baseChanged();
+      await pushBase(url, img, '', jobId); baseChanged();
       toast('기준 배경에 넣었어요. 어느 쪽인지 적어 주세요');
       return true;
     } catch (e) { toast(msg(e) || '넣지 못했어요'); return false; }
@@ -490,12 +608,12 @@ export const useBaeMake = create<MakeState>((set, get) => ({
       if (at.kind === 'ref') {
         if (!get().refs.some((r) => r.id === at.id)) return gone();
         const id = ++refSeq + Date.now();
-        set((s) => ({ refs: s.refs.map((r) => (r.id === at.id ? { id, src, note: r.note, img } : r)) }));
+        set((s) => ({ refs: s.refs.map((r) => (r.id === at.id ? { ...r, id, src, img } : r)) }));
         markStale();
       } else {
         const old = get().bases.find((b) => b.id === at.id); if (!old) return gone();
         dropped = shapeChanged ? old.parts.length : 0;
-        const nb: BaePlaceBase = { id: ++baseSeq + Date.now(), src, w, h, note: old.note, parts: shapeChanged ? [] : old.parts, sw: { auto: null, off: old.sw.off, add: old.sw.add } };
+        const nb: BaePlaceBase = { ...old, id: ++baseSeq + Date.now(), src, w, h, parts: shapeChanged ? [] : old.parts, sw: { auto: null, off: old.sw.off, add: old.sw.add } };
         swKeys.delete(old.id);
         set((s) => ({ bases: s.bases.map((b) => (b.id === old.id ? nb : b)) }));
         autoSwatches(nb.id); baseChanged();
@@ -505,14 +623,14 @@ export const useBaeMake = create<MakeState>((set, get) => ({
       return true;
     } catch (e) { toast(msg(e) || '고친 그림을 넣지 못했어요'); return false; }
   },
-  openSame: async (src) => {
+  openSame: async (src, jobId) => {
     get().openMaterial('same');
-    if (src) await get().addBaseFrom(src);
+    if (src) await get().addBaseFrom(src, jobId);
   },
 
   submitOrder: async () => {
     const s = get(); const b = baeBoard();
-    if (s.submitting || (s.job && (s.job.phase === 'ordering' || s.job.phase === 'revising' || s.job.phase === 'drawing'))) { toast('지금 하던 작업이 끝나면 다시 눌러 주세요'); return; }
+    if (s.submitting || (s.job && baeWorking(s.job))) { toast('지금 하던 작업이 끝나면 다시 눌러 주세요'); return; }
     if (!b.hasContent()) { set({ message: { tone: 'warn', text: '러프를 먼저 그리거나 넣어주세요' } }); return; }
     const key = useBaeStore.getState().keyStatus;
     if (!key?.hasKey) { set({ message: { tone: 'error', text: 'OpenAI 키가 아직 없어요. 관리자에게 키를 넣어 달라고 요청해 주세요.' } }); return; }
@@ -526,9 +644,12 @@ export const useBaeMake = create<MakeState>((set, get) => ({
     const thumbs = await libThumbs(shown, cache).catch(() => ({}));
     const prev = s.job?.order ?? null;
     const carry = s.carryOn && prev ? carryList(prev, inp.rough.key) : [];
-    const kind = s.bases.length ? 'same' : 'new';
-    const job: BaeActiveJob = { id: uuid(), kind, createdAt: new Date().toISOString(), phase: 'ordering', startedAt: Date.now(), order: null, promptText: '',
-      orderCostUsd: null, orderSec: null, inputs: inp, partial: null, partialCount: 0, finishing: null, result: null, error: null, reviseError: null, revisions: [] };
+    const kind = baeCallKind(s.bases);
+    const job: BaeActiveJob = { id: uuid(), kind, parentJobId: null, edit: null, createdAt: new Date().toISOString(), phase: 'ordering', startedAt: Date.now(), order: null, promptText: '',
+      orderCostUsd: null, orderSec: null, inputs: inp, size: RATIOS[s.ratio].sizes[s.tier], partials: [], finishing: null, result: null, error: null, reviseError: null, revisions: [] };
+    // 아직 그림이 나오지 않은 작업의 주문서를 다시 만드는 것이면, 러프에 찍어 둔 자리가 새 작업으로 따라간다
+    const from = startedNew ? null : openPic(); if (from) useBaeMarks.getState().move(from, job.id);
+    startedNew = false; lostPic = null;
     const before = snapAll();
     set({ job, win: null, winAuto: false, makingBig: true, submitting: false, reviseText: '', waitingCheck: false });
     const r = await baeGw().order({
@@ -538,69 +659,112 @@ export const useBaeMake = create<MakeState>((set, get) => ({
     }).catch((e) => ({ ok: false as const, aborted: false, message: msg(e), code: null }));
     const cur = get().job; if (!cur || cur.id !== job.id) return;   // 그사이 그만뒀거나 새 작업
     if (!r.ok) {
-      if (r.aborted) { set({ job: null, message: { tone: 'info', text: '그만뒀어요.' } }); toast('그만뒀어요.'); return; }
+      if (r.aborted) { lostPic = cur.id; set({ job: null, message: { tone: 'info', text: '그만뒀어요.' } }); toast('그만뒀어요.'); return; }
       set({ job: { ...cur, phase: 'order-failed', error: r.message } }); return;
     }
     const order = { ...r.order, dirty: r.order.dirty || snapAll() !== before };
     set({ job: { ...cur, phase: 'ordered', order, promptText: r.promptText, orderCostUsd: r.costUsd, orderSec: r.sec, startedAt: Date.now() }, manualPicks: r.manualPicks });
+    if (shouldAutoDraw({ on: get().autoDraw, stale: order.dirty, misfit: !!baeMisfit(), revising: false }) && await drawOn()) return;
     const now = get();
     // 2026-11-18 한솔: 주문서가 다 되면 창 없이 작업대로 — 2 주문서 칸에서 읽고 크기 · 품질 · 모델을 골라 그린다
     if (now.viewVisible && !document.hidden) set({ waitingCheck: false, orderDoneAt: Date.now() });
     else { set({ waitingCheck: true, orderDoneAt: Date.now() }); notifyDone('주문서가 다 됐어요', '요약을 읽고 그림을 만들어 주세요.'); }
   },
 
-  revise: async (text) => {
+  revise: async (text, fix) => {
     const s = get(); let j = s.job; const t = (text ?? s.reviseText).trim();
-    if (!j?.order || !t) { toast('고칠 내용을 한국어로 써주세요'); return; }
-    if (j.phase === 'revising' || j.phase === 'drawing' || j.phase === 'ordering' || j.kind === 'angle') return;
+    if (!j?.order || !t) { toast('고칠 내용을 한국어로 써주세요'); return false; }
+    if (j.phase === 'revising' || j.phase === 'drawing' || j.phase === 'ordering' || j.kind === 'angle') return false;
     const b = baeBoard(); let inp: BaeInputs | null;
-    try { inp = await prepareInputs(sources(), cache); } catch (e) { set({ job: { ...j, reviseError: msg(e) } }); return; }
-    if (!inp) { set({ job: { ...j, reviseError: '러프가 비어 있어요. 러프를 다시 넣어주세요.' } }); return; }
-    if (get().job?.id !== j.id) return;
+    try { inp = await prepareInputs(sources(), cache); } catch (e) { set({ job: { ...j, reviseError: msg(e) } }); return false; }
+    if (!onIt(j)) return false;
+    if (!inp) { set({ job: { ...j, reviseError: '러프가 비어 있어요. 러프를 다시 넣어주세요.' } }); return false; }
     // 다 그린 뒤(또는 그리다 멈춘 뒤) 고치기는 새 작업으로: 앞 그림은 기록에 그대로 두고, 고친 주문서로 새 그림을 그린다 (HTML 처럼)
+    // 고친 말은 주문서가 온 다음에 적는다 (실패한 말이 남지 않게)
+    const rel = fix ? { parentJobId: j.phase === 'done' ? j.id : j.parentJobId, edit: fix.edit } : baeEditOf({ id: j.id, done: j.phase === 'done', edit: j.edit, parentJobId: j.parentJobId }, '');
     if (j.phase === 'done' || j.phase === 'failed' || j.phase === 'stopped') {
-      j = { ...j, id: uuid(), createdAt: new Date().toISOString(), phase: 'ordered', orderCostUsd: null, result: null, error: null, partial: null, partialCount: 0, finishing: null };
-      set({ job: j });
+      const old = j; const id = fix?.id ?? uuid();
+      j = { ...j, id, createdAt: new Date().toISOString(), phase: 'ordered', orderCostUsd: null, orderSec: null, result: null, error: null, partials: [], finishing: null, ...(j.phase === 'done' ? { fix: null } : {}) };
+      if (old.phase !== 'done') useBaeMarks.getState().move(old.id, id);   // 그림이 안 나온 작업에 찍어 둔 것은 새 작업의 것이다
     }
+    j = { ...j, ...rel, kind: rel.edit ? 'edit' : baeCallKind(s.bases), ...(fix ? { fix: { src: fix.src, sent: fix.sent }, going: true } : {}) };
+    set({ job: j });
     const lib = baeActiveLibrary(); const oi = orderInputsOf(inp);
     const shown = shownLibrary(oi, s.styleMode, lib, s.manualPicks) as Array<LibEntry & { src: string }>;
     const thumbs = await libThumbs(shown, cache).catch(() => ({}));
+    if (!onIt(j)) return false;
     const before = snapAll();
-    set({ job: { ...j, phase: 'revising', startedAt: Date.now(), reviseError: null, inputs: inp }, reviseText: '' });
+    set({ job: { ...j, phase: 'revising', startedAt: Date.now(), reviseError: null, inputs: inp, size: RATIOS[s.ratio].sizes[s.tier] }, ...(fix ? {} : { reviseText: '' }), makingBig: true });
     const r = await baeGw().order({
-      jobId: j.id, kind: j.kind === 'same' ? 'same' : 'new', materials: { ratio: s.ratio, tier: s.tier, tilt: b.tilt(), time: s.time, place: s.place, persp: s.persp, guide: { ...b.guide() }, request: s.request },
+      jobId: j.id, kind: baeCallKind(s.bases), materials: { ratio: s.ratio, tier: s.tier, tilt: b.tilt(), time: s.time, place: s.place, persp: s.persp, guide: { ...b.guide() }, request: s.request },
       inputs: oi, styleMode: s.styleMode, manualIds: s.manualPicks, manualPicks: s.manualPicks, library: lib.map(({ src: _src, ...e }) => e), libThumbs: thumbs,
-      revise: { text: t }, prevOrder: j.order, prevPrompt: j.promptText, carry: [], carryExtra: [],
+      revise: { text: t, ...(fix ? { reviewImage: fix.reviewImage } : {}) }, prevOrder: j.order, prevPrompt: j.promptText, carry: [], carryExtra: [],
     }).catch((e) => ({ ok: false as const, aborted: false, message: msg(e), code: null }));
-    const cur = get().job; if (!cur || cur.id !== j.id) return;
-    if (!r.ok) { set({ job: { ...cur, phase: 'ordered', reviseError: r.aborted ? null : r.message }, reviseText: r.aborted ? t : '' }); if (r.aborted) toast('그만뒀어요.'); return; }
+    const cur = get().job; if (!cur || cur.id !== j.id) return false;
+    if (!r.ok) { set({ job: { ...cur, phase: 'ordered', reviseError: r.aborted ? null : r.message }, ...(fix ? {} : { reviseText: r.aborted ? t : '' }) }); if (r.aborted) toast('그만뒀어요.'); return false; }
     const order = { ...r.order, dirty: r.order.dirty || snapAll() !== before };
-    set({ job: { ...cur, phase: 'ordered', order, promptText: r.promptText, orderCostUsd: r.costUsd != null ? (cur.orderCostUsd ?? 0) + r.costUsd : cur.orderCostUsd, startedAt: Date.now(), revisions: order.revisions }, manualPicks: r.manualPicks });
+    set({ job: { ...cur, phase: 'ordered', order, promptText: r.promptText, orderCostUsd: r.costUsd != null ? (cur.orderCostUsd ?? 0) + r.costUsd : cur.orderCostUsd, orderSec: (cur.orderSec ?? 0) + r.sec,
+      edit: fix ? cur.edit : baeEditOf({ ...cur, done: false }, t).edit, startedAt: Date.now(), revisions: order.revisions }, manualPicks: r.manualPicks });
+    return true;
   },
 
-  reviseRecord: async (rec, text, onStarted) => {
+  reviseRecord: async (rec, text, onStarted, fix) => {
     const t = (text ?? get().reviseText).trim();
-    if (!t) { toast('고칠 내용을 한국어로 써주세요'); return; }
-    const why = baeRecordEditBlock(rec); if (why) { toast(why); return; }
+    if (!t) { toast('고칠 내용을 한국어로 써주세요'); return false; }
+    const why = baeRecordEditBlock(rec); if (why) { toast(why); return false; }
     baeBoard(); await loadDraftOnce();
-    if (baeBusyBlock()) return;
+    if (baeBusyBlock()) return false;
     const order = baeOrderFromRecord(rec, get().refs.map((r) => r.id));
-    const job: BaeActiveJob = { id: uuid(), kind: rec.kind === 'same' ? 'same' : 'new', createdAt: new Date().toISOString(), phase: 'ordered', startedAt: Date.now(), order,
-      promptText: rec.pd?.prompt ?? '', orderCostUsd: null, orderSec: null, inputs: null, partial: null, partialCount: 0, finishing: null, result: null, error: null,
-      reviseError: null, revisions: order.revisions.slice() };
+    const rel = baeEditOf({ id: rec.id, done: rec.status === 'done', edit: rec.summary?.edit ?? null, parentJobId: rec.parentJobId }, '');
+    const job: BaeActiveJob = { id: fix?.id ?? uuid(), ...rel, kind: rel.edit ? 'edit' : baeCallKind(get().bases), createdAt: new Date().toISOString(), phase: 'ordered', startedAt: Date.now(), order,
+      promptText: rec.pd?.prompt ?? '', orderCostUsd: null, orderSec: null, inputs: null, size: RATIOS[get().ratio].sizes[get().tier], partials: [], finishing: null, result: null, error: null,
+      reviseError: null, revisions: order.revisions.slice(), fix: fix ? { src: fix.src, sent: fix.sent } : null, going: !!fix };
     set({ job, win: null, winAuto: false, waitingCheck: false });
     onStarted?.();
-    await get().revise(t);
+    return get().revise(t, fix);
   },
 
-  draw: async () => {
-    const s = get(); const j = s.job; const b = baeBoard();
+  fixByOrder: async ({ marks, whole, src, rec, onStarted, onBack }) => {
+    const from = rec?.id ?? get().job?.id; const text = marksText(marks, whole);
+    if (!text) { toast('고칠 곳을 그림에 찍거나, 그림 전체에 할 말을 적어 주세요'); return; }
+    if (fixBusy) return;   // 두 번 눌렀다
+    const why = baeBusyBlock(); if (why || !from) { if (why) toast(why); return; }
+    fixBusy = true; fixBack = get().job;
+    try {
+      const edit = editRecord({ scope: 'all', by: 'order', marks, whole });
+      set({ fixFail: null });
+      let reviewImage: string | null = null;
+      try { if (edit.marks.length) reviewImage = await markedFrom(src, edit.marks); }
+      catch { set({ fixFail: { id: from, text: '이 그림을 열지 못해서, 찍어 둔 자리를 PD에게 보여 줄 수 없어요.' } }); return; }
+      if (get().job?.id !== fixBack?.id || baeBusyBlock()) return;   // 표시한 그림을 만드는 사이 다른 일을 시작했다
+      const fix: FixWith = { id: uuid(), reviewImage, edit, src, sent: { marks: [...marks], whole } };
+      const ok = rec ? await get().reviseRecord(rec, text, onStarted, fix) : await get().revise(text, fix); const cur = get().job;
+      if (!ok) {
+        // 주문서를 고치지 못했거나 그만뒀다: 찍은 것과 적은 말이 남아 있는 앞 그림으로
+        if (cur?.id !== fix.id && cur?.id !== fixBack?.id) return;   // 그사이 다른 작업
+        onBack?.();
+        set({ job: fixBack, fixFail: cur?.reviseError ? { id: from, text: cur.reviseError } : null });
+        if (cur?.reviseError) notifyDone('주문서를 고치지 못했어요', cur.reviseError);
+        return;
+      }
+      if (cur?.id === fix.id && cur.order?.dirty) {   // 고치는 사이 재료가 바뀌었다: 무엇으로 그릴지 사람이 정한다
+        const away = !get().viewVisible || document.hidden; set({ job: { ...cur, going: false }, waitingCheck: away });
+        if (away) notifyDone('재료가 바뀌었어요', '고치는 사이 재료가 바뀌어서 그리기 전에 멈췄어요. 주문서를 읽어 보고 그려 주세요.'); else toast('고치는 사이 재료가 바뀌었어요. 주문서를 읽어 보고 그려 주세요');
+        return;
+      }
+      await drawOn();
+    } finally { fixBusy = false; fixBack = null; }
+  },
+
+  draw: async (auto) => {
+    ensureProgress();
+    const s = get(); const j = s.job; const b = baeBoard(); const mats = snapAll();
     if (!j?.order || j.phase === 'drawing' || j.phase === 'revising') return;
     const why = baeMisfit(); if (why) { toast('주문서를 다시 만들어 주세요'); return; }
     if (!j.promptText.trim()) { toast('주문서가 비어 있어요'); return; }
     const list = await currentList(sources(), cache, { styleMode: s.styleMode, manualPicks: s.manualPicks, order: j.order, library: baeActiveLibrary() }).catch(() => null);
-    if (!list) { toast('보낼 이미지를 준비하지 못했어요. 주문서를 다시 만들어 주세요.'); return; }
-    const images = await listPngBytes(list);
+    const images = list && await listPngBytes(list).catch(() => null);
+    if (!images) { toast('보낼 이미지를 준비하지 못했어요. 주문서를 다시 만들어 주세요.'); return; }
     const inp = (await prepareInputs(sources(), cache).catch(() => null)) ?? j.inputs;
     const time = [...TIMES_BUILTIN].find((t) => t.id === s.time);
     const persp = PERSPECTIVES.find((p) => p.id === s.persp);
@@ -609,22 +773,28 @@ export const useBaeMake = create<MakeState>((set, get) => ({
     const z = drawSizes(s.ratio, s.tier, b.tilt()); const place = inp?.place ?? null;
     const lockBases = place && s.lockOn ? s.bases.slice() : null;
     const needFinish = !!z.tilt || !!lockBases;
-    set({ win: null, winAuto: false, makingBig: true, waitingCheck: false, job: { ...j, phase: 'drawing', startedAt: Date.now(), partial: null, partialCount: 0, finishing: null, error: null } });
+    const as = baeDrawKind({ edit: j.edit, parentJobId: j.parentJobId, bases: s.bases });
+    const from = baeFromOf(s.bases, s.refs, await printOf(images[0]).catch(() => ''));
+    if (!onIt(j)) return;   // 보낼 그림을 준비하는 사이 이미 시작했거나(두 번 누름) 그만뒀다
+    partialCut = z.tilt ? { jobId: j.id, z } : null;
+    set({ ...(auto ? {} : { win: null, winAuto: false, makingBig: true }), waitingCheck: false, job: { ...get().job!, ...as, phase: 'drawing', startedAt: Date.now(), inputs: inp, size: z.out, partials: [], finishing: null, error: null, mats } });
+    keepKit(j.id, j.createdAt);
     const r = await baeGw().draw({
-      jobId: j.id, kind: j.kind, parentJobId: null, promptText: j.promptText, ratio: s.ratio, tier: s.tier, tilt: b.tilt(), images,
+      jobId: j.id, ...as, promptText: j.promptText, ratio: s.ratio, tier: s.tier, tilt: b.tilt(), images,
       quality: s.quality, ...(s.imageModel ? { imageModel: s.imageModel } : {}),
       previews: { rough: inp?.rough.small ?? null, roughNotes: inp?.rough.annotated ?? null, refs: (inp?.refs ?? []).map((x) => x.small),
         bases: place?.mode === 'base' ? place.items.map((x) => x.small) : [], sheet: place?.mode === 'sheet' ? place.items[0]?.small ?? null : null },
       summary: { request: s.request, ratio: s.ratio, tier: s.tier, size, time: s.time, timeLabel: time?.label ?? s.time, place: s.place, persp: s.persp, perspLabel: persp?.label ?? s.persp,
         tilt: b.tilt(), refNotes: s.refs.map((x) => x.note), roughNotes: inp?.rough.notesText ?? '', styleMode: s.styleMode, picks: j.order.picks, manualVer: j.order.manualVer, fixedVer: j.order.blocksVer,
-        ...(place ? { base: baePlaceRecord(place, s.bases), lockOn: s.lockOn } : {}) },
+        ...(place ? { base: baePlaceRecord(place, s.bases), lockOn: s.lockOn } : {}),
+        from, ...(j.orderSec != null ? { orderSec: j.orderSec } : {}), ...(j.edit ? { edit: j.edit } : {}) },
       pd: { summaryKo: j.order.summary, notesKo: j.order.notes, reason: j.order.reason, prompt: j.promptText, raw: j.order.raw, revisions: j.order.revisions, revTexts: j.order.revTexts,
         director: j.order.director ? { ko: j.order.director.ko, en: j.order.director.en, replaced: j.order.director.replaced } : null },
       orderCostUsd: j.orderCostUsd, name: null, createdAt: j.createdAt, finish: needFinish,
     }).catch((e) => ({ ok: false as const, aborted: false, message: msg(e), code: null }));
     let cur = get().job; if (!cur || cur.id !== j.id) return;
     if (!r.ok) {
-      set({ job: { ...cur, phase: r.aborted ? 'stopped' : 'failed', error: r.message, partial: null } });
+      set({ job: { ...cur, phase: r.aborted ? 'stopped' : 'failed', error: r.message } });
       if (!r.aborted) notifyDone('그림을 만들지 못했어요', r.message);
       void useBaeJobs.getState().load();
       return;
@@ -646,7 +816,7 @@ export const useBaeMake = create<MakeState>((set, get) => ({
         .catch((e) => ({ ok: false as const, aborted: false, message: msg(e), code: null }));
       cur = get().job; if (!cur || cur.id !== j.id) return;
       if (!f.ok) {
-        set({ job: { ...cur, phase: 'failed', finishing: null, error: '그림을 마무리하지 못했어요. ' + f.message, partial: null } });
+        set({ job: { ...cur, phase: 'failed', finishing: null, error: '그림을 마무리하지 못했어요. ' + f.message } });
         notifyDone('그림을 마무리하지 못했어요', f.message);
         void useBaeJobs.getState().load();
         return;
@@ -656,25 +826,25 @@ export const useBaeMake = create<MakeState>((set, get) => ({
       if (fin.note) toast.warning(fin.note);
     }
     result.url = URL.createObjectURL(shown);
-    set({ job: { ...cur, phase: 'done', partial: null, finishing: null, result, doneAt: Date.now() } });
-    notifyDone('그림이 다 됐어요', 'BAE경에서 결과를 확인해 주세요.');
-    void useBaeJobs.getState().load();
+    set({ job: { ...cur, phase: 'done', finishing: null, result, doneAt: Date.now() } });
+    if (j.fix && j.parentJobId) useBaeMarks.getState().spend(j.parentJobId, j.fix.sent);   // 찍어 둔 곳을 고쳤다
+    drawn(j.id, baeTitleOf(s.request), '그림이 다 됐어요', s.ratio, j.edit, result);
   },
 
   drawAngle: async (call) => {
     const s = get(); const j = s.job;
-    if (j && (j.phase === 'ordering' || j.phase === 'revising' || j.phase === 'drawing')) { toast('지금 하던 작업이 끝나면 다시 눌러 주세요'); return; }
+    if (j && baeWorking(j)) { toast('지금 하던 작업이 끝나면 다시 눌러 주세요'); return; }
     ensureProgress();
     const angle: BaeActiveAngle = { rough: call.previews.rough, label: call.label, line: call.line, size: [call.size[0], call.size[1]], extra: call.order.n, parentJobId: call.parentJobId,
       refs: call.previews.refs.slice(0, 4),
       memo: call.memo ? 'reading' : null };
-    const job: BaeActiveJob = { id: call.jobId, kind: 'angle', createdAt: call.createdAt, phase: 'drawing', startedAt: Date.now(), order: null, promptText: '', orderCostUsd: null, orderSec: null,
-      inputs: null, partial: null, partialCount: 0, finishing: null, result: null, error: null, reviseError: null, revisions: [], angle };
+    const job: BaeActiveJob = { id: call.jobId, kind: 'angle', parentJobId: call.parentJobId, edit: null, createdAt: call.createdAt, phase: 'drawing', startedAt: Date.now(), order: null, promptText: '',
+      orderCostUsd: null, orderSec: null, inputs: null, size: angle.size, partials: [], finishing: null, result: null, error: null, reviseError: null, revisions: [], angle };
     set({ job, win: null, winAuto: false, makingBig: true, waitingCheck: false });
     const r = await (async () => baeAngleGw().draw(call))().catch((e) => ({ ok: false as const, aborted: false, message: msg(e), code: null }));
     const cur = get().job; if (!cur || cur.id !== call.jobId) return;
     if (!r.ok) {
-      set({ job: { ...cur, phase: r.aborted ? 'stopped' : 'failed', error: r.message, partial: null } });
+      set({ job: { ...cur, phase: r.aborted ? 'stopped' : 'failed', error: r.message } });
       if (!r.aborted) notifyDone('다른 각도로 그리지 못했어요', r.message);
       void useBaeJobs.getState().load();
       return;
@@ -682,15 +852,16 @@ export const useBaeMake = create<MakeState>((set, get) => ({
     const url = URL.createObjectURL(new Blob([r.png as BlobPart], { type: 'image/png' }));
     const result: BaeActiveResult = { url, w: r.w, h: r.h, sec: r.sec, costUsd: r.costUsd, model: r.model, hasLock: false, moved: 0, variant: { alt: false, noise: false }, noiseSec: null, note: '', tilt: 0 };
     const memo = cur.angle?.memo === 'reading' ? (r.memo ? (r.memo.raw ? 'raw' : 'done') : null) : cur.angle?.memo ?? null;
-    set({ job: { ...cur, phase: 'done', partial: null, result, angle: cur.angle ? { ...cur.angle, memo } : cur.angle, doneAt: Date.now() } });
+    set({ job: { ...cur, phase: 'done', result, angle: cur.angle ? { ...cur.angle, memo } : cur.angle, doneAt: Date.now() } });
     if (r.memo?.raw) toast.warning('PD를 부르지 못해서 메모 글을 그대로 넣어 그렸어요.');
-    notifyDone('다른 각도로 다 그렸어요', 'BAE경에서 결과를 확인해 주세요.');
-    void useBaeJobs.getState().load();
+    drawn(call.jobId, '다른 각도 ' + angle.label, '다른 각도로 다 그렸어요', null, null, result);
   },
 
   stop: async () => {
     const j = get().job; if (!j) return;
     if (j.kind === 'angle') { if (j.phase === 'drawing') await baeAngleGw().abort(j.id).catch(() => false); return; }
+    // PD 를 부르기 전이면 앞 그림으로 돌아가고(fixByOrder), 주문서가 온 뒤면 주문서 칸에 남는다
+    if (j.phase === 'ordered' && j.going) { set({ job: { ...j, going: false } }); toast(j.fix && j.orderSec == null ? '그만뒀어요.' : '그만뒀어요. 주문서는 남아 있어요.'); return; }
     if (j.phase === 'ordering' || j.phase === 'revising' || j.phase === 'drawing') await baeGw().abort(j.id).catch(() => false);
   },
   fold: () => set({ makingBig: false }),
@@ -706,17 +877,17 @@ export function baeReswatch(id: number) {
   if (b && swKeys.get(id) !== baePartsKey(b.parts)) autoSwatches(id);
 }
 
-/** 지금 작업의 결과 판이 바뀌었을 때 (결과 도구). */
+/** 지금 작업의 결과 판이 바뀌었을 때 (결과 도구). 고치는 중이면, 고치지 못해 돌아갈 앞 그림도 함께. */
 export function baeSetActiveResult(jobId: string, patch: Partial<BaeActiveResult>) {
-  const j = useBaeMake.getState().job;
-  if (j && j.id === jobId && j.result) useBaeMake.setState({ job: { ...j, result: { ...j.result, ...patch } } });
+  const put = (j: BaeActiveJob | null) => (j?.id === jobId && j.result ? { ...j, result: { ...j.result, ...patch } } : j);
+  fixBack = put(fixBack); const { job } = useBaeMake.getState(); const next = put(job); if (next !== job) useBaeMake.setState({ job: next });
 }
 
 /** 작업판 · 만드는 화면에 쓸 '지금 작업' 한 건을 기록 모양으로 (기록 목록 맨 위에 끼울 때). */
 export function baeActiveAsRecord(j: BaeActiveJob, me: { id: string; name: string }): BaeJob {
   return {
     id: j.id, userId: me.id, userName: me.name, kind: j.kind, status: j.phase === 'done' ? 'done' : j.phase === 'failed' ? 'failed' : j.phase === 'stopped' ? 'stopped' : j.phase === 'drawing' ? 'drawing' : 'ordered',
-    name: null, parentJobId: null, summary: {}, result: j.result ? { w: j.result.w, h: j.result.h, sec: j.result.sec } : {}, images: j.result ? { result: j.result.url, thumb: j.result.url } : {},
+    name: null, parentJobId: j.parentJobId, summary: {}, result: j.result ? { w: j.result.w, h: j.result.h, sec: j.result.sec } : {}, images: j.result ? { result: j.result.url, thumb: j.result.url } : {},
     selfReview: null, stamp: null, stampAt: null, costUsd: j.result?.costUsd ?? j.orderCostUsd ?? 0, origin: '', appVersion: '', hidden: false,
     createdAt: j.createdAt, finishedAt: null, updatedAt: new Date(j.startedAt).toISOString(),
   };

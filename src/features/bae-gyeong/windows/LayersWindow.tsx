@@ -22,7 +22,7 @@ import {
 } from '../layers/planModel';
 import { drawOutlines, hitTest, makeSprite, placeLabels, unpackMask, type UnpackedMask } from '../layers/draw';
 import '../home/bench.css';
-import '../make/making-stage.css';
+
 import './bae-layers.css';
 
 export type { LayersPicture };

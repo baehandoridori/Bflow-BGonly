@@ -40,7 +40,7 @@ export function MaterialWindow(p: MaterialWindowProps) {
       icon={same ? <CopyPlus size={18} aria-hidden="true" /> : <Plus size={18} aria-hidden="true" />}
       title={same ? '같은 장소 다른 컷' : '새 배경 만들기'}
       sub={same ? '먼저 그린 배경의 가구와 색을 이어서, 같은 곳을 다른 구도로 그려요' : '러프와 설명을 넣으면 PD가 주문서를 써요'}
-      footNote="주문서 한 번에 40원쯤 들어요. 그림은 PD가 쓴 요약을 읽어 본 다음에 만들어요."
+      footNote={p.foot}
       footActions={(
         <button type="button" className="bae-btn bae-btn-primary" disabled={p.submitting} aria-busy={p.submitting || undefined} onClick={p.onSubmit}>
           {p.submitting ? <Loader2 size={16} className="bae-spin" aria-hidden="true" /> : null}주문서 만들기

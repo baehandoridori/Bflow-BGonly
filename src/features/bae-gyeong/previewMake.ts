@@ -39,6 +39,15 @@ const fail = (e: unknown, drawing = false): BaeFailure => {
   return { ok: false, aborted, message: aborted ? (drawing ? '그만뒀어요. 이미 보낸 요청은 비용이 들 수 있어요.' : '그만뒀어요.') : (e instanceof Error ? e.message : String(e)), code: null };
 };
 const uuid = () => crypto.randomUUID();
+/**
+ * 확인용 손잡이 (테스트 모드만): localStorage 의 bflow:preview:bae-make 에 적은 대로 중간 그림 수 · 빠르기(2 = 두 배 빠르게) · 어디서 실패할지.
+ * 없으면 중간 그림 두 장, 제 빠르기, 실패 없음.
+ */
+function knob(): { partials: number; speed: number; fail: string | null } {
+  let v: { partials?: unknown; speed?: unknown; fail?: unknown } = {};
+  try { v = JSON.parse(localStorage.getItem('bflow:preview:bae-make') ?? '{}') ?? {}; } catch { /* 잘못 적었으면 없는 것으로 */ }
+  return { partials: v.partials === 0 || v.partials === 1 ? v.partials : 2, speed: Number(v.speed) > 0 ? Number(v.speed) : 1, fail: typeof v.fail === 'string' ? v.fail : null };
+}
 
 async function fakePicture(first: Uint8Array | undefined, w: number, h: number, scale: number, room?: Uint8Array): Promise<Uint8Array> {
   const c = document.createElement('canvas'); c.width = Math.round(w * scale); c.height = Math.round(h * scale);
@@ -117,6 +126,8 @@ export function createPreviewMake(ctx: PreviewMakeContext): PreviewMakeMethods {
   }
   const listeners = new Set<(p: BaeProgress) => void>();
   let draft: BaeDraftData | null = null;
+  /** 그림마다의 재료 한 벌 · 저절로 저장할 폴더 (이 탭에서만) */
+  const kits = new Map<string, BaeDraftData>(); let folder: string | null = null;
   const models = BAE_SETTING_DEFAULTS.models; const prices = BAE_SETTING_DEFAULTS.prices;
   const begin = (jobId: string, phase: 'order' | 'draw') => {
     if (running.has(jobId)) throw new Error('이 작업은 이미 진행 중이에요.');
@@ -134,7 +145,9 @@ export function createPreviewMake(ctx: PreviewMakeContext): PreviewMakeMethods {
       // 앱과 같은 함수로 요청을 만들어 본다 (보내지는 않는다).
       buildPdRequest({ manualText: PREVIEW_DEFAULT_TEXTS.manual, fixedText: PREVIEW_DEFAULT_TEXTS.fixed, rulesKo: '', model: models.pdModel, materials, inputs: q.inputs,
         styleMode: q.styleMode, library: q.library, manualIds: q.manualIds, libThumbs: q.libThumbs, revise, carry: q.carry, dir: dir.ko });
-      await sleep(isRev ? 1800 : 2600, e.ctl.signal);
+      const k = knob();
+      await sleep((isRev ? 1800 : 2600) / k.speed, e.ctl.signal);
+      if (k.fail === 'order') throw new Error('테스트 모드: PD가 답하지 않았어요.');
       const req = materials.request.trim().replace(/\s+/g, ' ');
       const obj: PdAnswer = {
         summary_ko: (isRev ? '고친 내용을 반영했어요: ' + q.revise!.text.trim() + '. ' : '') + '테스트 모드의 가짜 주문서예요. ' + (req ? '설명: ' + req.slice(0, 80) : '러프를 그대로 따라 그려요.'),
@@ -164,13 +177,15 @@ export function createPreviewMake(ctx: PreviewMakeContext): PreviewMakeMethods {
       const [w, h] = drawSizes(q.ratio, q.tier, q.tilt).gen;
       const room = q.summary.base?.mode === 'base' ? q.images[1] : undefined;
       ctx.writeJob(base);
-      for (let i = 0; i < 2; i++) {
-        await sleep(1600, e.ctl.signal);
+      const k = knob();
+      for (let i = 0; i < k.partials; i++) {
+        await sleep(1600 / k.speed, e.ctl.signal);
         const part = await fakePicture(q.images[0], w, h, 0.25, room);
         const p: BaeProgress = { jobId: q.jobId, phase: 'draw', partial: { index: i, dataUrl: await toDataUrl(part) } };
         for (const l of [...listeners]) l(p);
       }
-      await sleep(1600, e.ctl.signal);
+      await sleep(1600 / k.speed, e.ctl.signal);
+      if (k.fail === 'draw') throw new Error('테스트 모드: 그림 모델이 답하지 않았어요.');
       const png = await fakePicture(q.images[0], w, h, 1, room);
       const usage = { input_tokens: 1600, output_tokens: 1631, input_tokens_details: { text_tokens: 300, image_tokens: 1300 } };
       const imageUsd = imageCost(usage, prices.image);
@@ -306,6 +321,10 @@ export function createPreviewMake(ctx: PreviewMakeContext): PreviewMakeMethods {
     active: async () => [...running.entries()].map(([jobId, e]) => ({ jobId, phase: e.phase, startedAt: e.startedAt })),
     localFile: async (jobId, name) => files.get(jobId)?.[name] ?? null,
     saveAs: async () => null,
+    saveFolder: async (action) => (action === 'pick' ? (folder = '시험용 폴더') : folder),
+    saveAuto: async (jobId, name) => { if (!folder || !files.get(jobId)?.['result.png']) throw new Error('이 PC 에 원본이 없어요. 만든 PC 에서 저장해 주세요.'); return name; },
+    kitSave: async (jobId, _createdAt, kit) => { kits.set(jobId, kit); return true; },
+    kitLoad: async (jobId) => kits.get(jobId) ?? null,
     draftSave: async (d) => { draft = d; return true; },
     draftLoad: async () => draft,
     draftClear: async () => { draft = null; return true; },

@@ -98,6 +98,18 @@ test('order then draw: the ledger gets a line per call, the record goes drawing 
   } finally { srv.close(); }
 });
 
+test('an edited picture is its own record: kind, parent, what it came from, order seconds', async () => {
+  const srv = await server({ image: 'ok' }); const h = await harness(srv.base);
+  try {
+    const parent = '0b9d4f6a-9999-4c2d-8e3f-123456789abc'; const call = drawCall('Aspect ratio 16:9. Room.');
+    const d = await h.jobs.draw(origin, { ...call, kind: 'edit', parentJobId: parent, summary: { ...call.summary, orderSec: 20, from: { bases: [], refs: [null], rough: 'abcd1234abcd1234' } } });
+    assert.equal(d.ok, true, d.message);
+    for (const w of h.queued.filter((q) => q.kind === 'job').map((q) => q.payload)) {
+      assert.deepEqual([w.kind, w.parentJobId, w.summary.orderSec, w.summary.from.rough], ['edit', parent, 20, 'abcd1234abcd1234']);
+    }
+  } finally { srv.close(); }
+});
+
 /** multipart 몸에서 글 칸 하나의 값 */
 const formValue = (body: string, name: string) => { const m = new RegExp(`name="${name}"\r\n\r\n([^\r]*)\r\n`).exec(body); return m ? m[1] : null; };
 
@@ -161,8 +173,8 @@ test('the draft on this PC belongs to the account that saved it', async () => {
   let who = { userId: 'u1', epoch: 3 };
   registerBaeJobsIpc({ ipc: { handle: (c: string, h: any) => handlers.set(c, h) }, getSessionOriginOrThrow: () => who, canUse: async () => true,
     jobs: {} as never, local, flushOutbox() {}, saveAs: async () => null });
-  assert.deepEqual([...handlers.keys()].sort(), ['bae:abort', 'bae:active', 'bae:draft-clear', 'bae:draft-load', 'bae:draft-save', 'bae:draw', 'bae:draw-finish', 'bae:job-patch', 'bae:local-file', 'bae:online', 'bae:order',
-    'bae:result-set', 'bae:save-as', 'bae:tool-job'].sort());
+  assert.deepEqual([...handlers.keys()].sort(), ['bae:abort', 'bae:active', 'bae:draft-clear', 'bae:draft-load', 'bae:draft-save', 'bae:draw', 'bae:draw-finish', 'bae:job-patch', 'bae:kit-load', 'bae:kit-save', 'bae:local-file', 'bae:online', 'bae:order',
+    'bae:result-set', 'bae:save-as', 'bae:save-auto', 'bae:save-folder', 'bae:tool-job'].sort());
   await handlers.get('bae:draft-save')!(null, { data: { request: '작은 거실' }, images: { 'board_paint.png': new Uint8Array([1, 2, 3]) } }, 3);
   const mine = await handlers.get('bae:draft-load')!(null, 3);
   assert.deepEqual(mine.data, { request: '작은 거실' }); assert.deepEqual([...mine.images['board_paint.png']], [1, 2, 3]);

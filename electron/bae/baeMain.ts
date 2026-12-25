@@ -9,6 +9,7 @@ import type { BaeJobWrite, BaeUsageLine, BaePreviewName } from '../../src/shared
 import type { BaeStore } from './baeStore';
 import type { BaeKeyring } from './baeKeyring';
 import { createBaeLocalStore } from './localStore';
+import { createBaeSaveFolders } from './saveFolder';
 import { createBaeOutbox } from './outbox';
 import { createBaeSettingsCache } from './baeSettingsCache';
 import { createBaeJobs, type BaeProgress } from './baeJobs';
@@ -112,6 +113,15 @@ export function startBaeMain(deps: BaeMainDeps) {
     // '지금 진행 중'에 다른 각도로 그리는 것도 넣는다
     jobs: { ...jobs, active: (owner: string) => [...jobs.active(owner), ...angle.active(owner)] },
     local,
+    folders: createBaeSaveFolders({
+      file: path.join(root, 'save-folders.json'),
+      pick: async () => {
+        const win = BrowserWindow.getFocusedWindow();
+        const opts: Electron.OpenDialogOptions = { title: '그림을 저장할 폴더', defaultPath: app.getPath('downloads'), properties: ['openDirectory', 'createDirectory'] };
+        const r = win && !win.isDestroyed() ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+        return r.canceled ? null : r.filePaths[0] ?? null;
+      },
+    }),
     flushOutbox: () => { void outbox.flush({ all: true }); },
     saveAs: deps.saveAs,
   });

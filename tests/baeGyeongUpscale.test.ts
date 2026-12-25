@@ -152,12 +152,12 @@ test('the server\'s pc-check-changed signal reaches the screens as "pc-checks" (
 test('wiring: the 4K window opens from the start row, the drop zone and the result tools; settings carry the PC check for everyone and the team table for reviewers', () => {
   const view = readFileSync('src/features/bae-gyeong/BaeGyeongView.tsx', 'utf8');
   assert.doesNotMatch(view, /4K로 키우기는 4단계에서 열려요/, 'the stage-4 toast is gone');
-  assert.match(view, /kind === 'upscale'\) \{ if \(!upscaleBusyShown\(null\)\) upscaleFileRef\.current\?\.click\(\)/, 'start row: pick a picture first (14d 8장 6번)');
+  assert.match(view, /else importFileRef\.current\?\.click\(\)/, 'start row: pick a picture first (14d 8장 6번)');
   assert.match(view, /zone === 'upscale'\) void upscale\.open\(\{ blob: file, label: file\.name \}\)/, 'drop zone');
   assert.equal((view.match(/onUpscale:/g) ?? []).length, 3, 'bench result, my record, my team record');
   const job = readFileSync('src/features/bae-gyeong/records/JobView.tsx', 'utf8');
   assert.match(job, /onUpscale=\{p\.onUpscale\}/); assert.doesNotMatch(job, /onLater!\('upscale'\)/);
-  const bench = readFileSync('src/features/bae-gyeong/home/Workbench.tsx', 'utf8');
+  const bench = readFileSync('src/features/bae-gyeong/home/PictureCard.tsx', 'utf8');
   assert.match(bench, /onUpscale=\{a\.onUpscale\}/);
   const layer = readFileSync('src/features/bae-gyeong/state/BaeMakeLayer.tsx', 'utf8');
   assert.match(layer, /s\.win === 'upscale' && upscale\.up/);

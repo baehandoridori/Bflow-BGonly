@@ -8,8 +8,8 @@ import type { BaeJob } from '../jobs';
 import type { BaeOrder } from './types';
 
 /** 이 기록의 주문서를 고칠 수 없는 까닭 ('' = 고칠 수 있음). 내 기록인지와 진행 중인 작업은 부르는 쪽이 본다. */
-export function baeRecordReviseBlock(rec: Pick<BaeJob, 'kind' | 'status' | 'pd'>): string {
-  if (rec.kind !== 'new' && rec.kind !== 'same') return '이 기록은 주문서로 그린 그림이 아니에요.';
+export function baeRecordReviseBlock(rec: Pick<BaeJob, 'kind' | 'status' | 'pd'> & Partial<Pick<BaeJob, 'summary'>>): string {
+  if ((rec.kind !== 'new' && rec.kind !== 'same' && rec.kind !== 'edit') || rec.summary?.edit?.by === 'picture') return '이 기록은 주문서로 그린 그림이 아니에요.';
   if (rec.status !== 'done' && rec.status !== 'failed' && rec.status !== 'stopped') return '아직 만드는 중인 기록이에요.';
   if (!rec.pd?.prompt?.trim() || !rec.pd.summaryKo?.trim()) return '이 기록에는 주문서가 남아 있지 않아요.';
   return '';
