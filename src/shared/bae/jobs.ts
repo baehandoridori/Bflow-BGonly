@@ -1,6 +1,8 @@
 // BAE경 작업 기록과 장부의 모양 (서버 bae_gyeong_session_job_* · usage_* 함수의 짝). 화면 · 메인 · 테스트 모드가 같이 쓴다.
 // DOM · Electron · '@/' 없이 상대 경로만.
 import type { BaeAngleRecord } from './angle/calls';
+import type { BaeEditRecord } from './edit/marks';
+import type { BaeFrom } from './lineage';
 
 export const BAE_JOB_KINDS = ['new', 'same', 'edit', 'angle', 'layers', 'import', 'upscale', 'denoise'] as const;
 export type BaeJobKind = (typeof BAE_JOB_KINDS)[number];
@@ -64,6 +66,15 @@ export interface BaeJobSummary {
   source?: string;
   /** 다른 각도로 (kind 'angle', 7단계): 카메라 · 같은 공간 그림 · PD메모 기록 + 요약 줄(line, HTML 의 요약 글) · 파일 이름 */
   angle?: BaeAngleRecord & { line: string; fileName: string };
+  // 여기부터 2026-12-25: 모두 없어도 되는 칸이다 (예전 기록에는 없다)
+  /** 무엇에서 나왔나 (읽을 때는 lineage.ts 로만) */
+  from?: BaeFrom;
+  /** 장소 이름 (편의점 앞, 거실), 40자. 안 적은 그림은 기준 그림의 것을 물려받는다 */
+  placeName?: string;
+  /** 주문서에 걸린 시간 (초) */
+  orderSec?: number;
+  /** 고친 그림 (kind 'edit'): 표시 · 전체에 할 말 · 바꾼 재료 */
+  edit?: BaeEditRecord;
 }
 /** 그린 뒤 한 일 (plan 14 5-2 '뒤에 한 일'): 기울기 되돌림 · 색 맞춤 · 노이즈 제거. */
 export interface BaeJobFinish {
@@ -77,6 +88,8 @@ export interface BaeJobFinish {
   note?: string;
   /** 4K로 키운 작업 (kind 'upscale'): 방식 · 계산한 곳 · 그래픽카드에서 CPU 로 이어 갔나 · 키우기 전 크기 */
   upscale?: BaeUpscaleDone | null;
+  /** 표시한 곳만 끼운 그림 (kind 'edit'): 지금 보이는 것이 끼운 그림인지, 달라진 넓이 (표시 안 · 표시 밖, %) */
+  inset?: { on: boolean; inside: number; outside: number } | null;
 }
 /** 4K로 키우기 한 번 (계획 14 5-2 '뒤에 한 일: 4K'). A = 선명하게(모델 일꾼), B = 원본 그대로(화면 쪽 일꾼). */
 export interface BaeUpscaleDone {
