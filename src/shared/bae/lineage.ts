@@ -69,3 +69,6 @@ export function baeEditChain(id: string, jobs: readonly BaeJob[]): BaeEditStep[]
   const first = top.kind === 'edit' ? 1 : 0;
   return list.map((job, i) => { const p = list.findIndex((x) => x.id === job.parentJobId); return { job, n: first + i, from: i === 0 || p < 0 || p === i - 1 ? null : first + p }; });
 }
+
+/** id 의 기준을 base 로 정해도 되나: 자기 자신이나, 자기에게서 나온 그림에는 이을 수 없다 (돌고 도는 잇기). */
+export const baeCanSetBase = (id: string, base: string, byId: ReadonlyMap<string, BaeLineJob>): boolean => id !== base && !baeAncestors(base, byId).includes(id);
