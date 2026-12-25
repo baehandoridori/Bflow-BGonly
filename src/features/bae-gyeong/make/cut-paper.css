@@ -1,0 +1,8 @@
+/* 오려 붙인 글자 (HTML 기다림 화면 .ktext). 종이는 밝은 화면에서도 같은 색이다. 움직임은 transform · opacity 만. */
+.bae-cut { display: flex; flex-wrap: wrap; gap: 0.06em; margin: 0; font-size: 1.25rem; font-weight: 800; line-height: 1.2; letter-spacing: -0.02em; }
+.bae-cut span { display: inline-block; padding: 0.02em 0.14em 0.08em; border-radius: 3px; background: #fbf7ec; color: #26251f; box-shadow: 0.05em 0.07em 0 rgb(30 29 25 / 0.28); transform: rotate(calc(var(--r) * 0.4)); transform-origin: 50% 100%; animation: bae-cut-in 500ms cubic-bezier(0.2, 1.6, 0.4, 1) calc(var(--i) * 32ms) both; }
+.bae-cut span.is-sp { width: 0.3em; padding: 0; background: none; box-shadow: none; transform: none; animation: none; }
+.bae-cut.is-out span { animation: bae-cut-out 300ms var(--ease-in) calc(var(--i) * 14ms) both; }
+@keyframes bae-cut-in { from { opacity: 0; transform: translateY(0.7em) rotate(var(--r)) scale(0.55); } to { opacity: 1; transform: rotate(calc(var(--r) * 0.4)); } }
+@keyframes bae-cut-out { from { opacity: 1; transform: rotate(calc(var(--r) * 0.4)); } to { opacity: 0; transform: translateY(-0.6em) rotate(calc(var(--r) * -1)); } }
+@media (prefers-reduced-motion: reduce) { .bae-cut span, .bae-cut.is-out span { animation: none; } }

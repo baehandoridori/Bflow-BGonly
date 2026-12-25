@@ -19,6 +19,7 @@ import { BAE_IMAGE_QUALITIES, baeModelChoices, baeQualityLabel } from '@/shared/
 import type { TierId } from '@/shared/bae/order';
 import { useBaeStore } from '../useBaeStore';
 import { waitNow, waitWords, type WaitNow } from '../make/waitWords';
+import type { SheetItem } from '../make/sheet/SheetStage';
 
 export const KIND_LABEL: Record<string, string> = { new: '새 배경', same: '같은 장소', edit: '고친 그림', angle: '다른 각도', layers: '레이어', import: '불러온 그림', upscale: '4K', denoise: '노이즈 제거' };
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -212,6 +213,15 @@ export function activeWait(j: BaeActiveJob, seconds: number, rate: number): Wait
   return waitNow(j, seconds, useBaeMake.getState().styleMode === 'auto' && baeActiveLibrary().length > 0, rate);
 }
 
+/** 작화지에 쌓을 장들 (아래부터): 러프(다른 각도는 보낸 밑그림) → 중간 그림 → 완성. PD 가 읽는 동안의 러프에는 빨간 메모가 있다. */
+export function activeSheets(j: BaeActiveJob): SheetItem[] {
+  const rough = j.angle ? j.angle.rough : j.phase === 'ordering' || j.phase === 'revising' ? j.inputs?.rough.annotated ?? j.inputs?.rough.small : j.inputs?.rough.small;
+  const list: SheetItem[] = rough ? [{ id: 'first', src: rough, kind: j.angle ? 'picture' : 'rough' }] : [];
+  j.partials.forEach((src, i) => list.push({ id: `p${i + 1}`, src, kind: 'picture' }));
+  if (j.phase === 'done' && j.result) list.push({ id: 'done', src: j.result.url, kind: 'picture' });
+  return list;
+}
+
 /** 만드는 화면 (크게) */
 export function makingProps(seconds: number, onFinaleEnd?: () => void): MakingStageProps {
   const s = useBaeMake.getState(); const j = s.job!;
@@ -222,8 +232,8 @@ export function makingProps(seconds: number, onFinaleEnd?: () => void): MakingSt
       : [{ name: '1 재료', text: materialsLine(j), state: 'ok' }, { name: '2 주문서', text: `PD ${tookText(j.orderSec)}`, state: 'ok' }, { name: '3 결과', text: `다 그렸어요, ${tookText(j.result.sec)}`, state: 'ok' }];
     return {
       phase: 'done', title: j.angle ? '다른 각도 ' + j.angle.label : titleOf(s.request), kindLabel: j.angle ? KIND_LABEL.angle : KIND_LABEL[j.kind], label: '다 그렸어요',
-      src: j.result.url, partial: false, aspect: j.result.w && j.result.h ? j.result.w / j.result.h : 16 / 9, steps,
-      partialCount: j.partials.length, onFinaleEnd, onFold: s.fold, onStop: () => { onFinaleEnd?.(); },
+      sheets: activeSheets(j), aspect: j.result.w && j.result.h ? j.result.w / j.result.h : 16 / 9, steps,
+      phrases: waitWords(activeWait(j, seconds, 0)), onFinaleEnd, onFold: s.fold, onStop: () => { onFinaleEnd?.(); },
     };
   }
   if (j.angle) {
@@ -236,8 +246,8 @@ export function makingProps(seconds: number, onFinaleEnd?: () => void): MakingSt
     ];
     return {
       phase: 'draw', title: '다른 각도 ' + a.label, kindLabel: KIND_LABEL.angle, label: reading ? `PD가 메모 읽는 중, ${seconds}초째` : `그리는 중, ${seconds}초째`,
-      src: j.partials.at(-1) ?? a.rough, partial: j.partials.length > 0, aspect: a.size[0] / Math.max(1, a.size[1]), steps, onFold: s.fold, onStop: () => { void s.stop(); },
-      phrases: waitWords(activeWait(j, seconds, 0)), partialCount: j.partials.length,
+      sheets: activeSheets(j), aspect: a.size[0] / Math.max(1, a.size[1]), steps, onFold: s.fold, onStop: () => { void s.stop(); },
+      phrases: waitWords(activeWait(j, seconds, 0)),
     };
   }
   const ordering = j.phase === 'ordering';
@@ -250,9 +260,8 @@ export function makingProps(seconds: number, onFinaleEnd?: () => void): MakingSt
   return {
     phase: ordering ? 'order' : 'draw', title: titleOf(s.request), kindLabel: KIND_LABEL[j.kind],
     label: ordering ? `주문서 쓰는 중, ${seconds}초째` : j.finishing ? `${j.finishing}, ${seconds}초째` : `그리는 중, ${seconds}초째`,
-    src: ordering ? (j.inputs?.rough.annotated ?? j.inputs?.rough.small ?? null) : (j.partials.at(-1) ?? j.inputs?.rough.small ?? null), partial: !ordering && j.partials.length > 0,
-    aspect: w / h, steps, onFold: s.fold, onStop: () => { void s.stop(); },
-    phrases: waitWords(activeWait(j, seconds, 0)), partialCount: j.partials.length,
+    sheets: activeSheets(j), aspect: w / h, steps, onFold: s.fold, onStop: () => { void s.stop(); },
+    phrases: waitWords(activeWait(j, seconds, 0)),
   };
 }
 function materialsLine(j: BaeActiveJob): string {
