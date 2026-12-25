@@ -24,9 +24,9 @@ export function sideBySide(rough: Size, pic: Size): Size & { rough: Rect; pic: R
   const w = Math.round((rough.w * pic.h) / rough.h);
   return { w: w + GAP + pic.w, h: pic.h, rough: { x: 0, y: 0, w, h: pic.h }, pic: { x: w + GAP, y: 0, w: pic.w, h: pic.h } };
 }
-/** 'BAE경_편의점 앞_1920x1080.png'. 파일 이름에 못 쓰는 글자는 빼고 제목은 마흔 자까지 */
+/** 'BAE경_편의점 앞_1920x1080.png'. 파일 이름에 못 쓰는 글자와 불러온 파일의 확장자는 빼고 제목은 마흔 자까지 */
 export function exportName(title: string, what?: [number, number] | 'side'): string {
-  return ['BAE경', title.replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40), what === 'side' ? '러프와 나란히' : what?.join('x')].filter(Boolean).join('_') + '.png';
+  return ['BAE경', title.replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, ' ').trim().replace(/\.(png|jpe?g|webp|gif|bmp)$/i, '').slice(0, 40), what === 'side' ? '러프와 나란히' : what?.join('x')].filter(Boolean).join('_') + '.png';
 }
 /** 이 그림을 그릴 때의 러프를 들고 있는 기록 (그림을 보고 고친 것은 처음 그린 그림의 러프). 다른 각도의 밑그림은 러프가 아니다 */
 export function sideRough(j: BaeJob, rows: readonly BaeJob[]): Pick<BaeSavesView, 'side' | 'far'> {

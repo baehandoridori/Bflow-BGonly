@@ -28,6 +28,7 @@ test('파일 이름', () => {
   assert.equal(exportName('편의점 앞 저녁', [1920, 1080]), 'BAE경_편의점 앞 저녁_1920x1080.png'); assert.equal(exportName('골목', [1080, 1920]), 'BAE경_골목_1080x1920.png'); assert.equal(exportName('골목', 'side'), 'BAE경_골목_러프와 나란히.png');
   assert.equal(exportName('a/b:c*?', 'side'), 'BAE경_abc_러프와 나란히.png'); assert.equal(exportName('///', [1920, 1080]), 'BAE경_1920x1080.png'); assert.equal(exportName('가'.repeat(200), 'side'), `BAE경_${'가'.repeat(40)}_러프와 나란히.png`);
   assert.equal(exportName(' 골목 '), 'BAE경_골목.png'); assert.equal(exportName('두 줄\n제목'), 'BAE경_두 줄 제목.png');
+  assert.deepEqual(['노이즈 제거: 거실 정면.png', '학교 복도.JPG', '점.이 든 제목', '.png'].map((t) => exportName(t)), ['BAE경_노이즈 제거 거실 정면.png', 'BAE경_학교 복도.png', 'BAE경_점.이 든 제목.png', 'BAE경.png'], '불러온 파일의 이름이 제목이면 확장자가 두 번 붙지 않는다');
 });
 test('러프가 없으면 까닭을 말하고, 고친 그림은 처음 그린 그림의 러프를 쓴다', () => {
   const size = { result: { w: 2048, h: 1152 } }; const n = rec('n', { images: { rough: 'x' }, ...size }); const e = rec('e', { kind: 'edit', parentJobId: 'n', summary: { edit: { by: 'picture' } }, images: { rough: 'before' }, ...size });
