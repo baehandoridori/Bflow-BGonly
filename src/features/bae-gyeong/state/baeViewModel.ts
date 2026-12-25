@@ -231,7 +231,7 @@ export function makingProps(seconds: number, onFinaleEnd?: () => void): MakingSt
     return {
       phase: 'done', title: j.angle ? '다른 각도 ' + j.angle.label : titleOf(s.request), kindLabel: j.angle ? KIND_LABEL.angle : KIND_LABEL[j.kind], label: '다 그렸어요',
       src: j.result.url, partial: false, aspect: j.result.w && j.result.h ? j.result.w / j.result.h : 16 / 9, steps,
-      partialCount: j.partialCount, onFinaleEnd, onFold: s.fold, onStop: () => { onFinaleEnd?.(); },
+      partialCount: j.partials.length, onFinaleEnd, onFold: s.fold, onStop: () => { onFinaleEnd?.(); },
     };
   }
   if (j.angle) {
@@ -240,12 +240,12 @@ export function makingProps(seconds: number, onFinaleEnd?: () => void): MakingSt
     const steps: BaeStepView[] = [
       { name: '1 재료', text: '원래 그림' + (a.extra ? `, 같은 공간 그림 ${a.extra}장` : '') + ', 입체 판 밑그림', state: 'ok' },
       { name: '2 PD메모', text: a.memo === null ? '메모 없이 카메라 문장만 보내요' : reading ? `PD가 메모 읽는 중, ${seconds}초째` : a.memo === 'raw' ? 'PD를 부르지 못해 메모를 그대로 넣었어요' : 'PD가 메모를 읽었어요', state: reading ? 'now' : 'ok' },
-      { name: '3 결과', text: reading ? '메모를 읽은 다음에 그려요' : `그리는 중, ${seconds}초째. 중간 그림 2장 중 ${Math.min(2, j.partialCount)}장`, state: reading ? 'wait' : 'now' },
+      { name: '3 결과', text: reading ? '메모를 읽은 다음에 그려요' : `그리는 중, ${seconds}초째. 중간 그림 2장 중 ${Math.min(2, j.partials.length)}장`, state: reading ? 'wait' : 'now' },
     ];
     return {
       phase: 'draw', title: '다른 각도 ' + a.label, kindLabel: KIND_LABEL.angle, label: reading ? `PD가 메모 읽는 중, ${seconds}초째` : `그리는 중, ${seconds}초째`,
-      src: j.partial ?? a.rough, partial: !!j.partial, aspect: a.size[0] / Math.max(1, a.size[1]), steps, onFold: s.fold, onStop: () => { void s.stop(); },
-      phrases: makingPhrases(j), partialCount: j.partialCount,
+      src: j.partials.at(-1) ?? a.rough, partial: j.partials.length > 0, aspect: a.size[0] / Math.max(1, a.size[1]), steps, onFold: s.fold, onStop: () => { void s.stop(); },
+      phrases: makingPhrases(j), partialCount: j.partials.length,
     };
   }
   const ordering = j.phase === 'ordering';
@@ -253,14 +253,14 @@ export function makingProps(seconds: number, onFinaleEnd?: () => void): MakingSt
   const steps: BaeStepView[] = ordering
     ? [{ name: '1 재료', text: mat, state: 'ok' }, { name: '2 주문서', text: `PD가 쓰는 중, ${seconds}초째`, state: 'now' }, { name: '3 결과', text: '주문서를 읽어 본 다음에 그려요', state: 'wait' }]
     : [{ name: '1 재료', text: mat, state: 'ok' }, { name: '2 주문서', text: `PD ${tookText(j.orderSec)}`, state: 'ok' },
-      { name: '3 결과', text: j.finishing ? `${j.finishing}, ${seconds}초째. 이 PC에서 마무리해요` : `그리는 중, ${seconds}초째. 중간 그림 2장 중 ${Math.min(2, j.partialCount)}장`, state: 'now' }];
+      { name: '3 결과', text: j.finishing ? `${j.finishing}, ${seconds}초째. 이 PC에서 마무리해요` : `그리는 중, ${seconds}초째. 중간 그림 2장 중 ${Math.min(2, j.partials.length)}장`, state: 'now' }];
   const [w, h] = RATIOS[s.ratio].sizes[s.tier];
   return {
     phase: ordering ? 'order' : 'draw', title: titleOf(s.request), kindLabel: KIND_LABEL[j.kind],
     label: ordering ? `주문서 쓰는 중, ${seconds}초째` : j.finishing ? `${j.finishing}, ${seconds}초째` : `그리는 중, ${seconds}초째`,
-    src: ordering ? (j.inputs?.rough.annotated ?? j.inputs?.rough.small ?? null) : (j.partial ?? j.inputs?.rough.small ?? null), partial: !ordering && !!j.partial,
+    src: ordering ? (j.inputs?.rough.annotated ?? j.inputs?.rough.small ?? null) : (j.partials.at(-1) ?? j.inputs?.rough.small ?? null), partial: !ordering && j.partials.length > 0,
     aspect: w / h, steps, onFold: s.fold, onStop: () => { void s.stop(); },
-    phrases: makingPhrases(j), partialCount: j.partialCount,
+    phrases: makingPhrases(j), partialCount: j.partials.length,
   };
 }
 function materialsLine(j: BaeActiveJob): string {
@@ -308,8 +308,8 @@ export function activeBench(rate: number, seconds = 0, toolBusy?: { what: 'noise
   const busy: BaeBusyView | null = j.phase === 'ordering' || j.phase === 'drawing' ? {
     phase: j.phase === 'ordering' ? 'order' : 'draw',
     main: j.phase === 'ordering' ? `PD가 주문서 쓰는 중, ${seconds}초째` : j.finishing ? `${j.finishing}, ${seconds}초째` : `그리는 중, ${seconds}초째`,
-    sub: j.phase === 'ordering' ? '다 쓰면 요약을 읽고 그림을 만들어요' : j.finishing ? '그림이 왔어요. 이 PC에서 마무리하는 중이에요 (0원)' : `중간 그림 2장 중 ${Math.min(2, j.partialCount)}장`,
-    src: j.phase === 'drawing' ? (j.partial ?? j.inputs?.rough.small ?? null) : (j.inputs?.rough.small ?? null), partial: j.phase === 'drawing' && !!j.partial, aspect: w / h,
+    sub: j.phase === 'ordering' ? '다 쓰면 요약을 읽고 그림을 만들어요' : j.finishing ? '그림이 왔어요. 이 PC에서 마무리하는 중이에요 (0원)' : `중간 그림 2장 중 ${Math.min(2, j.partials.length)}장`,
+    src: j.phase === 'drawing' ? (j.partials.at(-1) ?? j.inputs?.rough.small ?? null) : (j.inputs?.rough.small ?? null), partial: j.phase === 'drawing' && j.partials.length > 0, aspect: w / h,
     facts: [{ k: '크기', v: `${w}×${h}` }, { k: '그림', v: j.phase === 'ordering' ? '아직' : '그리는 중' }, { k: '지금까지', v: wonOf(j.orderCostUsd ?? 0, rate) }],
   } : null;
   return { bench, busy };
@@ -330,8 +330,8 @@ function angleBench(j: BaeActiveJob, a: BaeActiveAngle, rate: number, seconds: n
   };
   const busy: BaeBusyView | null = j.phase === 'drawing' ? {
     phase: 'draw', main: reading ? `PD가 메모 읽는 중, ${seconds}초째` : `그리는 중, ${seconds}초째`,
-    sub: reading ? '메모를 읽은 다음에 그려요' : `중간 그림 2장 중 ${Math.min(2, j.partialCount)}장`,
-    src: j.partial ?? a.rough, partial: !!j.partial, aspect: w / Math.max(1, h),
+    sub: reading ? '메모를 읽은 다음에 그려요' : `중간 그림 2장 중 ${Math.min(2, j.partials.length)}장`,
+    src: j.partials.at(-1) ?? a.rough, partial: j.partials.length > 0, aspect: w / Math.max(1, h),
     facts: [{ k: '크기', v: `${w}×${h}` }, { k: '그림', v: reading ? '아직' : '그리는 중' }, { k: '지금까지', v: wonOf(0, rate) }],
   } : null;
   return { bench, busy };

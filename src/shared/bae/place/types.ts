@@ -20,6 +20,8 @@ export interface BaePlaceBase {
   note: string;
   parts: BaePlacePart[];
   sw: BaePlaceSwatches;
+  /** 만든 그림에서 고른 것이면 그 기록의 번호 (파일에서 넣은 것은 없다). 그림을 다시 만들지는 baePlaceKey 가 보고, 이 칸은 보지 않는다. */
+  jobId?: string | null;
 }
 
 /** 기준 배경 묶음이 요청에서 쓰이는 방식: '' = 없음, 'base' = 통째로(장마다 한 그림), 'sheet' = 부품 시트 한 장 (부품이 하나라도 있으면). */

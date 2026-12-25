@@ -52,6 +52,9 @@ test('only finished new / same-place pictures with a kept order can be revised',
   assert.equal(baeRecordReviseBlock({ kind: 'new', status: 'done', pd }), '');
   assert.equal(baeRecordReviseBlock({ kind: 'same', status: 'failed', pd }), '');
   assert.equal(baeRecordReviseBlock({ kind: 'new', status: 'stopped', pd }), '');
+  assert.equal(baeRecordReviseBlock({ kind: 'edit', status: 'done', pd, summary: { edit: { v: 1, scope: 'all', by: 'order', marks: [], whole: '' } } }), '', 'a picture edited through its order can be edited again');
+  assert.equal(baeRecordReviseBlock({ kind: 'edit', status: 'done', pd } as any), '', 'an edit from before the edit field');
+  assert.notEqual(baeRecordReviseBlock({ kind: 'edit', status: 'done', pd, summary: { edit: { v: 1, scope: 'marks', by: 'picture', marks: [], whole: '' } } }), '', 'one edited from the picture has no order of its own');
   assert.notEqual(baeRecordReviseBlock({ kind: 'angle', status: 'done', pd }), '');
   assert.notEqual(baeRecordReviseBlock({ kind: 'upscale', status: 'done', pd } as any), '');
   assert.notEqual(baeRecordReviseBlock({ kind: 'new', status: 'drawing', pd }), '');

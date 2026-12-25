@@ -98,6 +98,18 @@ test('order then draw: the ledger gets a line per call, the record goes drawing 
   } finally { srv.close(); }
 });
 
+test('an edited picture is its own record: kind, parent, what it came from, order seconds', async () => {
+  const srv = await server({ image: 'ok' }); const h = await harness(srv.base);
+  try {
+    const parent = '0b9d4f6a-9999-4c2d-8e3f-123456789abc'; const call = drawCall('Aspect ratio 16:9. Room.');
+    const d = await h.jobs.draw(origin, { ...call, kind: 'edit', parentJobId: parent, summary: { ...call.summary, orderSec: 20, from: { bases: [], refs: [null], rough: 'abcd1234abcd1234' } } });
+    assert.equal(d.ok, true, d.message);
+    for (const w of h.queued.filter((q) => q.kind === 'job').map((q) => q.payload)) {
+      assert.deepEqual([w.kind, w.parentJobId, w.summary.orderSec, w.summary.from.rough], ['edit', parent, 20, 'abcd1234abcd1234']);
+    }
+  } finally { srv.close(); }
+});
+
 /** multipart 몸에서 글 칸 하나의 값 */
 const formValue = (body: string, name: string) => { const m = new RegExp(`name="${name}"\r\n\r\n([^\r]*)\r\n`).exec(body); return m ? m[1] : null; };
 

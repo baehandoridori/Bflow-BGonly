@@ -287,9 +287,10 @@ export default function BaeGyeongView() {
   const withUpscaleFact = <T extends { facts: { k: string; v: string }[] }>(p: T, j: BaeJob): T => {
     const f = upscaleChildFact(j, rows); return f ? { ...p, facts: [...p.facts, f] } : p;
   };
-  const useBaseFrom = (src: string | null) => {
+  /** jobId = 그 그림의 기록 (새 컷이 어느 그림에서 나왔는지 적는다) */
+  const useBaseFrom = (src: string | null, jobId: string | null) => {
     if (!src) { toast('기준 배경으로 쓸 그림이 없어요'); return; }
-    setSelId(null); void make.openSame(src);
+    setSelId(null); void make.openSame(src, jobId);
   };
   // ── 이어서 만들기: 다른 각도로 (7단계) · 레이어로 나누기 (5단계) ──
   const angleOpen = (p: Promise<AngleTarget | null>) => {
@@ -360,7 +361,7 @@ export default function BaeGyeongView() {
       onNoise: mine ? () => noiseFor(targetOf(j), localTeam, j, j.name ?? '') : undefined,
       onLock: mine ? () => { const t = targetOf(j); if (t) void tools.toggleLock(t); } : undefined,
       onUpscale: mine ? () => upscaleRecord(j, localTeam, j.name ?? '') : undefined,
-      onUseBase: () => useBaseFrom((mine ? localTeam : null) ?? j.images.result ?? null),
+      onUseBase: () => useBaseFrom((mine ? localTeam : null) ?? j.images.result ?? null, j.id),
       onLayers: mine ? () => layersRecord(j, j.name ?? '') : undefined,
       onAngle: mine ? () => angleRecord(j, j.name ?? '') : undefined,
       onShowPsd: psdFor(j),
@@ -444,7 +445,7 @@ export default function BaeGyeongView() {
                 if (showActive && active) upscaleFrom(active.result?.url ?? null, { jobId: active.id, label: bench?.title ?? '', ratio: make.ratio, fromPreview: false });
                 else if (benchRecord) upscaleRecord(benchRecord, localBench, bench?.title ?? '');
               },
-              onUseBase: () => useBaseFrom(showActive ? active?.result?.url ?? null : localBench ?? benchRecord?.images.result ?? null),
+              onUseBase: () => (showActive ? useBaseFrom(active?.result?.url ?? null, active?.id ?? null) : useBaseFrom(localBench ?? benchRecord?.images.result ?? null, benchRecord?.id ?? null)),
               onLayers: () => { if (showActive) layersActive(bench?.title ?? ''); else if (benchRecord) layersRecord(benchRecord, bench?.title ?? ''); },
               onAngle: () => { if (showActive) angleActive(bench?.title ?? ''); else if (benchRecord) angleRecord(benchRecord, bench?.title ?? ''); },
             }}
@@ -461,7 +462,7 @@ export default function BaeGyeongView() {
           onNoise: () => noiseFor(targetOf(recordPicked), localRec, recordPicked, recordPicked.name ?? ''),
           onLock: () => { const t = targetOf(recordPicked); if (t) void tools.toggleLock(t); },
           onUpscale: () => upscaleRecord(recordPicked, localRec, recordPicked.name ?? ''),
-          onUseBase: () => useBaseFrom(localRec ?? recordPicked.images.result ?? null),
+          onUseBase: () => useBaseFrom(localRec ?? recordPicked.images.result ?? null, recordPicked.id),
           onLayers: () => layersRecord(recordPicked, recordPicked.name ?? ''),
           onAngle: () => angleRecord(recordPicked, recordPicked.name ?? ''),
           onShowPsd: psdFor(recordPicked),
