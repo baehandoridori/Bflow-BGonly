@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { marksForRecord, type BaeMark } from '../src/shared/bae/edit/marks.ts';
 import { benchStage, materialsOpen, needsPicture } from '../src/features/bae-gyeong/home/benchStage.ts';
-import { readReview, reviewFixes, reviewRecord, useBaeReviews } from '../src/features/bae-gyeong/state/useBaeReviews.ts';
+import { isBlankReview, readReview, reviewFixes, reviewPane, reviewRecord, useBaeReviews } from '../src/features/bae-gyeong/state/useBaeReviews.ts';
 
 // 그림에 표시하며 검수하기 (설계 5.8): 적던 검수, 기록에 남는 모양, 고칠 곳으로 옮기기, 내보내는 글, 표시한 그림.
 let nonce = 0;
@@ -75,4 +75,19 @@ test('한 줄로 쌓은 화면: 그림에 찍어야 하는 칸을 단추로 열�
   assert.equal(needsPicture('fixing', 'button'), true);
   assert.equal(needsPicture('fixing', 'picture'), false);   // 그림을 눌러 들어왔으면 누르는 사이에 화면이 움직이지 않는다
   for (const s of ['empty', 'ordering', 'ordered', 'revising', 'done', 'failed', 'record'] as const) assert.equal(needsPicture(s, 'button'), false, s);
+});
+test('남긴 검수를 다 지운 채 앱을 껐다 켜도 지운 것이 적던 것으로 남는다. 열어만 본 것은 남지 않는다', () => {
+  const was = { rate: '좋음', good: '빛', bad: '', marks: [{ n: 1, x: 0.5, y: 0.5, say: '여기', kind: 'pin' }] };
+  useBaeReviews.setState({ drafts: {}, on: {} }); R().open('a', readReview(was)); R().put('a', { rate: '', good: '', marks: [] }); R().open('b', readReview(was));
+  const file = JSON.parse(JSON.stringify(R().drafts)); useBaeReviews.setState({ drafts: {}, on: {} }); R().restore(file); assert.deepEqual(Object.keys(R().drafts), ['a']);
+  const { draft } = reviewPane(was, R().drafts.a, false); assert.ok(draft && isBlankReview(draft), '지우던 것이 이어서 할 일로 보인다');
+  R().open('a', readReview(was)); assert.equal(R().drafts.a.good, '', '다시 열어도 남긴 검수가 되살아나지 않는다');
+});
+test('열어만 보고 닫으면 적던 것이 아니다: 그사이 다른 PC 에서 고친 검수가 적던 것에 밀리지 않는다', () => {
+  useBaeReviews.setState({ drafts: {}, on: {} }); R().open('a', { ...none, rate: '좋음' }); R().close('a');
+  assert.deepEqual([R().drafts, R().on], [{}, {}]); assert.equal(reviewPane({ rate: '다시', good: '', bad: '문이 커요' }, R().drafts.a, false).draft, null);
+});
+test('되돌려 놓은 검수도 껐다 켜면 남는다: 그만두기를 되돌렸을 때, 저장이 안 됐을 때', () => {
+  useBaeReviews.setState({ drafts: {}, on: {} }); R().open('a', none); R().put('a', { good: '빛' }); const was = R().drafts.a; R().drop('a'); R().open('a', was);
+  const file = JSON.parse(JSON.stringify(R().drafts)); useBaeReviews.setState({ drafts: {}, on: {} }); R().restore(file); assert.equal(R().drafts.a?.good, '빛');
 });

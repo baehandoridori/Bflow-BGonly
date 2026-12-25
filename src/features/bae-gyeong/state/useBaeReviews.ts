@@ -9,7 +9,8 @@ import { newMarkId } from './useBaeMarks.ts';
 
 export const BAE_REVIEW_SAY = 4000;   // 좋았던 점 · 아쉬운 점 한 칸에 적을 수 있는 글자 수 (메인이 받는 검수는 모두 합쳐 2만 자)
 const KEEP = 20;
-type Draft = BaeReviewView & { at: number }; type Drafts = Record<string, Draft>;
+/** did = 열어만 본 것이 아니라 사람이 고쳤다. 남긴 검수를 다 지운 것도 적던 것이라, 비었는지로는 가를 수 없다 */
+type Draft = BaeReviewView & { at: number; did?: true }; type Drafts = Record<string, Draft>;
 export const NO_REVIEW: BaeReviewView = { rate: '', good: '', bad: '', marks: [] };
 const RATES = ['좋음', '보통', '다시'] as const;
 const text = (v: unknown) => (typeof v === 'string' ? v : '');
@@ -48,9 +49,9 @@ export function reviewFixes(have: readonly BaeMark[], review: readonly BaeMark[]
 function readDrafts(raw: unknown): Drafts {
   const out: Drafts = {}; if (!raw || typeof raw !== 'object') return out;
   for (const [pic, v] of Object.entries(raw as Record<string, unknown>)) {
-    if (!v || typeof v !== 'object') continue; const r = v as Record<string, unknown>;
+    if (!v || typeof v !== 'object' || (v as Draft).did !== true) continue; const r = v as Record<string, unknown>;
     const d = readReview({ ...r, marks: Array.isArray(r.marks) ? r.marks.map((m, i) => ({ ...(m as object), n: i + 1 })) : [] }, () => newMarkId());
-    if (!isBlankReview(d)) out[pic] = { ...d, at: typeof r.at === 'number' ? r.at : 0 };
+    out[pic] = { ...d, did: true, at: typeof r.at === 'number' ? r.at : 0 };
   }
   return out;
 }
@@ -60,10 +61,10 @@ interface ReviewsState {
   drafts: Drafts;
   /** 지금 검수 칸이 열린 그림들 (다른 그림을 보고 와도 열린 채다. 앱을 끄면 닫힌다) */
   on: Readonly<Record<string, true>>;
-  /** 검수 칸을 연다. 적던 것이 있으면 그것에서, 없으면 남긴 검수에서 시작한다 */
+  /** 검수 칸을 연다. 적던 것이 있으면 그것에서, 없으면 남긴 검수에서 시작한다. 비운 것을 되돌릴 때는 비우기 전의 초안을 통째로 준다 (고쳤다는 표시까지 돌아온다) */
   open(pic: string, saved: BaeReviewView): void;
   put(pic: string, p: Partial<BaeReviewView>): void;
-  /** 칸만 닫는다 (적던 것은 남는다) */
+  /** 칸만 닫는다. 고친 것이 있으면 적던 것으로 남고, 열어만 봤으면 남기지 않는다 */
   close(pic: string): void;
   /** 적던 것을 비우고 닫는다 */
   drop(pic: string): void;
@@ -74,8 +75,8 @@ const without = <T,>(o: Readonly<Record<string, T>>, k: string): Record<string, 
 export const useBaeReviews = create<ReviewsState>((set) => ({
   drafts: {}, on: {},
   open: (pic, saved) => set((s) => ({ on: { ...s.on, [pic]: true }, drafts: s.drafts[pic] ? s.drafts : trim({ ...s.drafts, [pic]: { ...saved, at: Date.now() } }) })),
-  put: (pic, p) => set((s) => ({ drafts: trim({ ...s.drafts, [pic]: { ...NO_REVIEW, ...s.drafts[pic], ...p, at: Date.now() } }) })),
-  close: (pic) => set((s) => ({ on: without(s.on, pic) })),
+  put: (pic, p) => set((s) => ({ drafts: trim({ ...s.drafts, [pic]: { ...NO_REVIEW, ...s.drafts[pic], ...p, did: true, at: Date.now() } }) })),
+  close: (pic) => set((s) => ({ on: without(s.on, pic), drafts: s.drafts[pic]?.did ? s.drafts : without(s.drafts, pic) })),
   drop: (pic) => set((s) => ({ on: without(s.on, pic), drafts: without(s.drafts, pic) })),
   restore: (raw) => set((s) => ({ drafts: trim({ ...readDrafts(raw), ...s.drafts }) })),
 }));
