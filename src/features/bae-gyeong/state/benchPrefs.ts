@@ -15,12 +15,17 @@ export interface BenchPrefs {
   scope: BaeFixScope;
   /** 고쳐 그리기 전에 무엇을 부탁하는지 먼저 본다 */
   reviewFirst: boolean;
+  /** 그림판 도구의 이름을 보인다 (설계 5.4) */
+  boardNames: boolean;
+  /** 고르는 창의 그림 크기 104~300 (설계 5.5) */
+  pickSize: number;
 }
-const FIRST: BenchPrefs = { matOpen: null, autoDraw: false, after: BAE_AFTER_FIRST, lifted: false, scope: 'marks', reviewFirst: false };
+const FIRST: BenchPrefs = { matOpen: null, autoDraw: false, after: BAE_AFTER_FIRST, lifted: false, scope: 'marks', reviewFirst: false, boardNames: true, pickSize: 158 };
 
 const flag = (v: unknown) => (typeof v === 'boolean' ? v : undefined);
 const READ: { [K in keyof BenchPrefs]: (v: unknown) => BenchPrefs[K] | undefined } = {
-  matOpen: flag, autoDraw: flag, lifted: flag, reviewFirst: flag,
+  matOpen: flag, autoDraw: flag, lifted: flag, reviewFirst: flag, boardNames: flag,
+  pickSize: (v) => (typeof v === 'number' && v >= 104 && v <= 300 ? v : undefined),
   scope: (v) => (v === 'marks' || v === 'all' ? v : undefined),
   after: (v) => {
     const p = v as Partial<BaeAfterPick> | null;

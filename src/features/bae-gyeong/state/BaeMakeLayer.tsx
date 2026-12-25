@@ -1,5 +1,5 @@
 // 만들기 창들 (재료 창 · 그림체 기준 창 · 부품 자르기 창 · 그림 고치기 창 · 노이즈 제거 창 · 4K로 키우기 창 · 다른 각도로 창 · 레이어로 나누기 창).
-// 창은 한 번에 하나 (14d 1장). 상태는 useBaeMake · useBaeTools · useBaeUpscale · useBaeAngle, 글자는 baeViewModel.
+// 창은 한 번에 하나 (14d 1장). 그림 고르는 창(pick/)만 그 위에 겹쳐 뜬다. 상태는 useBaeMake · useBaeTools · useBaeUpscale · useBaeAngle, 글자는 baeViewModel.
 import { useEffect, useMemo, useState } from 'react';
 import { BAE_STRIP_SRC, baeBoard, baeReswatch, baeWorking, useBaeMake } from './useBaeMake';
 import { useBaeJobs } from './useBaeJobs';
@@ -14,6 +14,7 @@ import { DenoiseWindow } from '../windows/DenoiseWindow';
 import { UpscaleWindow } from '../windows/UpscaleWindow';
 import { useBaeUpscale } from './useBaeUpscale';
 import { BoardView } from '../make/board';
+import { PickLayer } from '../pick/PickLayer';
 import { toast } from 'sonner';
 import { AngleWindow } from '../windows/AngleWindow';
 import { LayersWindow } from '../windows/LayersWindow';
@@ -47,7 +48,9 @@ export function useBenchUsual(rows: readonly BaeJob[], rate: number): BaeUsual {
   return useMemo(() => benchUsual(rows, rate), [rows, rate, pick]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
-export function BaeMakeLayer() {
+export function BaeMakeLayer() { return <><MakeWindows /><PickLayer /></>; }
+
+function MakeWindows() {
   const s = useBaeMake();   // 창 · 재료 · 작업이 바뀌면 다시 그린다
   const tools = useBaeTools();
   const upscale = useBaeUpscale();

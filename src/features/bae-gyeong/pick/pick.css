@@ -1,0 +1,34 @@
+/* 그림 고르는 창 (설계 5.5). 재료 창(z 100) 위에 겹쳐 뜬다. 카드의 움직임은 색과 테두리뿐이다. */
+.bae-root.bae-pop.bae-pop-pick { --bae-win-w: 1080px; z-index: 110; }
+.bae-pick-top { flex: none; display: grid; grid-template-columns: auto minmax(140px, 1fr) 190px; align-items: center; gap: 8px 16px; padding: 12px 16px; border-bottom: 1px solid rgb(var(--color-bg-border)); }
+.bae-pick-find { position: relative; display: block; color: rgb(var(--color-text-secondary)); }
+.bae-pick-find svg { position: absolute; top: 50%; left: 12px; transform: translateY(-50%); pointer-events: none; }
+.bae-pick-find .bae-input { width: 100%; height: var(--bae-control-s); padding-left: 34px; }
+.bae-pick-size { display: flex; align-items: center; gap: 8px; color: rgb(var(--color-text-secondary)); }
+.bae-pick-size .bae-range[type="range"] { flex: 1; width: auto; min-width: 0; }
+.bae-pick-body { flex: 1; min-height: 0; padding: 4px 16px 20px; overflow-y: auto; overscroll-behavior: contain; }
+.bae-pop-pick.is-over .bae-pick-body { outline: 2px dashed rgb(var(--bae-accent-text)); outline-offset: -8px; }
+.bae-pick-h { display: flex; align-items: baseline; gap: 8px; margin: 14px 0 8px; font-size: 0.875rem; font-weight: 600; }
+.bae-pick-h span { font-size: 0.75rem; font-weight: 500; color: rgb(var(--bae-accent-text)); }
+.bae-pick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--bae-pick)), 1fr)); gap: 14px 12px; margin: 0; padding: 0; list-style: none; }
+.bae-pick-body > .bae-pick-drop + section { margin-top: 16px; }
+.bae-pick-card { display: flex; flex-direction: column; width: 100%; padding: 0; border: 0; background: none; color: rgb(var(--color-text-primary)); text-align: left; cursor: pointer; }
+.bae-pick-card:focus { outline: none; }
+.bae-pick-pic { position: relative; display: block; border-radius: 8px; overflow: hidden; background: rgb(var(--bae-stage)); box-shadow: 0 0 0 1px rgb(var(--color-bg-border)); transition: box-shadow var(--motion-fast) var(--ease-std); }
+.bae-pick-pic img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; }
+.bae-pick-card[aria-pressed="true"] .bae-pick-pic { box-shadow: 0 0 0 3px rgb(var(--color-accent)); }
+.bae-pick-card:focus-visible .bae-pick-pic { outline: 2px solid rgb(var(--color-accent-sub)); outline-offset: 4px; }
+.bae-pick-n { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 999px; background: rgb(var(--color-accent)); color: #fff; font-size: 0.8125rem; font-weight: 600; }
+.bae-pick-name { width: 100%; margin-top: 6px; overflow: hidden; font-size: 0.8125rem; font-weight: 500; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+.bae-pick-sub { font-size: 0.75rem; color: rgb(var(--color-text-secondary)); }
+.bae-pick-drop { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-top: 12px; padding: 28px 16px; border: 1.5px dashed rgb(var(--bae-field-edge)); border-radius: 10px; color: rgb(var(--color-text-secondary)); text-align: center; }
+.bae-pick-drop p { margin: 0; font-size: 0.875rem; font-weight: 500; color: rgb(var(--color-text-primary)); }
+.bae-hint.bae-pick-note { margin: 12px 0 0; }
+.bae-pick-none { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 64px 0; font-size: 0.875rem; color: rgb(var(--color-text-secondary)); }
+.bae-pick-none p { margin: 0; }
+.bae-pick-more { display: flex; margin: 20px auto 0; }
+.bae-pick-on { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bae-pick-on img { width: 57px; height: 32px; border-radius: 5px; object-fit: cover; }
+.bae-pick-two { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (hover: hover) { .bae-pick-card:hover:not([aria-pressed="true"]) .bae-pick-pic { box-shadow: 0 0 0 2px rgb(var(--bae-field-edge)); } }
+@media (max-width: 760px) { .bae-pick-top { grid-template-columns: minmax(0, 1fr); } }
