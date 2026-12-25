@@ -289,9 +289,9 @@ export function AngleWindow(p: AngleWindowProps) {
             <div className="bw-extra" role="group" aria-label="PD메모">
               <span className="bw-extra-name">PD메모</span>
               <div className="bw-tools">
-                {tool('text', '글씨', 'B 그림을 누른 자리에 글씨 메모 (Enter로 넣기 · 쓴 메모를 다시 누르면 고치고, 글을 다 지우면 빠져요)', <Type size={16} aria-hidden="true" />, true)}
-                {tool('arrow', '화살표', '끌어서 화살표 (이것 · 여기를 가리켜요)', <ArrowUpRight size={16} aria-hidden="true" />, true)}
-                {tool('mark', '메모 펜', '빨간 펜으로 동그라미나 표시', <Highlighter size={16} aria-hidden="true" />, true)}
+                {tool('text', '빨간 글씨', 'B 그림을 누른 자리에 글씨 메모 (Enter로 넣기 · 쓴 메모를 다시 누르면 고치고, 글을 다 지우면 빠져요)', <Type size={16} aria-hidden="true" />, true)}
+                {tool('arrow', '빨간 화살표', '끌어서 화살표 (이것 · 여기를 가리켜요)', <ArrowUpRight size={16} aria-hidden="true" />, true)}
+                {tool('mark', '빨간 펜', '빨간 펜으로 동그라미나 표시', <Highlighter size={16} aria-hidden="true" />, true)}
                 <span className="bae-ag-sep" aria-hidden="true" />
                 <button type="button" className="bae-ib" aria-label="되돌리기" title="되돌리기 (붓과 메모를 섞어서 마지막 것부터)" disabled={!ui.undo} onClick={() => ctl.undo()}><Undo2 size={16} aria-hidden="true" /></button>
                 <button type="button" className="bae-ib" aria-label="모두 지우기" title="붓과 메모를 모두 지워요" disabled={!ui.clear} onClick={() => ctl.clearPaint()}><Trash2 size={16} aria-hidden="true" /></button>

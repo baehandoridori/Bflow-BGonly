@@ -313,13 +313,15 @@ test('stages 5 · 7: the screen opens both tools from the start row, the drop zo
   assert.deepEqual([...start.matchAll(/onStart\('([a-z]+)'\)[^\n]*\/>([^<]+)</g)].map((m) => [m[1], m[2]]), [['new', '새 배경 만들기'], ['same', '같은 장소 다른 컷'], ['import', '불러온 그림 손보기']]);
   const pick = readFileSync('src/features/bae-gyeong/home/ImportPick.tsx', 'utf8');
   assert.match(pick, /\['upscale', 'denoise', 'layers', 'angle'\]/); assert.match(pick, /onClick=\{\(\) => onTool\(t\)\}/);
-  assert.match(view, /<ImportPick file=\{imported\} onTool=\{\(t\) => \{ setImported\(null\); if \(t === 'fix'\) fixFile\(imported\); else onZone\(t, imported\); \}\}/);
+  assert.match(view, /<ImportPick pic=\{imported\} onTool=\{\(t\) => \{ setImported\(null\); onImport\(t, imported\); \}\}/);
+  assert.match(view, /if \(!j\) \{ const file = fileOfPick\(p\); if \(t === 'fix'\) fixFile\(file\); else onZone\(t, file\); return; \}/, '파일이면 놓는 자리와 같은 길');
   assert.match(view, /zone === 'layers'\) void useBaeAngle\.getState\(\)\.openLayersFile\(file\)/);
   assert.match(view, /else void useBaeAngle\.getState\(\)\.openAngleFile\(file\)/);
   assert.equal((view.match(/onLayers:/g) ?? []).length, 3, 'bench result, my record, my team record');
   assert.equal((view.match(/onAngle:/g) ?? []).length, 3, 'bench result, my record, my team record');
   const picks = [...view.matchAll(/data-pick="([a-z]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(picks, ['import'], '그림 고르기 칸은 하나');
+  assert.deepEqual(picks, [], '그림은 고르는 창 하나에서 고른다');
+  assert.match(readFileSync('src/features/bae-gyeong/pick/PickWindow.tsx', 'utf8'), /data-pick="window"/);
   const job = readFileSync('src/features/bae-gyeong/records/JobView.tsx', 'utf8');
   assert.match(job, /onClick=\{p\.onLayers\}/); assert.match(job, /onClick=\{p\.onAngle\}/); assert.match(job, /onClick=\{p\.onShowPsd\}/);
   assert.match(job, /이어서 만들기/); assert.match(job, /PSD가 있는 폴더 열기/);

@@ -113,7 +113,7 @@ export function JobView(p: BaeJobViewProps) {
                       <OrderBlock order={pd} />
                       {pd.director && pd.director.ko.length ? (
                         <div className="bae-jv-dir">
-                          <p className="bae-jv-dir-h">개발자 지문 · 매뉴얼과 고정 문장보다 먼저 따랐어요</p>
+                          <p className="bae-jv-dir-h">꼭 지킬 말 · 매뉴얼과 고정 문장보다 먼저 따랐어요</p>
                           <ol className="bae-jv-dir-list">
                             {pd.director.ko.map((t, i) => <li key={i}><span>{t}</span>{dirPair ? <span className="bae-jv-dir-en">{pd.director!.en[i]}</span> : null}</li>)}
                           </ol>

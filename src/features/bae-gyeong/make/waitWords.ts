@@ -43,7 +43,7 @@ export function waitReads(j: Pick<BaeActiveJob, 'inputs'>, hasLibrary: boolean):
   return [
     inp.rough.noteCount > 0 && '빨간 메모 읽는 중',
     inp.place && (inp.place.mode === 'sheet' ? '부품 시트 보는 중' : '기준 배경 보는 중'),
-    inp.refs.length > 0 && '레퍼런스 보는 중',
+    inp.refs.length > 0 && '참고 그림 보는 중',
     hasLibrary && !inp.place && '비슷한 팀 배경 찾는 중',
   ].filter((v): v is string => typeof v === 'string');
 }

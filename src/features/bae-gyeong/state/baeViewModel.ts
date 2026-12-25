@@ -21,6 +21,7 @@ import { fixBrief, fixCarried, fixPlanOf, fixTargetOfActive, fixTargetOfRecord, 
 import { useBaeTools } from './useBaeTools';
 import { useBaeAfter } from './useBaeAfter';
 import { AWAY_NOTE, fixGate } from './fixGate';
+import { screenWords } from './screenWords';
 import { NO_LOOKS, activeLooks, chainCards, recordLooks } from './lookViews';
 import { matOwners } from './matSource';
 import { matPaneView, roughShot, tintOf } from './matView';
@@ -32,6 +33,10 @@ import { clockText, waitNow, waitWords, type WaitNow } from '../make/waitWords';
 import { BAE_MEASURED, aboutText, baeUsual, bothCost, mendUsual, secText, wonText, type BaeUsual } from '../make/usual';
 import { roughShown, stripCells } from '../make/strip';
 import type { SheetItem } from '../make/sheet/sheetPlayer';
+import type { BoardPerspLink } from '../make/board/boardWindow';
+import { materialSentence } from '../pick/pickModel';
+import { pickBases, pickRefs } from './pickFor';
+import { useBaeJobs, visibleBaeJobs } from './useBaeJobs';
 
 export const KIND_LABEL: Record<string, string> = { new: '새 배경', same: '같은 장소', edit: '고친 그림', angle: '다른 각도', layers: '레이어', import: '불러온 그림', upscale: '4K', denoise: '노이즈 제거' };
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -78,7 +83,7 @@ function styleRow(mode: 'auto' | 'manual', picks: string[], bases = 0, short = f
 /** 그림체 기준 창에 보일 안내 (기준 배경이 있으면 예시를 보내지 않는다 — HTML syncStyleForPlace). 없으면 null. */
 export function stylePlaceHint(): string | null {
   const s = useBaeMake.getState(); const m = baePlaceMode(s.bases);
-  return m ? baeStyleForPlace(m, s.styleMode).hint : null;
+  return m ? screenWords(baeStyleForPlace(m, s.styleMode).hint) : null;
 }
 /**
  * 결과 다듬기 줄 (HTML syncNoiseBtn · syncLockRow · upSync 의 글). size = 4K 버튼을 둘 그림의 크기와 비율 (없으면 4K 버튼 없음),
@@ -99,28 +104,40 @@ export function toolsView(q: {
   };
 }
 
+/** 넣은 그림의 이름: 고른 그림이면 그 기록의 제목, 파일이면 파일 이름 */
+function calledOf(x: { jobId?: string | null; name?: string }, other: string): string {
+  const j = x.jobId ? visibleBaeJobs(useBaeJobs.getState()).find((r) => r.id === x.jobId) : null; const name = (j ? recordTitle(j) : x.name) || other;
+  return name.length > 24 ? `${name.slice(0, 24)}…` : name;
+}
+/** '투시 가이드' 묶음에 건네는 것 (재료 창 · 그림판 창) */
+export function perspLink(): BoardPerspLink {
+  const s = useBaeMake.getState();
+  return {
+    value: s.persp, options: PERSPECTIVES.map((p) => ({ id: p.id, label: p.label })), hint: PERSPECTIVES.find((p) => p.id === s.persp)?.hint ?? '',
+    onPick: s.setPersp, onUse: s.setGuideUse, useText: s.persp === 'auto' ? '' : guideSummaryKo(s.persp, s.guide),
+  };
+}
 /** 재료 창 */
 export function materialProps(a: { onAddRefs(files: File[]): void; isAdmin: boolean; usual: BaeUsual }): Omit<MaterialWindowProps, 'board'> {
   const s = useBaeMake.getState(); const g = s.guide;
   const prev = s.job?.order ?? null;
   const carry = prev && s.job?.inputs ? carryList(prev, s.job.inputs.rough.key) : [];
-  const fv = baeBaseFieldView(s.bases, BAE_BASE_MAX);
+  const fv = baeBaseFieldView(s.bases, BAE_BASE_MAX); const link = perspLink();
   return {
     kind: s.kind === 'same' || s.bases.length ? 'same' : 'new',
     request: s.request, onRequest: s.setRequest,
     dirNotes: dirNotes(s.request), dirUnclosed: dirUnclosed(s.request),
     placeName: s.placeName, onPlaceName: s.setPlaceName, place: s.place, onPlace: s.setPlace,
     time: s.time, times: TIMES_BUILTIN.map((t) => ({ id: t.id, label: t.label })), onTime: s.setTime,
-    persp: s.persp, persps: PERSPECTIVES.map((p) => ({ id: p.id, label: p.label })), onPersp: s.setPersp,
-    perspHint: PERSPECTIVES.find((p) => p.id === s.persp)?.hint ?? '',
-    guideUse: s.persp === 'auto' ? null : g.placed, onGuideUse: s.setGuideUse,
-    guideUseText: s.persp === 'auto' ? '' : guideSummaryKo(s.persp, g),
+    persp: link.value, persps: link.options, onPersp: link.onPick, perspHint: link.hint,
+    guideUse: s.persp === 'auto' ? null : g.placed, onGuideUse: link.onUse, guideUseText: link.useText,
     refs: s.refs.map((r) => ({ id: String(r.id), src: r.src, note: r.note })), refMax: 4,
-    onAddRefs: a.onAddRefs, onRefNote: (id, note) => s.setRefNote(Number(id), note), onRemoveRef: (id) => s.removeRef(Number(id)),
+    onAddRefs: a.onAddRefs, onPickRefs: () => { void pickRefs(); }, onRefNote: (id, note) => s.setRefNote(Number(id), note), onRemoveRef: (id) => s.removeRef(Number(id)),
     onEditRef: (id) => s.openImgEdit('ref', Number(id)), onEditBase: (id) => s.openImgEdit('base', Number(id)),
     bases: s.bases.map((b) => ({ id: String(b.id), src: b.src, note: b.note, parts: b.parts.length })), baseMax: BAE_BASE_MAX,
-    onAddBases: (files) => { void s.addBases(files); }, onBaseNote: (id, note) => s.setBaseNote(Number(id), note), onRemoveBase: (id) => s.removeBase(Number(id)),
+    onAddBases: (files) => { void s.addBases(files); }, onPickBases: () => { void pickBases(); }, onBaseNote: (id, note) => s.setBaseNote(Number(id), note), onRemoveBase: (id) => s.removeBase(Number(id)),
     baseHint: fv.hint, partsButton: fv.partsButton, onOpenParts: () => s.openParts(0), lockOn: s.lockOn, onLockOn: s.setLockOn,
+    sentence: materialSentence(s.bases.map((b, i) => calledOf(b, `기준 배경 ${i + 1}`)), s.refs.map((r, i) => calledOf(r, `참고 그림 ${i + 1}`))),
     stripSrc: BAE_STRIP_SRC, styleRow: styleRow(s.styleMode, s.manualPicks, s.bases.length), onOpenStyle: s.openStyle,
     carry: carry.length ? { count: carry.length, on: s.carryOn, text: carry.join('\n') } : null, onCarry: (on) => s.set('carryOn', on),
     foot: s.autoDraw ? `주문서가 오면 바로 그림까지 그려요. 둘을 더해 ${bothCostText(a.usual)}` : `주문서 한 번에 ${orderCost(a.usual)}이에요. 그림은 PD가 쓴 요약을 읽어 본 다음에 만들어요.`,
@@ -128,21 +145,21 @@ export function materialProps(a: { onAddRefs(files: File[]): void; isAdmin: bool
   };
 }
 
-/** 보낼 이미지 순서 (HTML renderPrepared 의 그림 줄): 러프 · 레퍼런스 · 예시 · 기본 스타일 띠 */
+/** 보낼 이미지 순서 (HTML renderPrepared 의 그림 줄): 러프 · 참고 그림 · 예시 · 기본 스타일 띠 */
 function sendList(j: BaeActiveJob): { src: string; label: string }[] {
   const inp = j.inputs; if (!inp) return [];
   const out: { src: string; label: string }[] = [{ src: inp.rough.small, label: '1번 ' + inp.rough.label }];
   (inp.place?.items ?? []).forEach((it) => out.push({ src: it.small, label: `${out.length + 1}번 ${it.label}${it.note ? ` (${it.note})` : ''}` }));
-  inp.refs.forEach((r) => out.push({ src: r.small, label: `${out.length + 1}번 레퍼런스` }));
+  inp.refs.forEach((r) => out.push({ src: r.small, label: `${out.length + 1}번 참고 그림` }));
   for (const id of j.order?.picks ?? []) { const e = BAE_LIBRARY_DEFAULT.find((x) => x.id === id); if (e) out.push({ src: baeLibSrc(e.file ?? ''), label: `${out.length + 1}번 예시 ${id}` }); }
   out.push({ src: BAE_STRIP_SRC, label: '마지막 그림체 기준' });
   return out;
 }
 
-/** 스타일 예시 한 줄 (HTML '레퍼런스 이미지 예시: L2 아파트 집 안 (현관에서 본 거실) · 까닭'). */
+/** 스타일 예시 한 줄 ('그림체 예시: L2 아파트 집 안 (현관에서 본 거실) · 까닭'). */
 function styleLine(picks: string[], reason: string): string {
   const names = picks.map((id) => { const e = BAE_LIBRARY_DEFAULT.find((x) => x.id === id); return e ? `${id} ${e.name}` : id; });
-  return names.length ? `레퍼런스 이미지 예시: ${names.join(' · ')}${reason ? ' · ' + reason : ''}` : reason;
+  return names.length ? `그림체 예시: ${names.join(' · ')}${reason ? ' · ' + reason : ''}` : reason;
 }
 /** 설정 책장의 그림 모델 (관리자가 정한 것). */
 export function teamImageModel(): { model: string; label: string } {
@@ -187,7 +204,7 @@ export function fixViewOf(t: BaeFixTarget, q: FixLook): BaeFixView {
     note: q.busy ? say('info', q.busy) : bare ? say('warn', '러프가 비어 있어요. 러프를 다시 그리거나 넣어 주세요.') : lost ? say('warn', '재료 칸에서 기준 배경을 다시 골라 주세요. 없이 그리려면 빼면 돼요.') : tell ? say('info', tell) : null,
     go: { ...p.ready, ok: p.ready.ok && !q.busy && !starting && !bare && !lost },
     cost: look ? lookCost(t, q) : reviewFirst ? orderCost(q.usual) : bothCostText(q.usual),
-    first: reviewFirst, brief: look && review === t.key ? fixBrief(t, p) : null, carried: p.route.carry === 'request' ? fixCarried(t) : [],
+    first: reviewFirst, inked: p.marks.some((m) => m.kind === 'ink'), brief: look && review === t.key ? fixBrief(t, p) : null, carried: p.route.carry === 'request' ? fixCarried(t) : [],
     opts: look ? { ...opts, tiers: [], hint: '' } : opts,
     onScope: (s) => pick(t.key, s), onFirst: setReviewFirst, onRewrite: rewrite, onCarryIn: () => carryIn(t),
   };
@@ -226,7 +243,7 @@ export function activeOrderPane(j: BaeActiveJob, seconds: number, usual: BaeUsua
   return {
     state, statusText, sendList: sendList(j),
     summary: o.summary, style: o.place ? PLACE_STYLE : styleLine(o.picks.filter((id) => lib.some((e) => e.id === id) || BAE_LIBRARY_DEFAULT.some((e) => e.id === id)), o.reason),
-    notes: o.notes,
+    notes: o.notes.map(screenWords),
     director: o.director ? { ko: o.director.ko, en: o.director.en, replacedKo: o.director.replaced.map((k) => DIR_MARKER_KO[k] ?? k) } : null,
     revisions: o.revisions, prompt: j.promptText, promptCount: promptCountText(j.promptText).text,
     revise: canOrderAgain ? {
@@ -253,7 +270,7 @@ export function recordOrderPane(j: BaeJob, edit?: BaeRecordEdit): BaeOrderPaneVi
   return {
     state: 'done', statusText: '', sendList: [],
     summary: pd.summaryKo, style: j.summary.base ? PLACE_STYLE : styleLine(j.summary.picks ?? [], pd.reason ?? ''),
-    notes: pd.notesKo ?? [],
+    notes: (pd.notesKo ?? []).map(screenWords),
     director: pd.director && pd.director.ko.length ? { ko: pd.director.ko, en: pd.director.en, replacedKo: (pd.director.replaced ?? []).map((k) => DIR_MARKER_KO[k] ?? k) } : null,
     revisions: pd.revisions ?? [], prompt: pd.prompt ?? '', promptCount: pd.prompt ? promptCountText(pd.prompt).text : '',
     revise: edit && !baeRecordEditBlock(j) ? recordRevise(j, edit) : null, draw: null, readyAt: 0,
@@ -319,7 +336,7 @@ export function activeBench(q: BenchLook): BaeBenchView {
     alt: r ? (a ? '다른 각도로 그린 그림' : '만든 배경 그림') : j.partials.length ? '그리는 중인 그림' : j.fix ? '고치기 전 그림' : a ? '보낸 밑그림' : '러프',
     sheets, under: j.fix ? '고치기 전' : a ? '밑그림' : '러프',
     strip: first ? stripCells({ first, firstLabel: j.fix ? '고치기 전' : a ? '보낸 밑그림' : '러프', partials: j.partials, result: r?.url ?? null }) : [],
-    waiting, still: !!r, canMark: true, tint: r ? tintOf(fixTargetOfActive(j)) : null,
+    waiting, still: !!r, canMark: true, tint: r ? tintOf(fixTargetOfActive(j)) : null, ink: r || j.partials.length ? undefined : j.fix?.sent.ink,
     words: wait && (waiting || (stage === 'done' && !fixed?.why)) ? waitWords(wait) : [],
     clock: wait ? clockText(wait, q.usual) : j.orderSec != null ? `주문서 ${tookText(j.orderSec)}` : '',
     facts: r ? [{ k: '크기', v: `${r.w}×${r.h}` }] : [],
@@ -357,7 +374,7 @@ function activeMaterials(j: BaeActiveJob): BaeMaterialsView {
   return {
     rough: j.inputs ? { src: j.inputs.rough.annotated ?? j.inputs.rough.small, alt: '러프', name: j.inputs.rough.noteCount ? '러프와 빨간 메모' : '러프', sub: j.inputs.rough.noteCount ? `빨간 메모 ${j.inputs.rough.noteCount}개` : '' }
       : now ? { src: now, alt: '러프', name: '러프', sub: '' } : null,
-    refs: s.refs.map((r) => ({ id: String(r.id), src: r.src, alt: '레퍼런스', note: r.note })), refMax: 4,
+    refs: s.refs.map((r) => ({ id: String(r.id), src: r.src, alt: '참고 그림', note: r.note })), refMax: 4,
     bases: s.bases.map((b, i) => ({ id: String(b.id), src: b.src, alt: `기준 배경 ${i + 1}`, note: b.note })), baseMax: BAE_BASE_MAX, sheet: null,
     stripSrc: BAE_STRIP_SRC, styleRow: styleRow(s.styleMode, s.manualPicks, s.bases.length, true),
     descLabel: '설명', desc: s.request,
@@ -405,7 +422,7 @@ export function recordMaterials(j: BaeJob): BaeMaterialsView {
   const [was, noted] = byPicture(j) ? ['고치기 전 그림', '고치기 전 그림과 표시'] : ['러프', '러프와 빨간 메모'];
   return {
     rough: j.images.rough || j.images.roughNotes ? { src: (j.images.roughNotes ?? j.images.rough)!, alt: was, name: j.images.roughNotes ? noted : was, sub: '' } : null,
-    refs: (j.images.refs ?? []).map((src, i) => ({ id: `${j.id}-${i}`, src, alt: '레퍼런스', note: sm.refNotes?.[i] ?? '' })),
+    refs: (j.images.refs ?? []).map((src, i) => ({ id: `${j.id}-${i}`, src, alt: '참고 그림', note: sm.refNotes?.[i] ?? '' })),
     ...(byPicture(j) ? { refsLabel: '참고', refMax: j.images.refs?.length ? 4 : 0 } : { refMax: 4 }),
     bases: (j.images.bases ?? []).map((src, i) => ({ id: `${j.id}-b${i}`, src, alt: `기준 배경 ${i + 1}`, note: sm.base?.notes?.[i] ?? '' })),
     baseMax: BAE_BASE_MAX, sheet: j.images.sheet ?? null,
@@ -554,7 +571,7 @@ export function jobViewProps(j: BaeJob, rate: number, localResult: string | null
       ...(j.result.model ? [{ k: j.result.finish?.upscale ? '4K 모델' : '그림 모델', v: j.result.model }] : [])],
     mat: recordMaterials(j), fix: fixList(j),
     orderPane: recordOrderPane(j),
-    pd: pd ? { summary: j.kind === 'angle' && j.summary.angle ? angleOrderText(j.summary.angle.memo) : pd.summaryKo ?? '', ask: pd.revisions?.at(-1) ?? '', notes: look ? [] : pd.notesKo ?? [], style: j.summary.base ? PLACE_STYLE : pd.reason ?? '', pdNote: '', head: [],
+    pd: pd ? { summary: j.kind === 'angle' && j.summary.angle ? angleOrderText(j.summary.angle.memo) : pd.summaryKo ?? '', ask: pd.revisions?.at(-1) ?? '', notes: look ? [] : (pd.notesKo ?? []).map(screenWords), style: j.summary.base ? PLACE_STYLE : pd.reason ?? '', pdNote: '', head: [],
       prompt: pd.prompt ?? '', revisions: pd.revisions ?? [], director: pd.director ? { ko: pd.director.ko, en: pd.director.en } : null } : null,
   };
 }

@@ -72,7 +72,7 @@ export function createBaeEdit(deps: BaeEditDeps) {
       }
       deps.progress({ jobId: q.jobId, phase: 'draw', memo: raw ? 'raw' : 'done' });
 
-      const prompt = editPrompt(memo, { refs: q.images.length - 1, ink: q.edit.marks.some((m) => m.kind === 'ink') });
+      const prompt = editPrompt(memo, { refs: q.images.length - 1, ink: q.note.lines.some((l) => l.ink) });
       const prefs = deps.imagePrefs.get();
       const fields: BaeImageFormField[] = imageFields({ model, prompt, size: q.size, quality, stream: false, imageCount: q.images.length }, 'image[]')
         .map((f) => ('file' in f ? { name: f.name, file: { bytes: q.images[f.file], filename: f.filename, type: f.type } } : f));

@@ -80,7 +80,7 @@ export function baeBytesDataUrl(bytes: Uint8Array, ext: 'png' | 'jpg'): string {
   for (let i = 0; i < bytes.length; i += step) bin += String.fromCharCode(...bytes.subarray(i, i + step));
   return `data:image/${ext === 'png' ? 'png' : 'jpeg'};base64,${btoa(bin)}`;
 }
-export interface BaeBaseDraft { id: number; file: string; w: number; h: number; note: string; parts: BaePlacePart[]; sw: BaePlaceSwatches; jobId?: string | null }
+export interface BaeBaseDraft { id: number; file: string; w: number; h: number; note: string; parts: BaePlacePart[]; sw: BaePlaceSwatches; jobId?: string | null; name?: string }
 /** 초안에 남길 기준 배경: 글은 data 에, 그림은 base_N.png/jpg 파일로 (보관함이 받는 이름). 그림을 못 읽으면 뺀다. */
 export function baeBasesToDraft(bases: readonly BaePlaceBase[]): { list: BaeBaseDraft[]; images: Record<string, Uint8Array> } {
   const list: BaeBaseDraft[] = []; const images: Record<string, Uint8Array> = {};
@@ -88,7 +88,7 @@ export function baeBasesToDraft(bases: readonly BaePlaceBase[]): { list: BaeBase
     const d = baeDataUrlBytes(b.src); if (!d) return;
     const file = `base_${i + 1}.${d.ext}`; images[file] = d.bytes;
     list.push({ id: b.id, file, w: b.w, h: b.h, note: b.note, parts: b.parts.map((p) => ({ x0: p.x0, y0: p.y0, x1: p.x1, y1: p.y1, name: p.name || '' })), sw: { auto: b.sw.auto ? b.sw.auto.slice() : null, off: b.sw.off.slice(), add: b.sw.add.slice() },
-      ...(b.jobId ? { jobId: b.jobId } : {}) });
+      ...(b.jobId ? { jobId: b.jobId } : {}), ...(b.name ? { name: b.name } : {}) });
   });
   return { list, images };
 }
@@ -106,7 +106,7 @@ export function baeBasesFromDraft(list: unknown, images: Record<string, Uint8Arr
     out.push({ id: typeof b.id === 'number' && Number.isFinite(b.id) ? b.id : out.length + 1, src: baeBytesDataUrl(images[b.file], b.file.endsWith('.png') ? 'png' : 'jpg'),
       w: Number(b.w) || 0, h: Number(b.h) || 0, note: typeof b.note === 'string' ? b.note.slice(0, 200) : '', parts,
       sw: { auto: Array.isArray(sw.auto) ? hexList(sw.auto) : null, off: hexList(sw.off), add: hexList(sw.add) },
-      ...(typeof b.jobId === 'string' && b.jobId ? { jobId: b.jobId } : {}) });
+      ...(typeof b.jobId === 'string' && b.jobId ? { jobId: b.jobId } : {}), ...(typeof b.name === 'string' && b.name ? { name: b.name.slice(0, 80) } : {}) });
   }
   return out;
 }

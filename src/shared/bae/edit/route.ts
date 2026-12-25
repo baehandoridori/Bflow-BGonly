@@ -1,6 +1,7 @@
 /** 고칠 때 어느 길로 갈까 (설계 7.3): 지금 그림을 보고 그리나(picture), 주문서부터 다시 쓰나(order). 사람에게 묻지 않고 앱이 정한다. */
 import type { BaeJob } from '../jobs';
-import type { BaeEditMark, BaeEditRecord } from './marks.ts';
+// @ts-ignore TS5097 — node --test 가 이 파일을 그대로 읽으므로 .ts 확장자가 있어야 한다(officeLive.ts 와 같다).
+import { BAE_INK_SAY, type BaeEditMark, type BaeEditRecord } from './marks.ts';
 import type { BaeMatField } from './materials.ts';
 
 /** order = 제 주문서가 있는 그림 · mended = 그림을 보고 이어 고친 그림 · other = 다른 각도 · 불러온 그림 · 4K 처럼 제 재료가 없는 그림 */
@@ -20,8 +21,12 @@ const REWRITE: readonly BaeMatField[] = ['rough', 'request', 'bases', 'place'];
 
 export function fixRoute(pic: BaePicKind, ask: { scope: 'marks' | 'all'; ink: boolean; changed: readonly BaeMatField[] }): FixRoute {
   if (pic === 'other' || ask.scope === 'marks' || !ask.changed.some((f) => REWRITE.includes(f))) return { by: 'picture', carry: null, note: null };
-  return { by: 'order', carry: pic === 'order' ? null : ask.changed.includes('rough') ? 'request' : 'orders', note: ask.ink ? '그린 것은 PD만 봐요' : null };
+  // 제 주문서를 고칠 때는 PD 가 표시한 그림을 보지만, 새 주문서를 쓸 때는 적은 말만 이어 보낸다
+  const carry = pic === 'order' ? null : ask.changed.includes('rough') ? 'request' : 'orders';
+  return { by: 'order', carry, note: !ask.ink ? null : carry ? '주문서를 새로 써서 그린 것은 보내지 못해요. 어떻게 바꿀지 말로 적어 주세요' : '그린 것은 PD만 봐요' };
 }
+/** 새 주문서에 이어 갈 말이 있는 표시. '그린 대로'는 그린 것을 못 보는 PD 에게 뜻이 없다 */
+const tells = (m: BaeEditMark) => !m.keep && !!m.say.trim() && !(m.kind === 'ink' && m.say.trim() === BAE_INK_SAY);
 
 const COLS = ['왼쪽', '', '오른쪽'], ROWS = ['위', '', '아래'];
 const third = (v: number) => (v < 1 / 3 ? 0 : v < 2 / 3 ? 1 : 2);
@@ -31,7 +36,7 @@ const whereText = (m: Pick<BaeEditMark, 'x' | 'y'>) => [COLS[third(m.x)], ROWS[t
 /** 새 주문서에 이어 보낼 말 (order/finish.ts carryList 와 같은 크기): 고치기 한 번이 한 줄, 한 줄 300자, 마지막 여섯 줄. 지킬 자리만 적은 것은 이어 갈 것이 없다. */
 export function baeEditCarry(edits: readonly BaeEditRecord[]): string[] {
   const line = (e: BaeEditRecord) => {
-    const say = e.marks.filter((m) => !m.keep && m.say.trim()).map((m) => `${whereText(m)}: ${m.say.trim()}`);
+    const say = e.marks.filter(tells).map((m) => `${whereText(m)}: ${m.say.trim()}`);
     if (e.whole.trim()) say.push(`그림 전체: ${e.whole.trim()}`);
     if (e.scope === 'all') say.push(...(e.changed ?? []));
     const t = say.join(', ').replace(/\s+/g, ' ').trim();

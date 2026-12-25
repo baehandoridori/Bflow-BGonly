@@ -197,10 +197,10 @@ export function PartsWindow(p: PartsWindowProps) {
               )) : <span className="bae-hint">색 견본이 없어요</span>}
             </div>
             <div className="bae-pt-swbar">
-              <button type="button" className="bae-btn bae-btn-s" aria-pressed={picking} onClick={() => setPicking(!picking)}><Pipette size={14} aria-hidden="true" />스포이드로 색 더하기</button>
+              <button type="button" className="bae-btn bae-btn-s" aria-pressed={picking} onClick={() => setPicking(!picking)}><Pipette size={14} aria-hidden="true" />그림에서 색 집기</button>
               <button type="button" className="bae-btn bae-btn-ghost bae-btn-s" onClick={() => p.onSwatchReset(b.id)}><RotateCcw size={14} aria-hidden="true" />자동 색 다시</button>
             </div>
-            <p className="bae-hint">색은 부품을 뺀 나머지에서 자동으로 골라요. 빠진 색(걸레받이 같은)은 스포이드로 더하고, 필요 없는 색은 ×로 빼요.</p>
+            <p className="bae-hint">색은 부품을 뺀 나머지에서 자동으로 골라요. 빠진 색(걸레받이 같은)은 그림에서 집어 더하고, 필요 없는 색은 ×로 빼요.</p>
           </section>
         </div>
       </div>

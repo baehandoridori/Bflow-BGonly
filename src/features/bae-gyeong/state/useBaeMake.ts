@@ -23,10 +23,12 @@ import { baeCallKind, baeDrawKind, baeEditOf, baeFromOf, baeLabelOf, baeTitleOf,
 import { benchPrefs } from './benchPrefs';
 import { useBaeAfter } from './useBaeAfter';
 import { markedFrom, peekMarks } from '../make/markImage';
-import { useBaeMarks, type BaeMarksSent } from './useBaeMarks';
+import { useBaeMarks, type BaeInk, type BaeMarksSent } from './useBaeMarks';
 import { editRecord, marksText, type BaeEditRecord, type BaeMark } from '@/shared/bae/edit/marks';
 import { baeMatChanges, baeMatSentence, type BaeMatChange, type BaeMatSnap } from '@/shared/bae/edit/materials';
 import type { BaeEditDrawCall } from '@/shared/bae/edit/calls';
+import { pictureName } from '../pick/pickModel';
+import type { PickedPicture } from '../pick/usePick';
 import { matJobOf, type FixJob } from './fixPlan';
 import { draftNeedsAsk, matOwners, recordBox } from './matSource';
 import { insetHere } from './insetHere';
@@ -50,7 +52,7 @@ export const baeLibSrc = (file: string) => LIB_URLS[`../assets/library/${file}`]
 export const BAE_STRIP_SRC = baeLibSrc('strip.jpg');
 
 export type BaeMakePhase = 'ordering' | 'order-failed' | 'ordered' | 'revising' | 'drawing' | 'done' | 'failed' | 'stopped';
-export interface BaeRef { id: number; src: string; note: string; img: HTMLImageElement; /** 만든 그림에서 고른 것이면 그 기록의 번호 */ jobId?: string | null }
+export interface BaeRef { id: number; src: string; note: string; img: HTMLImageElement; /** 만든 그림에서 고른 것이면 그 기록의 번호 */ jobId?: string | null; /** 파일이나 고른 그림의 이름 */ name?: string }
 /** 결과 한 장 (지금 작업): 판(색 맞춤 · 노이즈 제거)을 바꾸면 url · variant 가 바뀐다. */
 export interface BaeActiveResult {
   url: string; w: number; h: number; sec: number; costUsd: number | null; model: string;
@@ -120,7 +122,7 @@ interface FixWith { id: string; from: string; reviewImage: string | null; edit: 
 interface FixFresh extends FixWith { carry: string[]; onStarted?(): void }
 /** 지금 그림을 보고 고치기: cur = 보낸 지금 그림(원래 크기), follow = 지금 재료가 이 그림의 것이라 새 그림이 이어받는다 */
 export interface BaeEditRun extends Omit<BaeFixRun, 'back'> { cur: Blob; size: [number, number]; follow: boolean; onStarted?(): void; onBack?(): void }
-type Win = null | 'material' | 'style' | 'parts' | 'imgedit' | 'denoise' | 'upscale' | 'angle' | 'layers';
+type Win = null | 'material' | 'board' | 'style' | 'parts' | 'imgedit' | 'denoise' | 'upscale' | 'angle' | 'layers';
 
 interface MakeState {
   kind: 'new' | 'same';
@@ -144,6 +146,8 @@ interface MakeState {
   /** 지난 그림의 재료를 이어받는 중 · 이어받아서 바꾸기 전으로 되돌릴 수 있다 */
   resuming: boolean; resumed: boolean;
   win: Win; winAuto: boolean; styleBack: Win;
+  /** 그림판 창을 재료 창에서 열었다 (닫으면 그리로 돌아간다) */
+  boardBack: boolean;
   job: BaeActiveJob | null;
   makingBig: boolean;
   showNotes: boolean;
@@ -165,6 +169,9 @@ interface MakeState {
   // 동작
   openMaterial(kind?: 'new' | 'same'): void;
   closeWin(): void;
+  /** 그림판 창 (설계 5.4): 지금 재료의 러프를 크게 그린다 */
+  openBoard(): void;
+  closeBoard(): void;
   openStyle(): void;
   backFromStyle(): void;
   set<K extends keyof MakeState>(k: K, v: MakeState[K]): void;
@@ -181,10 +188,10 @@ interface MakeState {
   setImageModel(m: string): void;
   setStyleMode(m: StyleMode): void;
   togglePick(id: string): void;
-  addRefs(files: File[]): Promise<void>;
+  addRefs(list: readonly (File | PickedPicture)[]): Promise<void>;
   setRefNote(id: number, note: string): void;
   removeRef(id: number): void;
-  addBases(files: Array<File | Blob>): Promise<void>;
+  addBases(list: readonly (File | Blob | PickedPicture)[]): Promise<void>;
   /** 결과 그림 · 불러온 그림을 기준 배경으로 (HTML btnUseBase). jobId = 만든 그림이면 그 기록. 넣었으면 참. */
   addBaseFrom(src: string | Blob, jobId?: string | null): Promise<boolean>;
   setBaseNote(id: number, note: string): void;
@@ -221,7 +228,7 @@ interface MakeState {
    * carry = 제 주문서가 없는 그림이라 새 주문서를 쓴다 (앞서 고친 말을 이어 보낸다). hold = 주문서에서 멈춰 보여 준다.
    * 주문서를 못 고치면 앞 그림으로 돌아가고(onBack) 까닭은 fixFail 에. 어느 쪽이 실패해도 찍은 것은 남고, 저절로 다시 부르지 않는다.
    */
-  fixByOrder(p: { marks: readonly BaeMark[]; whole: string; src: string; rec?: BaeJob | null; changed?: readonly BaeMatChange[]; carry?: string[] | null; hold?: boolean; onStarted?(): void; onBack?(): void }): Promise<void>;
+  fixByOrder(p: { marks: readonly BaeMark[]; whole: string; ink?: BaeInk; src: string; rec?: BaeJob | null; changed?: readonly BaeMatChange[]; carry?: string[] | null; hold?: boolean; onStarted?(): void; onBack?(): void }): Promise<void>;
   /** 주문서에서 멈춘 고치기를 접고 앞 그림으로. 고치던 그림의 번호를 돌려준다 (멈춘 고치기가 아니면 null) */
   rewindFix(): string | null;
   /**
@@ -323,8 +330,10 @@ function autoSwatches(id: number) {
   };
   void baeAutoSwatches(b).then((auto) => apply(auto), () => apply(null));
 }
-async function pushBase(src: string, img: HTMLImageElement, note = '', jobId: string | null = null): Promise<BaePlaceBase> {
-  const b: BaePlaceBase = { id: ++baseSeq + Date.now(), src, w: img.naturalWidth || img.width, h: img.naturalHeight || img.height, note, parts: [], sw: baeEmptySwatches(), ...(jobId ? { jobId } : {}) };
+/** 파일이든 고르는 창에서 온 그림이든 같은 모양으로 */
+const pictureOf = (v: Blob | PickedPicture) => ('blob' in v ? { blob: v.blob, from: { ...(v.jobId ? { jobId: v.jobId } : {}), ...(v.name ? { name: v.name } : {}) } } : { blob: v, from: { name: pictureName(v) } });
+function pushBase(src: string, img: HTMLImageElement, from: { jobId?: string; name?: string }): BaePlaceBase {
+  const b: BaePlaceBase = { id: ++baseSeq + Date.now(), src, w: img.naturalWidth || img.width, h: img.naturalHeight || img.height, note: '', parts: [], sw: baeEmptySwatches(), ...from };
   useBaeMake.setState((s) => ({ bases: [...s.bases, b], basesLost: false }));
   autoSwatches(b.id);
   return b;
@@ -335,8 +344,8 @@ export function baeMisfit(): string {
   const s = useBaeMake.getState(); const o = s.job?.order; if (!o) return '';
   if (!baeBoard().hasContent()) return '러프가 비어 있어요. 러프를 다시 넣어주세요.';
   if (baePlaceMisfits(o.place, s.bases)) return BAE_PLACE_MISFIT;
-  if (o.refIds.join(',') !== s.refs.map((r) => r.id).join(',')) return '레퍼런스가 바뀌어서, 주문서 속 그림 번호가 지금 레퍼런스와 맞지 않아요.\n\'주문서 만들기\'를 다시 눌러주세요. (설명 글만 고친 건 괜찮아요)';
-  if (o.picks.length !== (pickIds() || []).length) return '레퍼런스 이미지 예시 개수가 바뀌어서, 주문서 속 그림 번호가 지금 순서와 맞지 않아요.\n\'주문서 만들기\'를 다시 눌러주세요. (개수가 같으면 다른 예시로 바꿔 끼워도 돼요)';
+  if (o.refIds.join(',') !== s.refs.map((r) => r.id).join(',')) return '참고 그림이 바뀌어서, 주문서 속 그림 번호가 지금 참고 그림과 맞지 않아요.\n\'주문서 만들기\'를 다시 눌러주세요. (설명 글만 고친 건 괜찮아요)';
+  if (o.picks.length !== (pickIds() || []).length) return '그림체 예시 개수가 바뀌어서, 주문서 속 그림 번호가 지금 순서와 맞지 않아요.\n\'주문서 만들기\'를 다시 눌러주세요. (개수가 같으면 다른 예시로 바꿔 끼워도 돼요)';
   return '';
 }
 function pickIds(): string[] | null {
@@ -371,7 +380,7 @@ export async function draftBox(): Promise<{ data: unknown; images: Record<string
   if (d.paint) images['board_paint.png'] = new Uint8Array(await d.paint.arrayBuffer());
   const bd = baeBasesToDraft(s.bases); Object.assign(images, bd.images);
   const data = { v: 1, board: { ...d, paint: d.paint ? 'board_paint.png' : null }, kind: s.kind, ratio: s.ratio, place: s.place, placeName: s.placeName, time: s.time, persp: s.persp, request: s.request,
-    refs: s.refs.map((r) => ({ id: r.id, src: r.src, note: r.note, ...(r.jobId ? { jobId: r.jobId } : {}) })), styleMode: s.styleMode, manualPicks: s.manualPicks, bases: bd.list, ...(s.basesLost ? { basesLost: true } : {}),
+    refs: s.refs.map((r) => ({ id: r.id, src: r.src, note: r.note, ...(r.jobId ? { jobId: r.jobId } : {}), ...(r.name ? { name: r.name } : {}) })), styleMode: s.styleMode, manualPicks: s.manualPicks, bases: bd.list, ...(s.basesLost ? { basesLost: true } : {}),
     of: s.of && { job: s.of.job, snap: s.of.snap, moved: rev !== s.of.rev } };
   return { data, images };
 }
@@ -411,7 +420,7 @@ async function putBox(data: Record<string, any>, images: Record<string, Uint8Arr
   const refs: BaeRef[] = [];
   for (const r of (Array.isArray(data.refs) ? data.refs : []).slice(0, 4)) {
     if (typeof r?.src !== 'string') continue; const img = new Image(); img.src = r.src; await img.decode().catch(() => undefined);
-    refs.push({ id: Number.isSafeInteger(r.id) ? r.id : ++refSeq + Date.now(), src: r.src, note: typeof r.note === 'string' ? r.note : '', img, ...(typeof r.jobId === 'string' ? { jobId: r.jobId } : {}) });
+    refs.push({ id: Number.isSafeInteger(r.id) ? r.id : ++refSeq + Date.now(), src: r.src, note: typeof r.note === 'string' ? r.note : '', img, ...(typeof r.jobId === 'string' ? { jobId: r.jobId } : {}), ...(typeof r.name === 'string' ? { name: r.name } : {}) });
   }
   const bases = baeBasesFromDraft(data.bases, images);
   useBaeMake.setState({ kind: data.kind === 'same' ? 'same' : 'new', ratio: RATIOS[data.ratio as RatioId] ? data.ratio : useBaeMake.getState().ratio,
@@ -597,7 +606,7 @@ export const useBaeMake = create<MakeState>((set, get) => ({
   kind: 'new', ratio: '16:9', tier: readTier(), place: 'auto', placeName: '', time: 'day', persp: 'auto', request: '',
   refs: [], styleMode: 'auto', manualPicks: [], carryOn: true, bases: [], basesLost: false, lockOn: readLock(), partsAt: 0, imgEdit: null,
   guide: { ...GUIDE_INITIAL }, tilt: 0, boardRev: 0, of: null, resuming: false, resumed: false,
-  win: null, winAuto: false, styleBack: null,
+  win: null, winAuto: false, styleBack: null, boardBack: false,
   job: null, makingBig: true, showNotes: true, reviseText: '', message: null, fixFail: null, autoDraw: benchPrefs.get('autoDraw'), submitting: false, viewVisible: false, waitingCheck: false,
   quality: readQuality(), imageModel: readModel(), orderDoneAt: 0,
 
@@ -610,6 +619,8 @@ export const useBaeMake = create<MakeState>((set, get) => ({
     if (kind) startedNew = true;
     set({ win: 'material', winAuto: false, kind: kind ?? get().kind, message: null });
   },
+  openBoard: () => { baeBoard(); void loadDraftOnce(); set((s) => ({ boardBack: s.win === 'material', win: 'board', winAuto: false })); },
+  closeBoard: () => { scheduleDraftSave(0); set((s) => ({ win: s.boardBack ? 'material' : null })); },
   closeWin: () => { const w = get().win; if (w === 'material' || w === 'parts' || w === 'imgedit') scheduleDraftSave(0); startedNew = false; set({ win: null, winAuto: false, imgEdit: null }); },
   openStyle: () => set((s) => ({ styleBack: s.win === 'material' ? 'material' : null, win: 'style', winAuto: false })),
   backFromStyle: () => set((s) => ({ win: s.styleBack, styleBack: null })),
@@ -640,27 +651,25 @@ export const useBaeMake = create<MakeState>((set, get) => ({
     const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id].slice(-2);   // 세 번째를 고르면 먼저 고른 것이 빠짐
     set({ manualPicks: next, styleMode: 'manual' }); markStale();
   },
-  addRefs: async (files) => {
-    const room = 4 - get().refs.length;
-    const picked = files.filter((f) => /^image\/(png|jpeg|webp|gif|bmp)$/.test(f.type)).slice(0, Math.max(0, room));
-    if (!picked.length) { if (room <= 0) toast('레퍼런스는 4장까지 넣을 수 있어요'); return; }
+  addRefs: async (list) => {
+    await loadDraftOnce(); const room = 4 - get().refs.length;
+    const picked = list.map(pictureOf).filter((p) => /^image\/(png|jpeg|webp|gif|bmp)$/.test(p.blob.type)).slice(0, Math.max(0, room));
+    if (!picked.length) { if (room <= 0) toast('참고 그림은 4장까지 넣을 수 있어요'); return; }
     const added: BaeRef[] = [];
-    for (const f of picked) {
-      const src = await new Promise<string>((resolve, reject) => { const fr = new FileReader(); fr.onload = () => resolve(String(fr.result)); fr.onerror = () => reject(fr.error); fr.readAsDataURL(f); });
-      const img = new Image(); img.src = src; await img.decode().catch(() => undefined);
-      added.push({ id: ++refSeq + Date.now(), src, note: '', img });
+    for (const p of picked) {
+      try { const { src, img } = await normalizeSrc(asFile(p.blob)); added.push({ id: ++refSeq + Date.now(), src, note: '', img, ...p.from }); } catch (e) { toast(msg(e)); }
     }
-    set((s) => ({ refs: [...s.refs, ...added] })); markStale();
+    set((s) => ({ refs: [...s.refs, ...added].slice(0, 4) })); markStale();
   },
   setRefNote: (id, note) => { set((s) => ({ refs: s.refs.map((r) => (r.id === id ? { ...r, note } : r)) })); markStale(); },
   removeRef: (id) => { set((s) => ({ refs: s.refs.filter((r) => r.id !== id) })); markStale(); },
 
-  addBases: async (files) => {
+  addBases: async (list) => {
     await loadDraftOnce();
-    for (const f of files) {
+    for (const { blob: f, from } of list.map(pictureOf)) {
       if (get().bases.length >= BAE_BASE_MAX) { toast(`기준 배경은 ${BAE_BASE_MAX}장까지 넣을 수 있어요`); break; }
       if (f.type && !/^image\//.test(f.type)) continue;
-      try { const { src, img } = await normalizeSrc(asFile(f)); await pushBase(src, img, ''); } catch (e) { toast(msg(e)); }
+      try { const { src, img } = await normalizeSrc(asFile(f)); pushBase(src, img, from); } catch (e) { toast(msg(e)); }
     }
     baseChanged();
   },
@@ -670,7 +679,7 @@ export const useBaeMake = create<MakeState>((set, get) => ({
     try {
       const blob = typeof src === 'string' ? await (await fetch(src)).blob() : src;
       const { src: url, img } = await normalizeSrc(asFile(blob, 'result.png'));
-      await pushBase(url, img, '', jobId); baseChanged();
+      pushBase(url, img, { ...(jobId ? { jobId } : {}), ...(typeof src === 'string' ? {} : { name: pictureName(src) }) }); baseChanged();
       toast('기준 배경에 넣었어요. 어느 쪽인지 적어 주세요');
       return true;
     } catch (e) { toast(msg(e) || '넣지 못했어요'); return false; }
@@ -852,7 +861,7 @@ export const useBaeMake = create<MakeState>((set, get) => ({
     return get().revise(t, fix);
   },
 
-  fixByOrder: async ({ marks, whole, src, rec, changed = [], carry = null, hold = false, onStarted, onBack }) => {
+  fixByOrder: async ({ marks, whole, ink, src, rec, changed = [], carry = null, hold = false, onStarted, onBack }) => {
     const from = rec?.id ?? get().job?.id; const mats = changed.map((c) => c.text);
     const text = marksText(marks, whole) ? marksText(marks, whole, mats) : baeMatSentence(changed);
     if (!text) { toast('고칠 곳을 그림에 찍거나, 그림 전체에 할 말을 적어 주세요'); return; }
@@ -863,10 +872,10 @@ export const useBaeMake = create<MakeState>((set, get) => ({
       const edit = editRecord({ scope: 'all', by: 'order', marks, whole, changed: mats });
       set({ job: fixBack, fixFail: null });
       let reviewImage: string | null = null;
-      try { if (edit.marks.length && !carry) reviewImage = await markedFrom(src, edit.marks); }   // 새 주문서를 쓸 때는 말만 이어 보낸다
+      try { if (edit.marks.length && !carry) reviewImage = await markedFrom(src, edit.marks, [ink?.paint, ink?.notes].filter((v) => typeof v === 'string')); }   // 새 주문서를 쓸 때는 말만 이어 보낸다
       catch { set({ fixFail: { id: from, text: '이 그림을 열지 못해서, 찍어 둔 자리를 PD에게 보여 줄 수 없어요.' } }); return; }
       if (get().job?.id !== fixBack?.id || baeBusyBlock()) return;   // 표시한 그림을 만드는 사이 다른 일을 시작했다
-      const fix: FixWith = { id: uuid(), from, reviewImage, edit, src, sent: { marks: [...marks], whole } };
+      const fix: FixWith = { id: uuid(), from, reviewImage, edit, src, sent: { marks: [...marks], whole, ink } };
       const ok = carry ? await get().submitOrder({ ...fix, carry, onStarted }) : rec ? await get().reviseRecord(rec, text, onStarted, fix) : await get().revise(text, fix); const cur = get().job;
       if (!ok) {
         // 주문서를 고치지 못했거나 그만뒀다: 찍은 것과 적은 말이 남아 있는 앞 그림으로

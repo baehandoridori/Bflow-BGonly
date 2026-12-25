@@ -140,7 +140,7 @@ export function baeFeedbackWants(j: BaeJob, key: string): BaeFeedbackWant[] {
     { slot: 'roughNotes', label: '빨간 메모', local: both('rough_notes'), url: urlOr(im.roughNotes), stem: s('rough_notes'), required: !!im.roughNotes },
   ];
   const refs = Array.isArray(im.refs) ? im.refs : [];
-  for (let n = 1; n <= 4; n++) out.push({ slot: 'ref', n, label: `레퍼런스 ${n}`, local: both(`ref_${n}`), url: urlOr(refs[n - 1]), stem: s(`ref${n}`), required: !!urlOr(refs[n - 1]) });
+  for (let n = 1; n <= 4; n++) out.push({ slot: 'ref', n, label: `참고 그림 ${n}`, local: both(`ref_${n}`), url: urlOr(refs[n - 1]), stem: s(`ref${n}`), required: !!urlOr(refs[n - 1]) });
   out.push({ slot: 'roughLevel', label: '수평 맞춘 러프', local: both('rough_level'), url: null, stem: s('rough_level'), required: false });
   out.push({ slot: 'sheet', label: '부품 시트', local: both('sheet'), url: urlOr(im.sheet), stem: s('sheet'), required: !!im.sheet });
   const bases = Array.isArray(im.bases) ? im.bases : [];
@@ -282,7 +282,7 @@ export function baeFeedbackMarkdown(head: BaeFeedbackHead, items: readonly BaeFe
     md.push(`- 매뉴얼 ${it.manual} · ${it.size || '크기 모름'}${it.ratio ? ` (${it.ratio})` : ''} · 품질 ${it.quality || '모름'} · ${it.model || '모델 모름'}`);
     md.push(`- 시간대 ${it.time || '자동'} · 장소 ${PLACE_LABEL[it.place] ?? (it.place || '자동')} · 투시 ${it.perspective || '자동'}`);
     if (it.request) md.push(`- 설명: ${it.request}`);
-    if (it.director.length) md.push(`- 개발자 지문: ${it.director.join(' / ')}`);
+    if (it.director.length) md.push(`- 꼭 지킬 말: ${it.director.join(' / ')}`);
     if (it.pdNotes.length) md.push(`- PD 메모: ${it.pdNotes.join(' / ')}`);
     if (it.review) {
       if (it.review.problems.length) md.push(`- 문제: ${it.review.problems.join(', ')}`);

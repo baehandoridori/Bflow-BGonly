@@ -76,7 +76,7 @@
 /* 고쳐 그리기: 어디까지 · 보낼 말 · 앞서 적은 말 */
 .bae-fx { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .bae-fx > p { margin: 0; }
-.bae-fx > .bw-switch { align-self: flex-start; }
+.bae-fx > .bw-switch, .bae-fx > .bae-fx-ink { align-self: flex-start; }
 .bae-fx-brief { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 10px 12px; border-radius: 8px; list-style: none; background: rgb(var(--color-bg-primary)); font-size: 0.8125rem; line-height: 1.6; overflow-wrap: anywhere; }
 .bae-fx-carry { flex-wrap: wrap; align-items: flex-start; }
 .bae-fx-carry > div { flex: 1 1 180px; min-width: 0; }

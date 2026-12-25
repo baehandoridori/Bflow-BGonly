@@ -1,7 +1,7 @@
 // BAE경 팝업 창 틀 (계획 14d 1장 · 9장): 머리 · 몸 · 발, 닫기(X · 창 바깥 · Esc), 포커스 가두기, 뒤 화면 스크롤 잠금.
-// 창은 한 번에 하나 — 여는 쪽(useBaeWindows)이 지킨다. 스스로 떠오른 창은 0.4초 동안 바깥 누름을 받지 않는다
+// 창은 한 번에 하나 — 여는 쪽(useBaeMake 의 win)이 지킨다. 그림 고르는 창(pick/)만 그 위에 겹쳐 뜬다. 스스로 떠오른 창은 0.4초 동안 바깥 누름을 받지 않는다
 // (뜨는 순간 다른 곳을 누르던 손에 닫히지 않게, tasks/lessons '네이티브 dialog 모달 함정').
-import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useRef, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useModalFocus } from '@/hooks/useModalFocus';
 import './bae-windows.css';
@@ -32,7 +32,7 @@ export interface BaeWindowProps {
 
 export function BaeWindow({ tool, icon, title, sub, headActions, footNote, footActions, children, onClose, initialFocus, autoOpened, className }: BaeWindowProps) {
   const winRef = useRef<HTMLElement>(null);
-  const titleRef = useRef<HTMLHeadingElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null); const titleId = useId();
   const openedAt = useRef(performance.now());
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -64,7 +64,7 @@ export function BaeWindow({ tool, icon, title, sub, headActions, footNote, footA
         className={`bae-win bf-modal-in ${TOOL_CLASS[tool]}`}
         role="dialog"
         aria-modal="true"
-        aria-labelledby="bae-win-h"
+        aria-labelledby={titleId}
         tabIndex={-1}
         onKeyDown={(e) => {
           if (e.key === 'Escape' && !e.nativeEvent.isComposing) { e.stopPropagation(); onCloseRef.current(); return; }
@@ -74,7 +74,7 @@ export function BaeWindow({ tool, icon, title, sub, headActions, footNote, footA
         <header className="bae-win-head">
           <span className="bae-win-ic" aria-hidden="true">{icon}</span>
           <div className="bae-win-names">
-            <h2 className="bae-win-title" id="bae-win-h" ref={titleRef} tabIndex={-1}>{title}</h2>
+            <h2 className="bae-win-title" id={titleId} ref={titleRef} tabIndex={-1}>{title}</h2>
             <p className="bae-win-sub">{sub}</p>
           </div>
           {headActions}

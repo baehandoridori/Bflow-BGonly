@@ -33,7 +33,7 @@ export function TaskPane({ b, a, book, fixed, openId, onOpen, onHot }: TaskPaneP
     <section key="marks" className="bae-sec" aria-label="고칠 곳">
       <h4 className="bae-sec-h">고칠 곳</h4>
       <MarkList {...list} whole={book.whole} empty="그림을 누르면 번호가 붙고, 끌면 동그라미가 그려져요. 거기에 무엇을 바꿀지 적어요." />
-      {b.mend && a.onMend ? <FixPane v={b.mend} onGo={a.onMend} /> : null}
+      {b.mend && a.onMend ? <FixPane v={b.mend} onGo={a.onMend} onInk={a.onInk} /> : null}
     </section>
   ) : s === 'mending' || (s !== 'ordering' && s !== 'drawing' && !book.marks.length) ? null : (
     <section key="marks" className="bae-sec" aria-label="다음에 고칠 것">

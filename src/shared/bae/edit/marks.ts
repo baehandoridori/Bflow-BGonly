@@ -4,6 +4,8 @@
  */
 export const BAE_MARK = { MAX: 12, SAY: 120, WHOLE: 160, R: 0.055, LOOP_MIN: 0.03, PTS: 40 } as const;
 export const BAE_KEEP_SAY = '이대로 지켜 줘';
+/** 그려서 알려 준 자리의 말. 고쳐 적을 수 있고, 지워도 그린 것은 보낸다 */
+export const BAE_INK_SAY = '그린 대로';
 const KINDS = ['pin', 'loop', 'ink'] as const;
 export type BaeMarkKind = (typeof KINDS)[number];
 
@@ -65,13 +67,14 @@ export function thinPoints(pts: readonly Pt[], max: number): [number, number][] 
   return out;
 }
 
+const sayOf = (m: BaeMark) => m.say.trim() || (m.kind === 'ink' ? BAE_INK_SAY : '');
 /** 기록에 담을 모양으로: 번호를 1부터 다시 매기고, 점은 마흔 개까지, 자리는 소수 셋째 자리까지. */
 export function marksForRecord(list: readonly BaeMark[]): BaeEditMark[] {
   return list.slice(0, BAE_MARK.MAX).map((m, i) => ({
     n: i + 1, kind: m.kind, x: at3(m.x), y: at3(m.y),
     ...(m.r != null ? { r: at3(m.r) } : {}),
     ...(m.pts ? { pts: thinPoints(m.pts, BAE_MARK.PTS).map(([x, y]) => [at3(x), at3(y)] as [number, number]) } : {}),
-    say: m.say.trim().slice(0, BAE_MARK.SAY),
+    say: sayOf(m).slice(0, BAE_MARK.SAY),
     ...(m.keep ? { keep: true as const } : {}),
   }));
 }
@@ -100,12 +103,12 @@ export const marksToBook = (list: readonly BaeEditMark[], newId: () => string): 
 export const isBlankMark = (m: BaeMark): boolean => m.kind === 'pin' && !m.keep && !m.say.trim();
 
 /** 보낼 표시: 말이 있거나 지킬 자리인 것. */
-export const sentMarks = (list: readonly BaeMark[]): BaeMark[] => list.filter((m) => m.keep || m.say.trim());
+export const sentMarks = (list: readonly BaeMark[]): BaeMark[] => list.filter((m) => m.keep || sayOf(m));
 
 /** PD 에게 보내는 말. 번호는 보내는 것만 추려 1부터다 (표시한 그림의 번호와 같다). */
 export function marksText(list: readonly BaeMark[], whole: string, changed: readonly string[] = []): string {
   const lines = sentMarks(list).map((m, i) => {
-    const say = m.say.trim();
+    const say = sayOf(m);
     return `${i + 1}번 자리: ${!m.keep ? say : say && say !== BAE_KEEP_SAY ? `${BAE_KEEP_SAY} (${say})` : BAE_KEEP_SAY}`;
   });
   if (whole.trim()) lines.push(`그림 전체: ${whole.trim()}`);

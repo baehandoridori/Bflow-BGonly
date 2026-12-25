@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  dimsFor, dragGuide, frameGeo, guideCtl, guideFor, guideHit, guideScene, tiltLabel, tiltStep, turn, unturn, withGuideParam, type Geo, type GuideOp,
+  dimsFor, dragGuide, frameGeo, nearRatio, guideCtl, guideFor, guideHit, guideScene, tiltLabel, tiltStep, turn, unturn, withGuideParam, type Geo, type GuideOp,
 } from '../src/features/bae-gyeong/make/board/guideMath.ts';
 import { fitNotes, noteAt, noteBox, notesSummary, noteWidth, ratioFit, textSizeFor, type BoardNote } from '../src/features/bae-gyeong/make/board/notesMath.ts';
 import { applyFillMask, floodMask, grow, hasColorOf, hexToRgb, paintShareOf, rgbToHex, scanFill } from '../src/features/bae-gyeong/make/board/fillMath.ts';
@@ -95,12 +95,17 @@ test('the paper is laid out with wider margins for two- and three-point guides',
   assert.ok(near(wide.fy, (600 - 864 * 700 / 1536) / 2));
   const plain = frameGeo(1000, 600, 1536, 864, '1p', true);
   assert.ok(near(plain.s, Math.min(900 / 1536, 540 / 864)));
-  assert.deepEqual(frameGeo(1000, 600, 1536, 864, '3pd', false), plain, 'a hidden guide needs no room');
-  const small = frameGeo(300, 200, 1536, 864, 'auto', true);
-  assert.ok(near(small.s, Math.min((300 - 56) / 1536, (200 - 56) / 864)), 'at least 28px around');
+  const small = frameGeo(300, 200, 1536, 864, '1p', true);
+  assert.ok(near(small.s, Math.min((300 - 56) / 1536, (200 - 56) / 864)), 'at least 28px around the handles');
+  const bare = frameGeo(1000, 600, 1536, 864, 'auto', true);
+  assert.ok(near(bare.s, Math.min(976 / 1536, 576 / 864)), 'no guide on the paper: the paper takes the stage');
+  assert.deepEqual(frameGeo(1000, 600, 1536, 864, '3pd', false), bare, 'a hidden guide needs no room');
+});
+test('the paper takes the ratio nearest to the picture laid under it', () => {
+  assert.deepEqual([16 / 9, 1.7, 2.05, 1.45, 1.3, 1, 0.56, 4].map(nearRatio), ['16:9', '16:9', '2:1', '3:2', '4:3', '1:1', '9:16', '3:1']);
 });
 
-// 한솔 피드백 2026-11-18: 그림판이 작다 · 투시 가이드 설정이 안 보인다 · 색과 굵기는 도구처럼 왼쪽에
+// 한솔 피드백 2026-11-18: 그림판이 작다 · 투시 가이드 설정이 안 보인다 · 색과 굵기는 도구처럼 왼쪽에 (2026-12-25 부터 도구 줄은 BoardTools.tsx 한 곳: 묶음 → 색 → 굵기)
 const src = (p: string) => readFileSync(new URL('../src/features/bae-gyeong/' + p, import.meta.url), 'utf8');
 test('material window: a wide window, guide settings always beside the board, color and size right after the drawing tools', () => {
   assert.match(src('windows/bae-material.css'), /\.bae-root\.bae-pop\.bae-pop-material\s*\{[^}]*--bae-win-w:\s*96vw;[^}]*--bae-win-h:\s*94vh;/);
@@ -109,10 +114,9 @@ test('material window: a wide window, guide settings always beside the board, co
   assert.match(win, /className="bae-pop-material"/);
   assert.match(win, /BoardWindowContext\.Provider/);
   assert.match(win, /ref=\{setGuideSlot\}/, 'the guide settings get a place in the right column');
-  const view = src('make/board/BoardView.tsx');
-  const row = view.slice(view.indexOf('aria-label="그림판 도구"'), view.indexOf('className="bb-stage"'));
-  const at = (s: string) => { const i = row.indexOf(s); assert.ok(i >= 0, s); return i; };
-  assert.ok(at('DRAW_TOOLS') < at('<ColorPicker') && at('<ColorPicker') < at('label="굵기"') && at('label="굵기"') < at('NOTE_TOOLS'), 'tools, then color, then size, then notes');
+  const view = src('make/board/BoardView.tsx'); assert.ok(view.indexOf('<BoardTools') > 0 && view.indexOf('<BoardTools') < view.indexOf('className="bb-stage"'), 'the tools sit above the paper, in the left column');
+  const row = src('make/board/BoardTools.tsx'); const from = row.indexOf('aria-label="그림판 도구"'); const at = (s: string) => { const i = row.indexOf(s, from); assert.ok(i >= 0, s); return i; };
+  assert.ok(at('TOOL_GROUPS.map') < at('SWATCHES.map') && at('SWATCHES.map') < at('label="굵기"'), 'tools, then color, then size');
   const panel = src('make/board/BoardGuidePanel.tsx');
   assert.doesNotMatch(panel + view, /u\.tool === 'guide' && ctl\./, 'guide settings do not hide behind the guide tool');
   for (const s of ['투시 가이드', '가이드 보이기', '지평선 및 투시 참고하게 하기', '소실점 간격', '복도 길이', '화면 기울기']) assert.ok(panel.includes(s), s);
